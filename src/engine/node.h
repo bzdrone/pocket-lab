@@ -8,6 +8,7 @@
 
 namespace pocket {
 
+class Canvas;
 class Node2D;
 class SceneTree;
 
@@ -19,6 +20,9 @@ class SceneTree;
 //   _ready()               children first, then parent; once per node
 //   _physics_process(dt)   every fixed tick, parent first
 //   _process(dt)           every rendered frame, parent first
+//   _draw(canvas)          every rendered frame, parent first (children
+//                          draw on top); unlike Godot, there is no
+//                          queue_redraw(): everything redraws each frame
 //   _exit_tree()           children first, then parent
 //
 // Parents own their children. Free nodes with queue_free(), which waits
@@ -72,6 +76,7 @@ protected:
     virtual void _ready() {}
     virtual void _physics_process(double delta) { (void)delta; }
     virtual void _process(double delta) { (void)delta; }
+    virtual void _draw(Canvas& canvas) { (void)canvas; }
     virtual void _exit_tree() {}
 
 private:
@@ -82,6 +87,7 @@ private:
     void propagate_exit_tree();
     void propagate_physics_process(double delta);
     void propagate_process(double delta);
+    void propagate_draw(Canvas& canvas);
     std::vector<Node*> child_snapshot() const;
 
     std::string name_;

@@ -28,12 +28,32 @@ Needs CMake (3.25 or later), Ninja and a C++20 compiler.
 cmake --preset native-debug            # configure (debug, with sanitizers)
 cmake --build --preset native-debug    # build
 ctest --preset native-debug            # run the tests
-./build/native-debug/pocket_lab        # headless run with scripted input
+./build/native-release/pocket_lab      # open the window (after a release build)
+./build/native-debug/pocket_lab --headless   # no window, scripted input
 ```
 
-Use `native-release` for an optimised build. For now the game runs
-headless: it prints the player's signals with their physics tick, and
-the final state.
+The first configure downloads SDL 3.4.2 (checksum-pinned) and builds it
+statically inside `build/`. On Debian it needs the X11 and Wayland
+development packages SDL lists in its Linux README; on this Chromebook
+the missing ones were `libwayland-dev libxkbcommon-dev libdecor-0-dev
+libxss-dev libdbus-1-dev`. Configure with `-DPOCKET_WITH_SDL3=OFF` for
+a headless-only build with no download.
+
+Use `native-release` for an optimised build.
+
+### The SDL3 spike
+
+The window shows a 360×240 game screen scaled to fit. Move with the
+arrows or A/D and jump with Space or W; Esc quits. On a touch screen,
+touch the top band to jump and hold the left or right half to move. A
+pen (or the mouse) draws a trail whose dot size follows pressure and
+whose colour follows tilt; the eraser end clears it. The top-left
+readout shows the pointer's kind, position, pressure, tilt and eraser
+state; the bottom line shows the video driver and how many pen, touch
+and mouse events have arrived.
+
+SDL chooses X11 on the Chromebook by default. To try Wayland:
+`SDL_VIDEO_DRIVER=wayland ./build/native-release/pocket_lab`.
 
 ## Layout
 

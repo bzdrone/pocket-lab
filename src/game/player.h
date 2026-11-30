@@ -25,6 +25,7 @@ public:
 protected:
     void _ready() override;
     void _physics_process(double delta) override;
+    void _draw(Canvas& canvas) override;
 };
 
 }  // namespace pocket

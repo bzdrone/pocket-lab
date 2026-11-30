@@ -29,13 +29,42 @@ add_library(pocket_engine STATIC
 target_include_directories(pocket_engine PUBLIC src)
 target_link_libraries(pocket_engine PUBLIC pocket_options)
 
+option(POCKET_WITH_SDL3 "Build the SDL3 platform (downloads SDL)" ON)
+
 add_executable(pocket_lab
     src/game/main.cpp
-    src/game/player.cpp)
+    src/game/player.cpp
+    src/game/spike_nodes.cpp)
 target_link_libraries(pocket_lab PRIVATE pocket_engine)
+
+if(POCKET_WITH_SDL3)
+    # SDL 3.4.2, the version Emscripten's SDL3 port uses. Built statically
+    # inside the build directory; nothing is installed.
+    include(FetchContent)
+    set(SDL_SHARED OFF)
+    set(SDL_STATIC ON)
+    set(SDL_TEST_LIBRARY OFF)
+    set(SDL_TESTS OFF)
+    set(SDL_EXAMPLES OFF)
+    set(SDL_X11_XTEST OFF)  # input simulation; not needed
+    FetchContent_Declare(SDL3
+        URL https://github.com/libsdl-org/SDL/releases/download/release-3.4.2/SDL3-3.4.2.tar.gz
+        URL_HASH SHA256=ef39a2e3f9a8a78296c40da701967dd1b0d0d6e267e483863ce70f8a03b4050c
+        DOWNLOAD_EXTRACT_TIMESTAMP ON)
+    FetchContent_MakeAvailable(SDL3)
+    # Treat SDL's headers as system headers, so our warning flags skip them.
+    set_target_properties(SDL3-static PROPERTIES SYSTEM ON)
+
+    add_library(pocket_platform_sdl3 STATIC src/platform/sdl3/platform_sdl3.cpp)
+    target_link_libraries(pocket_platform_sdl3 PUBLIC pocket_engine SDL3::SDL3)
+    target_link_libraries(pocket_lab PRIVATE pocket_platform_sdl3)
+    target_compile_definitions(pocket_lab PRIVATE POCKET_WITH_SDL3=1)
+else()
+    target_compile_definitions(pocket_lab PRIVATE POCKET_WITH_SDL3=0)
+endif()
 
 enable_testing()
 add_executable(engine_tests tests/engine_tests.cpp)
 target_link_libraries(engine_tests PRIVATE pocket_engine)
 add_test(NAME engine_tests COMMAND engine_tests)
-add_test(NAME headless_run COMMAND pocket_lab --frames 120)
+add_test(NAME headless_run COMMAND pocket_lab --headless --frames 120)

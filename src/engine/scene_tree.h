@@ -37,6 +37,9 @@ public:
     int advance(double elapsed);
     // Runs exactly one physics tick, without a process frame.
     void step_physics();
+    // Calls _draw on every node, in tree order. Platforms call this once
+    // per frame, after advance().
+    void draw(Canvas& canvas) { root_->propagate_draw(canvas); }
 
     uint64_t get_physics_tick() const { return physics_tick_; }
     uint64_t get_frame() const { return frame_; }

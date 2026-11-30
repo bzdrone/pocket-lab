@@ -8,6 +8,19 @@
 
 namespace pocket {
 
+enum class PointerKind { None, Mouse, Touch, Pen };
+
+// The primary pointer: the mouse, the first finger down, or a pen.
+// Positions are in game-screen pixels.
+struct PointerState {
+    PointerKind kind = PointerKind::None;
+    bool down = false;
+    Vec2 position{};
+    real_t pressure = 0;  // 0 to 1; mouse and touch report 1 while down
+    Vec2 tilt{};          // pen only: degrees, -90 to 90 on each axis
+    bool eraser = false;  // pen only: the eraser end is in use
+};
+
 // Named input actions, as in Godot's Input ("move_left", "jump", ...).
 // The platform layer sets action strengths; game nodes read them.
 //
@@ -31,7 +44,11 @@ public:
     // Called by the SceneTree after each physics tick.
     void end_physics_tick();
 
+    PointerState& pointer() { return pointer_; }
+    const PointerState& pointer() const { return pointer_; }
+
 private:
+    PointerState pointer_;
     struct Action {
         std::string name;
         real_t strength = 0;

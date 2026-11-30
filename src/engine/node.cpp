@@ -145,4 +145,9 @@ void Node::propagate_process(double delta) {
     for (Node* c : child_snapshot()) c->propagate_process(delta);
 }
 
+void Node::propagate_draw(Canvas& canvas) {
+    _draw(canvas);
+    for (Node* c : child_snapshot()) c->propagate_draw(canvas);
+}
+
 }  // namespace pocket

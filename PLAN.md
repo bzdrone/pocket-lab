@@ -81,8 +81,28 @@ cap, interpolation fraction), and the `Platform` interface with a
 headless implementation (fixed time step, scripted input). `src/game/`
 has a placeholder `Player` and a headless `main`.
 
+## SDL3 spike
+
+- **Native Linux: builds and runs.** SDL 3.4.2 is fetched by CMake
+  (checksum-pinned) and built statically, with Wayland, X11 and KMSDRM
+  backends (KMSDRM is the one the handheld needs). XTest is turned off.
+- The engine gained `_draw(Canvas&)` and a `PointerState` in `Input`
+  (kind, position, pressure, tilt, eraser). `src/platform/sdl3/` maps
+  keyboard, mouse, touch and pen events into `Input` and draws through
+  SDL's 2D renderer, with a 360×240 game screen at whole-number scales.
+- On the Chromebook VM, SDL picks **X11** by default; **Wayland** also
+  works with `SDL_VIDEO_DRIVER=wayland`.
+- **Not yet tested by hand:** keyboard, touch and pen in the window, and
+  which driver passes more pen data. Record the results here.
+- **Open:** the debug build's leak checker reports 176 bytes leaked at
+  exit, with no frames from our code; probably a system graphics
+  library. Confirm and add a suppression, or find the source.
+
 ## Next
 
-1. Check the facts above.
-2. Spike: an SDL3 `Platform` with one moving sprite and touch and pen
-   input, built for all three targets.
+1. Test the spike by hand on the Chromebook (keyboard, touch, pen; X11
+   and Wayland).
+2. Web build: install Emscripten (emsdk), add a `web` preset using
+   Emscripten's SDL3 port, and adapt the main loop for the browser.
+3. Handheld build: an ARM cross-compile preset, and SDL3 on the
+   RG34XXSP (KMSDRM), checked against the facts above.
