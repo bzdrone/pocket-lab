@@ -1,0 +1,29 @@
+# Pocket Lab — project instructions
+
+Read README.md and PLAN.md first.
+
+This is a **private** project, registered only in the hub's private
+layer. Keep it that way unless the user explicitly asks to make it
+public; before anything is published, run
+the publication review.
+
+## Rules
+
+- Work in the repository root with full paths.
+- Keep design decisions and open questions in PLAN.md, and durable
+  descriptions in README.md. Docs describe the project as it is; history
+  belongs in Git.
+- The engine is our own, in C++ and inspired by Godot (see PLAN.md). Keep
+  the C++ plain: C++20, simple classes and virtual functions, no heavy
+  templates or reflection, no exceptions or RTTI. Use Godot's names and
+  structure where they fit; keep netcode in this project's own terms.
+- Build with the CMake presets (see README.md). Run
+  `ctest --preset native-debug` after engine changes; debug builds use
+  sanitizers, so treat their reports as failures.
+- Device code stays behind the `Platform` interface: only the SDL3
+  platform implementation calls SDL; the rest of `src/engine/` and
+  `src/game/` never do.
+- The platform layer is SDL3. Ask before adding dependencies or
+  installing toolchains. Open questions in PLAN.md stay
+  open until the user decides them.
+- Only use assets that are your own or clearly licensed for use.

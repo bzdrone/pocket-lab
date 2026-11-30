@@ -1,0 +1,27 @@
+#pragma once
+
+#include <string>
+
+#include "engine/math.h"
+#include "engine/node.h"
+
+namespace pocket {
+
+// A node with a 2D position, rotation (radians) and scale, relative to
+// the nearest Node2D ancestor, as in Godot.
+class Node2D : public Node {
+public:
+    explicit Node2D(std::string name = "Node2D") : Node(std::move(name)) {}
+
+    Vec2 position{};
+    real_t rotation = 0;
+    Vec2 scale{1, 1};
+
+    Transform2D get_transform() const { return Transform2D::from(position, rotation, scale); }
+    Transform2D get_global_transform() const;
+    Vec2 get_global_position() const { return get_global_transform().origin; }
+
+    Node2D* as_node2d() override { return this; }
+};
+
+}  // namespace pocket
