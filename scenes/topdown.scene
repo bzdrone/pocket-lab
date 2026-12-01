@@ -133,6 +133,120 @@ hframes = 16
 vframes = 7
 frame = 16
 
+; Enemies: tanks use sheet rows 2 (hull) and 3 (turret), buggies rows 4
+; (body) and 5 (gun). They drive the roads and cost a life on contact.
+[node name="EnemyTank1" type="Enemy" parent="."]
+position = Vector2(200, 32)
+heading_degrees = 0
+speed = 80
+seed = 11
+
+[node name="CollisionShape2D" type="CollisionShape2D" parent="EnemyTank1"]
+shape = Circle(18)
+
+[node name="Hull" type="Sprite2D" parent="EnemyTank1"]
+texture = "res://assets/sprites/town-sweep-units-48.png"
+hframes = 16
+vframes = 7
+frame = 32
+
+[node name="Turret" type="Sprite2D" parent="EnemyTank1"]
+texture = "res://assets/sprites/town-sweep-units-48.png"
+hframes = 16
+vframes = 7
+frame = 48
+
+[node name="Hitbox" type="Area2D" parent="EnemyTank1"]
+collision_layer = 0
+collision_mask = 2
+
+[node name="CollisionShape2D" type="CollisionShape2D" parent="EnemyTank1/Hitbox"]
+shape = Circle(16)
+
+[node name="EnemyTank2" type="Enemy" parent="."]
+position = Vector2(680, 310)
+heading_degrees = 90
+speed = 80
+seed = 23
+
+[node name="CollisionShape2D" type="CollisionShape2D" parent="EnemyTank2"]
+shape = Circle(18)
+
+[node name="Hull" type="Sprite2D" parent="EnemyTank2"]
+texture = "res://assets/sprites/town-sweep-units-48.png"
+hframes = 16
+vframes = 7
+frame = 32
+
+[node name="Turret" type="Sprite2D" parent="EnemyTank2"]
+texture = "res://assets/sprites/town-sweep-units-48.png"
+hframes = 16
+vframes = 7
+frame = 48
+
+[node name="Hitbox" type="Area2D" parent="EnemyTank2"]
+collision_layer = 0
+collision_mask = 2
+
+[node name="CollisionShape2D" type="CollisionShape2D" parent="EnemyTank2/Hitbox"]
+shape = Circle(16)
+
+[node name="Buggy1" type="Enemy" parent="."]
+position = Vector2(520, 170)
+heading_degrees = 180
+speed = 100
+seed = 37
+
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Buggy1"]
+shape = Circle(12)
+
+[node name="Hull" type="Sprite2D" parent="Buggy1"]
+texture = "res://assets/sprites/town-sweep-units-48.png"
+hframes = 16
+vframes = 7
+frame = 64
+
+[node name="Turret" type="Sprite2D" parent="Buggy1"]
+texture = "res://assets/sprites/town-sweep-units-48.png"
+hframes = 16
+vframes = 7
+frame = 80
+
+[node name="Hitbox" type="Area2D" parent="Buggy1"]
+collision_layer = 0
+collision_mask = 2
+
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Buggy1/Hitbox"]
+shape = Circle(11)
+
+[node name="Buggy2" type="Enemy" parent="."]
+position = Vector2(40, 310)
+heading_degrees = -90
+speed = 100
+seed = 53
+
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Buggy2"]
+shape = Circle(12)
+
+[node name="Hull" type="Sprite2D" parent="Buggy2"]
+texture = "res://assets/sprites/town-sweep-units-48.png"
+hframes = 16
+vframes = 7
+frame = 64
+
+[node name="Turret" type="Sprite2D" parent="Buggy2"]
+texture = "res://assets/sprites/town-sweep-units-48.png"
+hframes = 16
+vframes = 7
+frame = 80
+
+[node name="Hitbox" type="Area2D" parent="Buggy2"]
+collision_layer = 0
+collision_mask = 2
+
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Buggy2/Hitbox"]
+shape = Circle(11)
+
 [node name="HudLayer" type="CanvasLayer" parent="."]
 
 [node name="Hud" type="Hud" parent="HudLayer"]

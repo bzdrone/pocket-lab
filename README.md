@@ -95,7 +95,8 @@ video driver and how many pen, touch and mouse events have arrived.
   touch screen, touch the top band to jump and hold the left or right
   half to move.
 - **`topdown`**: a fixed view over a grid of town blocks. Left/right turn
-  the tank, up/down drive it. Hold the mouse, pen or a finger down and
+  the tank, up/down drive it. Two enemy tanks and two buggies drive the
+  roads and cost a life on contact. Hold the mouse, pen or a finger down and
   the tank steers towards it. No gravity: the same physics, in floating
   mode.
 - **`input`**: draw with a pen, the mouse or a finger. Dot size follows

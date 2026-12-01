@@ -235,11 +235,24 @@ executable by CMake.
   4.0). Fine for this private project; settle it before anything public
   uses the sheets.
 
+**Enemies** (2026-11-30): two enemy tanks (sheet rows 2–3) and two
+buggies (rows 4–5) in `topdown`. `Vehicle` holds what the player's
+`Tank` and `Enemy` share (heading, sprites, driving the way the sprite
+faces). Enemies drive the roads, picking north, south, east or west
+every 1–2.5 s or on hitting something; within `chase_range` (260 px)
+they head towards the player half the time. Each has a `seed`, so runs
+repeat. They collide with walls and each other, pass through the
+player, and cost a life on contact (the player respawns, blinking and
+safe for 1.5 s). No shooting yet. Checked by screenshots at several
+moments: they stay on the roads; parked at the start, the player loses
+two lives in about 15 s. Not yet played by hand.
+
 ## Next
 
-1. Pick what to build next (for example enemies from the same sheet, a
-   turret that aims separately, a tile map, camera smoothing, or the
-   first netcode experiment).
+1. Play the enemies by hand and tune them (speed, `chase_range`, seeds
+   are scene-file properties). Then: shooting, a turret that aims
+   separately, a tile map, camera smoothing, or the first netcode
+   experiment.
 2. Handheld build (waiting until the user is home with the device): an
    ARM cross-compile preset, and SDL3 on the RG34XXSP (KMSDRM), checked
    against the facts above.
