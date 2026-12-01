@@ -16,6 +16,9 @@ public:
     Vec2 position{};
     real_t rotation = 0;
     Vec2 scale{1, 1};
+    // When false, this node and its children are not drawn (they still
+    // process and collide), as with Godot's CanvasItem.visible.
+    bool visible = true;
 
     Transform2D get_transform() const { return Transform2D::from(position, rotation, scale); }
     Transform2D get_global_transform() const;

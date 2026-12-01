@@ -29,7 +29,8 @@ cmake --preset native-debug            # configure (debug, with sanitizers)
 cmake --build --preset native-debug    # build
 ctest --preset native-debug            # run the tests
 ./build/native-release/pocket_lab      # open the window (after a release build)
-./build/native-debug/pocket_lab --headless   # no window, scripted input
+./build/native-release/pocket_lab --scene topdown
+./build/native-debug/pocket_lab --headless --scene side   # no window, scripted input
 ```
 
 The first configure downloads SDL 3.4.2 (checksum-pinned) and builds it
@@ -41,16 +42,28 @@ a headless-only build with no download.
 
 Use `native-release` for an optimised build.
 
-### The SDL3 spike
+### Test scenes
 
-The window shows a 360×240 game screen scaled to fit. Move with the
-arrows or A/D and jump with Space or W; Esc quits. On a touch screen,
-touch the top band to jump and hold the left or right half to move. A
-pen (or the mouse) draws a trail whose dot size follows pressure and
-whose colour follows tilt; the eraser end clears it. The top-left
-readout shows the pointer's kind, position, pressure, tilt and eraser
-state; the bottom line shows the video driver and how many pen, touch
-and mouse events have arrived.
+The window shows a 360×240 game screen scaled to fit. Esc quits; F1
+shows the collision shapes (blue static, orange characters, green
+areas, white tops on one-way platforms). The bottom line shows the
+video driver and how many pen, touch and mouse events have arrived.
+
+- **`side`** (default): a side-on yard twice the screen's width, with
+  the camera following the player. Move with the arrows or A/D, jump
+  with Space, W or Up. The shed and garage roofs are jump-through; the
+  fence is too tall to jump from the ground, so the way past it is off
+  the garage roof. A patroller on the garage roof costs a life. On a
+  touch screen, touch the top band to jump and hold the left or right
+  half to move.
+- **`topdown`**: a fixed view over a grid of town blocks. Left/right turn
+  the tank, up/down drive it. Hold the mouse, pen or a finger down and
+  the tank steers towards it. No gravity: the same physics, in floating
+  mode.
+- **`input`**: draw with a pen, the mouse or a finger. Dot size follows
+  pressure and colour follows tilt; the pen's eraser end clears it. The
+  readout shows the pointer's kind, position, pressure, tilt and eraser
+  state. Use it to check what a new device passes through.
 
 SDL chooses X11 on the Chromebook by default. To try Wayland:
 `SDL_VIDEO_DRIVER=wayland ./build/native-release/pocket_lab`.
@@ -59,13 +72,17 @@ SDL chooses X11 on the Chromebook by default. To try Wayland:
 
 | Path | What |
 |---|---|
-| `src/engine/` | The Godot-inspired engine: nodes, scene tree, signals, input, platform interface |
-| `src/game/` | The game itself |
+| `src/engine/` | The Godot-inspired engine: nodes, scene tree, signals, input, drawing, camera, platform interface |
+| `src/engine/physics/` | Collision shapes, static and character bodies, areas, the physics space |
+| `src/platform/sdl3/` | The SDL3 platform: window, input, drawing |
+| `src/game/` | The test scenes (`side`, `topdown`, `input`) and their shared pieces |
 | `tests/` | Engine tests |
 
 ## Status
 
-Planning. The game will run on a small engine of its own, written in C++
-and inspired by Godot. The
-platform layer underneath is SDL3; see
-[PLAN.md](PLAN.md).
+Early engine work. The game runs on a small engine of its own, written
+in C++ and inspired by Godot,
+on SDL3. It has a scene tree, signals, input, drawing in local
+coordinates, cameras and screen-space layers, and a light physics layer
+that serves side-on and top-down games alike. No game yet: three test
+scenes. See [PLAN.md](PLAN.md).

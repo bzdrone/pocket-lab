@@ -3,6 +3,11 @@
 #include <algorithm>
 #include <cmath>
 
+#include "engine/camera_2d.h"
+#include "engine/canvas.h"
+#include "engine/physics/collision_object_2d.h"
+#include "engine/physics/collision_shape_2d.h"
+
 namespace pocket {
 
 namespace {
@@ -15,6 +20,11 @@ void collect_group(Node* node, std::string_view group, std::vector<Node*>& out) 
     for (int i = 0; i < node->get_child_count(); ++i) {
         collect_group(node->get_child(i), group, out);
     }
+}
+
+void collect_layers(Node* node, std::vector<CanvasLayer*>& out) {
+    if (CanvasLayer* layer = node->as_canvas_layer()) out.push_back(layer);
+    for (int i = 0; i < node->get_child_count(); ++i) collect_layers(node->get_child(i), out);
 }
 }  // namespace
 
@@ -29,6 +39,18 @@ SceneTree::SceneTree(int physics_ticks_per_second)
 SceneTree::~SceneTree() {
     root_->propagate_exit_tree();
     delete_queue_.clear();
+}
+
+void SceneTree::node_entered(Node* node) {
+    if (CollisionObject2D* object = node->as_collision_object()) physics_space_.add(object);
+    if (Camera2D* camera = node->as_camera2d()) {
+        if (camera->enabled && current_camera_ == nullptr) current_camera_ = camera;
+    }
+}
+
+void SceneTree::node_exiting(Node* node) {
+    if (CollisionObject2D* object = node->as_collision_object()) physics_space_.remove(object);
+    if (node == current_camera_) current_camera_ = nullptr;
 }
 
 int SceneTree::advance(double elapsed) {
@@ -54,9 +76,67 @@ int SceneTree::advance(double elapsed) {
 
 void SceneTree::step_physics() {
     root_->propagate_physics_process(physics_delta_);
+    physics_space_.update_areas();
     input_.end_physics_tick();
     flush_deletes();
     ++physics_tick_;
+}
+
+Transform2D SceneTree::get_canvas_transform() const {
+    Transform2D t;
+    if (current_camera_) t.origin = -current_camera_->get_screen_origin(viewport_size);
+    return t;
+}
+
+Vec2 SceneTree::screen_to_world(Vec2 screen) const {
+    // The camera only translates (no zoom or rotation yet).
+    return screen - get_canvas_transform().origin;
+}
+
+void SceneTree::draw(Canvas& canvas) {
+    Transform2D world = get_canvas_transform();
+    root_->propagate_draw(canvas, world);
+    if (debug_collisions) draw_collision_shapes(canvas, world);
+
+    std::vector<CanvasLayer*> layers;
+    collect_layers(root_.get(), layers);
+    std::stable_sort(layers.begin(), layers.end(),
+                     [](const CanvasLayer* a, const CanvasLayer* b) { return a->layer < b->layer; });
+    for (CanvasLayer* layer : layers) {
+        Transform2D screen;
+        screen.origin = layer->offset;
+        for (Node* child : layer->child_snapshot()) child->propagate_draw(canvas, screen);
+    }
+    canvas.set_transform({});
+}
+
+void SceneTree::draw_collision_shapes(Canvas& canvas, const Transform2D& world) const {
+    for (const CollisionObject2D* object : physics_space_.get_objects()) {
+        Color color{80, 140, 255, 255};  // static: blue
+        if (object->kind() == CollisionObject2D::Kind::Character) color = {255, 160, 60, 255};
+        if (object->kind() == CollisionObject2D::Kind::Area) color = {80, 220, 120, 255};
+        Color fill = color;
+        fill.a = 50;
+        for (const CollisionShape2D* s : object->get_shapes()) {
+            if (s->disabled) continue;
+            // Collision ignores rotation, so draw at the shape's position only.
+            Transform2D t;
+            t.origin = world.xform(s->get_global_position());
+            canvas.set_transform(t);
+            if (s->shape.type == Shape2D::Type::Circle) {
+                canvas.fill_circle({}, s->shape.radius, fill);
+                canvas.stroke_circle({}, s->shape.radius, color);
+            } else {
+                Vec2 half = s->shape.size / 2;
+                canvas.fill_rect(-half, s->shape.size, fill);
+                canvas.stroke_rect(-half, s->shape.size, color);
+                if (s->one_way_collision) {
+                    canvas.fill_rect(-half - Vec2{0, 1}, {s->shape.size.x, 2},
+                                     Color{255, 255, 255, 220});
+                }
+            }
+        }
+    }
 }
 
 double SceneTree::get_physics_interpolation_fraction() const {

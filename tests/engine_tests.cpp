@@ -7,7 +7,13 @@
 #include <string>
 #include <vector>
 
+#include "engine/camera_2d.h"
+#include "engine/canvas.h"
 #include "engine/node2d.h"
+#include "engine/physics/area_2d.h"
+#include "engine/physics/character_body_2d.h"
+#include "engine/physics/collision_shape_2d.h"
+#include "engine/physics/shape_2d.h"
 #include "engine/platform_headless.h"
 #include "engine/scene_tree.h"
 #include "engine/signal.h"
@@ -240,6 +246,226 @@ void test_node2d_transforms() {
     CHECK(near(g.x, 100) && near(g.y, 70));
 }
 
+// --- Physics ---------------------------------------------------------
+
+void test_shape_overlaps() {
+    Contact c;
+    auto box = Shape2D::rectangle({10, 10});
+    auto ball = Shape2D::circle(5);
+
+    // Rectangles: A just above B, overlapping by 2 vertically.
+    CHECK(collide_shapes(box, {0, -8}, box, {0, 0}, &c));
+    CHECK(near(c.normal.x, 0) && near(c.normal.y, -1) && near(c.depth, 2));
+    CHECK(!collide_shapes(box, {0, -10}, box, {0, 0}, &c));  // touching only
+
+    // Circles.
+    CHECK(collide_shapes(ball, {7, 0}, ball, {0, 0}, &c));
+    CHECK(near(c.normal.x, 1) && near(c.depth, 3));
+
+    // Circle beside a rectangle, then circle centre inside it.
+    CHECK(collide_shapes(ball, {-8, 0}, box, {0, 0}, &c));
+    CHECK(near(c.normal.x, -1) && near(c.depth, 2));
+    CHECK(collide_shapes(ball, {0, -4}, box, {0, 0}, &c));
+    CHECK(near(c.normal.y, -1) && near(c.depth, 6));
+
+    // Rectangle against circle: the normal flips.
+    CHECK(collide_shapes(box, {0, 0}, ball, {-8, 0}, &c));
+    CHECK(near(c.normal.x, 1) && near(c.depth, 2));
+}
+
+StaticBody2D* add_wall(Node* parent, Vec2 center, Vec2 size, bool one_way = false) {
+    auto* wall = parent->add_child<StaticBody2D>("Wall");
+    wall->position = center;
+    auto* shape = wall->add_child<CollisionShape2D>(Shape2D::rectangle(size));
+    shape->one_way_collision = one_way;
+    return wall;
+}
+
+// A body that falls under gravity (when `gravity` is set). If `push` is
+// set, its velocity is reset to it every tick, like a held key.
+class Faller : public CharacterBody2D {
+public:
+    explicit Faller(Shape2D shape) : CharacterBody2D("Faller") {
+        add_child<CollisionShape2D>(shape);
+    }
+    bool gravity = true;
+    Vec2 push{};
+
+protected:
+    void _physics_process(double delta) override {
+        if (gravity) velocity += get_gravity() * static_cast<real_t>(delta);
+        if (push != Vec2{}) velocity = push;
+        move_and_slide();
+    }
+};
+
+void run_ticks(SceneTree& tree, int n) {
+    for (int i = 0; i < n; ++i) tree.step_physics();
+}
+
+void test_move_and_slide_lands() {
+    SceneTree tree;
+    add_wall(tree.get_root(), {0, 100}, {200, 20});  // top at y = 90
+    auto* body = tree.get_root()->add_child<Faller>(Shape2D::rectangle({10, 10}));
+    body->position = {0, 0};
+    run_ticks(tree, 120);
+    CHECK(body->is_on_floor());
+    CHECK(near(body->position.y, 85, 0.05));
+    CHECK(near(body->velocity.y, 0, 1e-3));
+    CHECK(body->get_floor_normal().y < -0.99f);
+}
+
+void test_move_and_slide_wall() {
+    SceneTree tree;
+    add_wall(tree.get_root(), {50, 0}, {10, 400});  // left face at x = 45
+    auto* body = tree.get_root()->add_child<Faller>(Shape2D::rectangle({10, 10}));
+    body->gravity = false;
+    body->push = {200, 50};
+    run_ticks(tree, 30);
+    CHECK(near(body->position.x, 40, 0.05));  // stopped at the wall
+    CHECK(body->position.y > 20);             // still sliding down it
+    CHECK(body->is_on_wall());
+    CHECK(!body->is_on_floor());
+}
+
+void test_one_way_platform() {
+    SceneTree tree;
+    add_wall(tree.get_root(), {0, 0}, {100, 4}, true);  // plank, top at y = -2
+    auto* body = tree.get_root()->add_child<Faller>(Shape2D::rectangle({10, 10}));
+    body->position = {0, 40};
+    body->velocity = {0, -400};  // jumping up through it
+    bool passed_above = false;
+    for (int i = 0; i < 120; ++i) {
+        tree.step_physics();
+        if (body->position.y < -10) passed_above = true;
+    }
+    CHECK(passed_above);
+    CHECK(body->is_on_floor());
+    CHECK(near(body->position.y, -7, 0.05));  // resting on top
+}
+
+void test_floating_mode() {
+    SceneTree tree;
+    add_wall(tree.get_root(), {0, 50}, {200, 20});
+    auto* body = tree.get_root()->add_child<Faller>(Shape2D::circle(5));
+    body->motion_mode = CharacterBody2D::MotionMode::Floating;
+    body->gravity = false;
+    body->push = {0, 100};
+    run_ticks(tree, 60);
+    CHECK(!body->is_on_floor());
+    CHECK(body->is_on_wall());
+    CHECK(near(body->position.y, 35, 0.05));
+}
+
+void test_layers_and_masks() {
+    SceneTree tree;
+    auto* wall = add_wall(tree.get_root(), {0, 100}, {200, 20});
+    wall->collision_layer = 1u << 4;  // a layer the body doesn't look for
+    auto* body = tree.get_root()->add_child<Faller>(Shape2D::rectangle({10, 10}));
+    run_ticks(tree, 120);
+    CHECK(body->position.y > 120);  // fell through
+    CHECK(!body->is_on_floor());
+
+    body->set_collision_mask_value(5, true);
+    CHECK(body->can_collide_with(*wall));
+}
+
+void test_area_signals() {
+    SceneTree tree;
+    auto* area = tree.get_root()->add_child<Area2D>();
+    area->add_child<CollisionShape2D>(Shape2D::rectangle({20, 20}));
+    int entered = 0;
+    int exited = 0;
+    area->body_entered.connect([&](Node2D*) { ++entered; });
+    area->body_exited.connect([&](Node2D*) { ++exited; });
+
+    auto* body = tree.get_root()->add_child<Faller>(Shape2D::circle(3));
+    body->gravity = false;
+    body->position = {-60, 0};
+    body->velocity = {120, 0};  // crosses the area in about a second
+    run_ticks(tree, 30);
+    CHECK(entered == 1 && exited == 0);
+    CHECK(area->get_overlapping_bodies().size() == 1);
+    run_ticks(tree, 60);
+    CHECK(entered == 1 && exited == 1);
+    CHECK(area->get_overlapping_bodies().empty());
+
+    // A body leaving the tree while inside counts as exiting.
+    body->position = {0, 0};
+    body->velocity = {};
+    run_ticks(tree, 1);
+    CHECK(entered == 2);
+    body->queue_free();
+    run_ticks(tree, 1);
+    CHECK(exited == 2);
+}
+
+// --- Drawing and cameras -------------------------------------------------
+
+class RecordingCanvas : public Canvas {
+public:
+    std::vector<Vec2> rect_positions;
+    int polygons = 0;
+
+protected:
+    void backend_fill_rect(Vec2 position, Vec2, Color) override { rect_positions.push_back(position); }
+    void backend_line(Vec2, Vec2, Color) override {}
+    void backend_fill_convex(const Vec2*, int, Color) override { ++polygons; }
+    void backend_text(Vec2, std::string_view, Color) override {}
+};
+
+class Dot : public Node2D {
+public:
+    Dot() : Node2D("Dot") {}
+
+protected:
+    void _draw(Canvas& canvas) override { canvas.fill_rect({0, 0}, {1, 1}, Color{}); }
+};
+
+void test_camera_and_layers() {
+    SceneTree tree;  // viewport 360×240
+    auto* dot = tree.get_root()->add_child<Dot>();
+    dot->position = {500, 100};
+    auto* camera = tree.get_root()->add_child<Camera2D>();
+    camera->position = {500, 100};
+    camera->limit_left = 0;
+    camera->limit_top = 0;
+    camera->limit_right = 600;
+    camera->limit_bottom = 240;
+    CHECK(camera->is_current());
+
+    // Centred on x = 500, but the right limit stops the view at 600, so
+    // the screen's left edge is 240; vertically the view fits exactly.
+    CHECK(near(camera->get_screen_origin(tree.viewport_size).x, 240));
+    CHECK(near(camera->get_screen_origin(tree.viewport_size).y, 0));
+
+    auto* layer = tree.get_root()->add_child<CanvasLayer>();
+    auto* hud_dot = layer->add_child<Dot>();
+    hud_dot->position = {10, 10};
+
+    RecordingCanvas canvas;
+    tree.draw(canvas);
+    CHECK(canvas.rect_positions.size() == 2);
+    CHECK(canvas.rect_positions.size() == 2 && near(canvas.rect_positions[0].x, 260));
+    CHECK(canvas.rect_positions.size() == 2 && near(canvas.rect_positions[1].x, 10));
+    CHECK(near(tree.screen_to_world({0, 0}).x, 240));
+
+    // A rotated node draws its rectangle as a polygon.
+    dot->rotation = 0.5f;
+    canvas.rect_positions.clear();
+    tree.draw(canvas);
+    CHECK(canvas.polygons == 1);
+    CHECK(canvas.rect_positions.size() == 1);  // only the HUD dot
+
+    // Children inherit the parent's transform.
+    auto* child = dot->add_child<Dot>();
+    child->position = {2, 0};
+    dot->rotation = 0;
+    canvas.rect_positions.clear();
+    tree.draw(canvas);
+    CHECK(canvas.rect_positions.size() == 3 && near(canvas.rect_positions[1].x, 262));
+}
+
 void test_headless_run() {
     Log log;  // outlives the tree, which logs exits when destroyed
     SceneTree tree;
@@ -265,6 +491,14 @@ int main() {
     test_input();
     test_node2d_transforms();
     test_headless_run();
+    test_shape_overlaps();
+    test_move_and_slide_lands();
+    test_move_and_slide_wall();
+    test_one_way_platform();
+    test_floating_mode();
+    test_layers_and_masks();
+    test_area_signals();
+    test_camera_and_layers();
     if (g_failures == 0) {
         std::printf("all engine tests passed\n");
         return 0;

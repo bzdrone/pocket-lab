@@ -20,12 +20,18 @@ if(POCKET_SANITIZE)
 endif()
 
 add_library(pocket_engine STATIC
+    src/engine/camera_2d.cpp
+    src/engine/canvas.cpp
     src/engine/input.cpp
     src/engine/node.cpp
     src/engine/node2d.cpp
     src/engine/platform.cpp
     src/engine/platform_headless.cpp
-    src/engine/scene_tree.cpp)
+    src/engine/scene_tree.cpp
+    src/engine/physics/character_body_2d.cpp
+    src/engine/physics/collision_object_2d.cpp
+    src/engine/physics/physics_space_2d.cpp
+    src/engine/physics/shape_2d.cpp)
 target_include_directories(pocket_engine PUBLIC src)
 target_link_libraries(pocket_engine PUBLIC pocket_options)
 
@@ -33,8 +39,10 @@ option(POCKET_WITH_SDL3 "Build the SDL3 platform (downloads SDL)" ON)
 
 add_executable(pocket_lab
     src/game/main.cpp
-    src/game/player.cpp
-    src/game/spike_nodes.cpp)
+    src/game/common.cpp
+    src/game/input_scene.cpp
+    src/game/side_scene.cpp
+    src/game/topdown_scene.cpp)
 target_link_libraries(pocket_lab PRIVATE pocket_engine)
 
 if(POCKET_WITH_SDL3)
@@ -67,4 +75,6 @@ enable_testing()
 add_executable(engine_tests tests/engine_tests.cpp)
 target_link_libraries(engine_tests PRIVATE pocket_engine)
 add_test(NAME engine_tests COMMAND engine_tests)
-add_test(NAME headless_run COMMAND pocket_lab --headless --frames 120)
+add_test(NAME headless_side COMMAND pocket_lab --headless --scene side --frames 120)
+add_test(NAME headless_topdown COMMAND pocket_lab --headless --scene topdown --frames 120)
+add_test(NAME headless_input COMMAND pocket_lab --headless --scene input --frames 10)

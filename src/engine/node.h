@@ -6,9 +6,14 @@
 #include <utility>
 #include <vector>
 
+#include "engine/math.h"
+
 namespace pocket {
 
+class Camera2D;
 class Canvas;
+class CanvasLayer;
+class CollisionObject2D;
 class Node2D;
 class SceneTree;
 
@@ -21,8 +26,10 @@ class SceneTree;
 //   _physics_process(dt)   every fixed tick, parent first
 //   _process(dt)           every rendered frame, parent first
 //   _draw(canvas)          every rendered frame, parent first (children
-//                          draw on top); unlike Godot, there is no
-//                          queue_redraw(): everything redraws each frame
+//                          draw on top), in the node's local coordinates.
+//                          Unlike Godot, any node may draw (not only
+//                          CanvasItems), and there is no queue_redraw():
+//                          everything redraws each frame
 //   _exit_tree()           children first, then parent
 //
 // Parents own their children. Free nodes with queue_free(), which waits
@@ -68,8 +75,12 @@ public:
     void queue_free();
     bool is_queued_for_deletion() const { return queued_for_deletion_; }
 
-    // Without RTTI there is no dynamic_cast; nodes that are 2D say so here.
+    // Without RTTI there is no dynamic_cast; engine node types say what
+    // they are here.
     virtual Node2D* as_node2d() { return nullptr; }
+    virtual CollisionObject2D* as_collision_object() { return nullptr; }
+    virtual Camera2D* as_camera2d() { return nullptr; }
+    virtual CanvasLayer* as_canvas_layer() { return nullptr; }
 
 protected:
     virtual void _enter_tree() {}
@@ -87,7 +98,10 @@ private:
     void propagate_exit_tree();
     void propagate_physics_process(double delta);
     void propagate_process(double delta);
-    void propagate_draw(Canvas& canvas);
+    // Draws this subtree; `parent_transform` maps the parent's local
+    // coordinates to screen pixels. CanvasLayer subtrees are skipped here
+    // and drawn by the SceneTree afterwards.
+    void propagate_draw(Canvas& canvas, const Transform2D& parent_transform);
     std::vector<Node*> child_snapshot() const;
 
     std::string name_;

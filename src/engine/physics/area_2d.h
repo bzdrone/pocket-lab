@@ -1,0 +1,36 @@
+#pragma once
+
+#include <vector>
+
+#include "engine/physics/collision_object_2d.h"
+#include "engine/signal.h"
+
+namespace pocket {
+
+// Detects bodies and areas overlapping it, without blocking them: pickups,
+// triggers, hitboxes. As in Godot, overlaps are checked after each
+// physics tick, and the signals fire then. Detection uses this area's
+// mask against the other object's layer.
+class Area2D : public CollisionObject2D {
+public:
+    explicit Area2D(std::string name = "Area2D") : CollisionObject2D(std::move(name)) {}
+
+    Signal<Node2D*> body_entered;
+    Signal<Node2D*> body_exited;
+    Signal<Area2D*> area_entered;
+    Signal<Area2D*> area_exited;
+
+    bool monitoring = true;
+
+    const std::vector<CollisionObject2D*>& get_overlapping_bodies() const { return bodies_; }
+    const std::vector<CollisionObject2D*>& get_overlapping_areas() const { return areas_; }
+
+    Kind kind() const override { return Kind::Area; }
+
+private:
+    friend class PhysicsSpace2D;
+    std::vector<CollisionObject2D*> bodies_;
+    std::vector<CollisionObject2D*> areas_;
+};
+
+}  // namespace pocket

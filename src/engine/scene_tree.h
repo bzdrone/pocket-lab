@@ -7,16 +7,17 @@
 
 #include "engine/input.h"
 #include "engine/node.h"
+#include "engine/physics/physics_space_2d.h"
 
 namespace pocket {
 
 // Owns the root node and runs the main loop's two clocks, as in Godot:
 //
-// - Physics ticks at a fixed rate (default 60 Hz). This is the simulation:
-//   the part that will be predicted, resimulated, traced and replayed.
-//   Each tick has a number, counted from zero.
-// - Process frames at whatever rate the platform draws. Use them for
-//   presentation only: interpolation, smoothing, drawing.
+// - Physics ticks at a fixed rate (default 60 Hz): _physics_process,
+//   then Area2D overlap signals. Each tick has a number, counted from
+//   zero.
+// - Process frames at whatever rate the platform draws: _process, then
+//   drawing. Use them for presentation only.
 //
 // advance(elapsed) runs as many physics ticks as the elapsed real time
 // covers (up to a cap), then one process frame.
@@ -31,16 +32,34 @@ public:
     Node* get_root() const { return root_.get(); }
     Input& input() { return input_; }
     const Input& input() const { return input_; }
+    PhysicsSpace2D& physics_space() { return physics_space_; }
+    const PhysicsSpace2D& physics_space() const { return physics_space_; }
 
     // Runs physics ticks for `elapsed` seconds of real time, then one
     // process frame. Returns the number of physics ticks run.
     int advance(double elapsed);
     // Runs exactly one physics tick, without a process frame.
     void step_physics();
-    // Calls _draw on every node, in tree order. Platforms call this once
-    // per frame, after advance().
-    void draw(Canvas& canvas) { root_->propagate_draw(canvas); }
 
+    // --- Drawing ---
+    // Size of the game screen in pixels (Godot's viewport size).
+    Vec2 viewport_size{360, 240};
+    // Draws the world through the current camera, then (if enabled) the
+    // collision shapes, then each CanvasLayer in screen space. Platforms
+    // call this once per frame, after advance().
+    void draw(Canvas& canvas);
+    // Maps world coordinates to screen pixels: the current camera's view.
+    Transform2D get_canvas_transform() const;
+    // Screen pixels (such as a pointer position) to world coordinates.
+    Vec2 screen_to_world(Vec2 screen) const;
+    // Draw every collision shape on top of the world (Godot's "Visible
+    // Collision Shapes" debug option).
+    bool debug_collisions = false;
+
+    Camera2D* get_current_camera() const { return current_camera_; }
+    void set_current_camera(Camera2D* camera) { current_camera_ = camera; }
+
+    // --- Clocks ---
     uint64_t get_physics_tick() const { return physics_tick_; }
     uint64_t get_frame() const { return frame_; }
     int get_physics_ticks_per_second() const { return ticks_per_second_; }
@@ -61,12 +80,18 @@ public:
 
 private:
     friend class Node;
+    void node_entered(Node* node);
+    void node_exiting(Node* node);
     void queue_delete(Node* node);
     void unqueue_delete(Node* node);
     void flush_deletes();
+    void draw_collision_shapes(Canvas& canvas, const Transform2D& world) const;
 
+    // Declared before root_ so it outlives the nodes that unregister.
+    PhysicsSpace2D physics_space_;
     std::unique_ptr<Node> root_;
     Input input_;
+    Camera2D* current_camera_ = nullptr;
     std::vector<Node*> delete_queue_;
     int ticks_per_second_;
     double physics_delta_;

@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <string>
+#include <vector>
 
 #include "engine/canvas.h"
 #include "engine/scene_tree.h"
@@ -15,32 +16,36 @@ class Sdl3Canvas : public Canvas {
 public:
     explicit Sdl3Canvas(SDL_Renderer* renderer) : renderer_(renderer) {}
 
-    void fill_rect(Vec2 position, Vec2 size, Color color) override {
+protected:
+    void backend_fill_rect(Vec2 position, Vec2 size, Color color) override {
         set_color(color);
         SDL_FRect rect{position.x, position.y, size.x, size.y};
         SDL_RenderFillRect(renderer_, &rect);
     }
 
-    void draw_line(Vec2 from, Vec2 to, Color color) override {
+    void backend_line(Vec2 from, Vec2 to, Color color) override {
         set_color(color);
         SDL_RenderLine(renderer_, from.x, from.y, to.x, to.y);
     }
 
-    void fill_circle(Vec2 center, real_t radius, Color color) override {
-        set_color(color);
-        if (radius < 0.5f) {
-            SDL_RenderPoint(renderer_, center.x, center.y);
-            return;
+    void backend_fill_convex(const Vec2* points, int count, Color color) override {
+        set_color(color);  // untextured geometry uses the draw blend mode
+        SDL_FColor c{color.r / 255.0f, color.g / 255.0f, color.b / 255.0f, color.a / 255.0f};
+        vertices_.clear();
+        indices_.clear();
+        for (int i = 0; i < count; ++i) {
+            vertices_.push_back(SDL_Vertex{{points[i].x, points[i].y}, c, {0, 0}});
         }
-        // One horizontal line per pixel row.
-        for (real_t dy = -radius; dy <= radius; dy += 1) {
-            real_t half = std::sqrt(std::max<real_t>(0, radius * radius - dy * dy));
-            SDL_RenderLine(renderer_, center.x - half, center.y + dy, center.x + half,
-                           center.y + dy);
+        for (int i = 1; i + 1 < count; ++i) {  // triangle fan
+            indices_.push_back(0);
+            indices_.push_back(i);
+            indices_.push_back(i + 1);
         }
+        SDL_RenderGeometry(renderer_, nullptr, vertices_.data(), count, indices_.data(),
+                           static_cast<int>(indices_.size()));
     }
 
-    void draw_text(Vec2 position, std::string_view text, Color color) override {
+    void backend_text(Vec2 position, std::string_view text, Color color) override {
         set_color(color);
         std::string s(text);  // SDL needs a terminated string
         SDL_RenderDebugText(renderer_, position.x, position.y, s.c_str());
@@ -53,6 +58,8 @@ private:
     }
 
     SDL_Renderer* renderer_;
+    std::vector<SDL_Vertex> vertices_;
+    std::vector<int> indices_;
 };
 
 Sdl3Platform::Sdl3Platform() = default;
@@ -96,22 +103,20 @@ bool Sdl3Platform::init(const char* title, int window_scale) {
 
 namespace {
 
-const char* action_for_key(SDL_Scancode code) {
-    switch (code) {
-        case SDL_SCANCODE_LEFT:
-        case SDL_SCANCODE_A:
-            return "move_left";
-        case SDL_SCANCODE_RIGHT:
-        case SDL_SCANCODE_D:
-            return "move_right";
-        case SDL_SCANCODE_SPACE:
-        case SDL_SCANCODE_UP:
-        case SDL_SCANCODE_W:
-            return "jump";
-        default:
-            return nullptr;
-    }
-}
+struct KeyAction {
+    SDL_Scancode key;
+    const char* action;
+};
+
+// A key can drive several actions (Up is both "jump" and "move_up").
+constexpr KeyAction kKeyActions[] = {
+    {SDL_SCANCODE_LEFT, "move_left"},   {SDL_SCANCODE_A, "move_left"},
+    {SDL_SCANCODE_RIGHT, "move_right"}, {SDL_SCANCODE_D, "move_right"},
+    {SDL_SCANCODE_UP, "move_up"},       {SDL_SCANCODE_W, "move_up"},
+    {SDL_SCANCODE_UP, "jump"},          {SDL_SCANCODE_W, "jump"},
+    {SDL_SCANCODE_SPACE, "jump"},       {SDL_SCANCODE_DOWN, "move_down"},
+    {SDL_SCANCODE_S, "move_down"},      {SDL_SCANCODE_F1, "debug_collisions"},
+};
 
 }  // namespace
 
@@ -129,8 +134,12 @@ void Sdl3Platform::handle_event(Input& input, SDL_Event& event) {
         case SDL_EVENT_KEY_UP:
             if (event.key.scancode == SDL_SCANCODE_ESCAPE && event.key.down) {
                 quit_requested_ = true;
-            } else if (const char* action = action_for_key(event.key.scancode)) {
-                if (!event.key.repeat) input.set_action_strength(action, event.key.down ? 1 : 0);
+            } else if (!event.key.repeat) {
+                for (const KeyAction& k : kKeyActions) {
+                    if (k.key == event.key.scancode) {
+                        input.set_action_strength(k.action, event.key.down ? 1 : 0);
+                    }
+                }
             }
             break;
 
@@ -234,9 +243,11 @@ void Sdl3Platform::end_frame(SceneTree& tree) {
     SDL_SetRenderDrawColor(renderer_, 24, 26, 38, 255);
     SDL_RenderClear(renderer_);
 
+    tree.viewport_size = {static_cast<real_t>(kScreenWidth), static_cast<real_t>(kScreenHeight)};
     tree.draw(*canvas_);
 
-    // Platform diagnostics along the bottom edge.
+    // Platform diagnostics along the bottom edge, in screen space.
+    canvas_->set_transform({});
     char line[96];
     std::snprintf(line, sizeof line, "%s  pen:%u touch:%u mouse:%u",
                   SDL_GetCurrentVideoDriver(), pen_events_, touch_events_, mouse_events_);

@@ -82,8 +82,7 @@ groups, deferred `queue_free`), `Node2D` (transforms), `Signal`, `Input`
 (named actions; "just pressed" per physics tick), `SceneTree` (root,
 fixed 60 Hz physics tick with a tick counter, per-frame process, backlog
 cap, interpolation fraction), and the `Platform` interface with a
-headless implementation (fixed time step, scripted input). `src/game/`
-has a placeholder `Player` and a headless `main`.
+headless implementation (fixed time step, scripted input).
 
 ## SDL3 spike
 
@@ -118,35 +117,62 @@ copy of the video or of the game that inspired it.
 | Town sweep (inspired by Crossfire) | Top-down, fixed camera | A tile grid of roads, vehicles following a road graph, waves, items |
 | Command Seat (inspired by Battlezone) | Top-down, following camera | Rotating vehicles and turrets, point-and-select orders (suits pen and touch), pathfinding, radar, fog of war, harvesting and building |
 
-## Physics-lite layer (planned next)
+## Physics-lite layer (built)
 
-The Godot pieces that let one core serve both views:
+The Godot pieces that let one core serve both views, in
+`src/engine/physics/` and `src/engine/camera_2d.h`:
 
-- **`CollisionShape2D`**: rectangle and circle to start.
+- **`CollisionShape2D`** with a `Shape2D`: axis-aligned rectangle or
+  circle. Collision ignores rotation and scale; rotating vehicles use
+  circles.
 - **`StaticBody2D`**: walls, floors and roofs.
 - **`CharacterBody2D`** with Godot's two motion modes: *grounded*
-  (side-on: gravity, floor, walls, `is_on_floor()`) and *floating*
-  (top-down: no floor, slide along walls). One `move_and_slide()`
-  serves both, so ground units and a flying unit can share a scene.
-  One-way collision for jump-through platforms.
-- **`Area2D`**: pickups and triggers (enter and exit signals).
-- **Collision layers and masks**: teams, projectiles.
-- **`Camera2D`**: follows a node (with limits) or stays fixed.
-- **`CanvasLayer`**: HUD and radar drawn in screen space over the world.
+  (floor, wall and ceiling judged against `up_direction` and
+  `floor_max_angle`) and *floating* (every contact is a wall). As in
+  Godot, it doesn't apply gravity itself; game code adds
+  `get_gravity() * delta`. `move_and_slide()` steps in pieces no bigger
+  than half the smallest shape, pushes out along the shortest
+  separation, and slides the rest of the motion and the velocity.
+  One-way shapes block only bodies coming down from above.
+- **`Area2D`**: `body_entered`/`body_exited` and `area_entered`/
+  `area_exited` signals, fired after each physics tick, and when a body
+  leaves the tree.
+- **Collision layers and masks** on every collision object.
+- **`PhysicsSpace2D`**, owned by the scene tree: checks every pair (a
+  spatial grid comes when a game needs hundreds of objects). Default
+  gravity 980 px/s² down, as in Godot.
+- **`Camera2D`**: the first enabled camera to enter the tree is current;
+  it centres the view, kept inside its limits, rounded to whole pixels.
+  No zoom, rotation or smoothing yet. `SceneTree::screen_to_world` maps
+  pointer positions into the world.
+- **`CanvasLayer`**: children draw in screen space after the world, by
+  `layer`.
+- **`_draw` in local coordinates, as in Godot** (decided 2026-11-30):
+  before each node's `_draw`, the canvas takes the node's global
+  transform combined with the camera, so a node draws around its own
+  origin and rotation, parents and the camera apply automatically.
+  Unlike Godot, any node may draw, not only `Node2D`s. `Canvas` has
+  filled and outlined rectangles and circles, lines, convex polygons and
+  debug text. `Node2D::visible` hides a subtree.
+- **F1** toggles the collision-shape view (`SceneTree::debug_collisions`).
 
-Later, as the games need them: a tile map, a navigation graph, and
-filled polygons in `Canvas` for code-drawn vehicles in the videos' flat,
-outlined style.
+**Test scenes** (`--scene`): `side` (yard with jump-through roofs, a
+fence, a patroller, pickups, following camera, touch controls),
+`topdown` (town grid, rotating tank driven by keys or pointer, fixed
+camera) and `input` (the SDL3 spike's pen and touch readout). All are
+original placeholders. Each runs headless in CTest; engine tests cover
+shape overlaps, landing, wall sliding, one-way platforms, floating mode,
+layers, area signals, camera limits, canvas layers and local drawing.
 
-**Proving it:** two small test scenes sharing the core, chosen with
-`--scene`: a *side* scene (low roof, high roof, a patroller) and a
-*top-down* scene (walls on a grid, a vehicle that rotates and drives).
-Both are original placeholders. The class layout gets proposed for
-approval before the code is written.
+**Played by hand (2026-11-30):** the `side` scene looks good to the user
+on the Chromebook. `topdown` not yet played by hand.
+
+Later, as the games need them: a tile map, a navigation graph, sprites,
+camera zoom and smoothing, a spatial grid for the physics space.
 
 ## Next
 
-1. Physics-lite layer and the two test scenes (above).
+1. Play `topdown` by hand, and pick what to build next.
 2. Handheld build (waiting until the user is home with the device): an
    ARM cross-compile preset, and SDL3 on the RG34XXSP (KMSDRM), checked
    against the facts above.

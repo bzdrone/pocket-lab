@@ -2,6 +2,8 @@
 
 #include <cassert>
 
+#include "engine/canvas.h"
+#include "engine/node2d.h"
 #include "engine/scene_tree.h"
 
 namespace pocket {
@@ -112,6 +114,7 @@ std::vector<Node*> Node::child_snapshot() const {
 
 void Node::propagate_enter_tree(SceneTree* tree) {
     tree_ = tree;
+    tree->node_entered(this);  // registers physics objects and cameras
     _enter_tree();
     for (Node* c : child_snapshot()) c->propagate_enter_tree(tree);
 }
@@ -127,6 +130,7 @@ void Node::propagate_ready() {
 void Node::propagate_exit_tree() {
     for (Node* c : child_snapshot()) c->propagate_exit_tree();
     _exit_tree();
+    tree_->node_exiting(this);
     if (queued_for_deletion_) {
         // A queued node that leaves the tree is no longer the tree's to free.
         tree_->unqueue_delete(this);
@@ -145,9 +149,16 @@ void Node::propagate_process(double delta) {
     for (Node* c : child_snapshot()) c->propagate_process(delta);
 }
 
-void Node::propagate_draw(Canvas& canvas) {
+void Node::propagate_draw(Canvas& canvas, const Transform2D& parent_transform) {
+    if (as_canvas_layer()) return;  // drawn later, in screen space
+    Transform2D transform = parent_transform;
+    if (Node2D* n = as_node2d()) {
+        if (!n->visible) return;
+        transform = parent_transform * n->get_transform();
+    }
+    canvas.set_transform(transform);
     _draw(canvas);
-    for (Node* c : child_snapshot()) c->propagate_draw(canvas);
+    for (Node* c : child_snapshot()) c->propagate_draw(canvas, transform);
 }
 
 }  // namespace pocket
