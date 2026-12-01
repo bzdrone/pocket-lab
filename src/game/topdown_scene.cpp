@@ -66,6 +66,15 @@ struct Drive {
     real_t drive = 0;
 };
 
+// One hit on a vehicle: how much, and who caused it (attacker id 0:
+// unknown), for scoring and attribution.
+struct Hit {
+    int amount = 0;
+    int attacker_id = 0;
+    int attacker_team = -1;
+    const char* cause = "";
+};
+
 // Decides what a vehicle does each physics tick, for a human (input) or a
 // bot (AI). The vehicle calls it during its own tick: drive() before it
 // moves, then aim_heading() and wants_fire() after it has moved and turned
@@ -93,8 +102,8 @@ public:
 // walls. Created in code, not in scene files.
 class Bullet : public Area2D {
 public:
-    Bullet(Vec2 at, Vec2 velocity, double life, int damage, uint32_t targets, bool bright)
-        : Area2D("Bullet"), velocity_(velocity), life_(life), damage_(damage), bright_(bright) {
+    Bullet(Vec2 at, Vec2 velocity, double life, Hit hit, uint32_t targets, bool bright)
+        : Area2D("Bullet"), velocity_(velocity), life_(life), hit_(hit), bright_(bright) {
         position = at;
         collision_layer = 0;  // nothing looks for bullets
         collision_mask = kLayerWorld | targets;
@@ -125,7 +134,7 @@ protected:
 private:
     Vec2 velocity_;
     double life_;
-    int damage_;
+    Hit hit_;
     bool bright_;
 };
 
@@ -170,12 +179,39 @@ public:
     int max_health = 1;
     int health = 1;
 
-    virtual void take_damage(int amount) = 0;
+    // The team and player (id and name) controlling it.
+    int team = 0;
+    int owner_id = 0;
+    std::string owner_name;
 
-    void possess(Controller* controller) {
+    virtual void take_damage(const Hit& hit) = 0;
+    // Whether opponents should aim at it now (not while destroyed).
+    virtual bool is_targetable() const { return true; }
+
+    // Taken over by a player: its controller, id, name and team. The
+    // team sets its collision layers: on its team's layer, blocked by the
+    // world and its teammates, passing through opponents (as Town Sweep
+    // has always played); a "Hitbox" area looks for opponents.
+    void possess(Controller* controller, int id, std::string name, int player_team) {
+        owner_id = id;
+        owner_name = std::move(name);
+        set_team(player_team);
         controller_ = controller;
         if (controller_) controller_->possessed(*this);
     }
+
+    void set_team(int t) {
+        team = t;
+        collision_layer = team_layer(team);
+        collision_mask = kLayerWorld | team_layer(team);
+        Node* hitbox = get_node("Hitbox");
+        if (CollisionObject2D* object = hitbox ? hitbox->as_collision_object() : nullptr) {
+            object->collision_mask = opponent_layers(team);
+        }
+    }
+
+    // The nearest opponent it could target, or nullptr.
+    Vehicle* nearest_opponent();
 
     // The heading rounded to the nearest sheet column (or as is, without sprites).
     real_t shown(real_t h) const {
@@ -229,8 +265,9 @@ protected:
         }
         if (controller_ && cooldown_ <= 0 && controller_->wants_fire(*this)) {
             Vec2 dir = direction(shown(turret_heading));
-            world_of(this)->add_child<Bullet>(position + dir * muzzle_, dir * shell_speed_, shell_life_,
-                                              shell_damage_, shell_targets_, bright_shells_);
+            Hit hit{shell_damage_, owner_id, team, "shell"};
+            world_of(this)->add_child<Bullet>(position + dir * muzzle_, dir * shell_speed_, shell_life_, hit,
+                                              opponent_layers(team), bright_shells_);
             cooldown_ = reload_;
         }
     }
@@ -278,13 +315,27 @@ protected:
 
     Controller* controller() const { return controller_; }
 
+    // Tells the scene's Events this vehicle was destroyed by `hit`.
+    void report_destroyed(const Hit& hit, int points) {
+        Events* events = find_events(get_tree());
+        if (!events) return;
+        UnitDestroyed e;
+        e.victim = owner_name.empty() ? get_name() : owner_name;
+        e.victim_team = team;
+        e.points = points;
+        e.attacker_id = hit.attacker_id;
+        e.attacker_team = hit.attacker_team;
+        e.cause = hit.cause;
+        e.position = position;
+        events->unit_destroyed.emit(e);
+    }
+
     // The gun (set by each vehicle type; reload and shell_damage are also
-    // properties).
+    // properties). Shells hit the vehicle's opponents.
     real_t muzzle_ = 30;
     real_t shell_speed_ = 520;
     double shell_life_ = 0.6;
     int shell_damage_ = 1;
-    uint32_t shell_targets_ = 0;
     bool bright_shells_ = false;
     double reload_ = 1;
 
@@ -327,30 +378,44 @@ private:
 
 real_t Controller::aim_heading(Vehicle& vehicle) { return vehicle.turret_heading; }
 
+Vehicle* Vehicle::nearest_opponent() {
+    Vehicle* best = nullptr;
+    real_t best_distance = 0;
+    for (Node* n : get_tree()->get_nodes_in_group("vehicles")) {
+        auto* other = static_cast<Vehicle*>(n);
+        if (other == this || other->team == team || !other->is_targetable()) continue;
+        real_t d = (other->position - position).length();
+        if (!best || d < best_distance) {
+            best = other;
+            best_distance = d;
+        }
+    }
+    return best;
+}
+
 void Bullet::_ready() {
     body_entered.connect([this](Node2D* body) {
         if (is_queued_for_deletion()) return;
-        if (body->is_in_group("vehicles")) static_cast<Vehicle*>(body)->take_damage(damage_);
+        if (body->is_in_group("vehicles")) static_cast<Vehicle*>(body)->take_damage(hit_);
         get_parent()->add_child<Explosion>(position, 8.0f);
         queue_free();
     });
 }
 
-// The player's tank body, with its turret fixed forward. It has health;
+// The player's tank body (team 0 by default; its player sets the team),
+// with its turret fixed forward. It has health;
 // at zero it loses a life and goes back to where it started, at full
 // health and safe for a moment (it blinks meanwhile). Its controller is
 // normally a HumanController. Properties: Vehicle's.
 class Tank : public Vehicle {
 public:
     Tank() : Vehicle("Tank") {
-        collision_layer = kLayerPlayer;
-        collision_mask = kLayerWorld;
+        set_team(0);
         max_health = 100;
         muzzle_ = 30;
         shell_speed_ = 520;
         shell_life_ = 0.6;
         shell_damage_ = 1;
-        shell_targets_ = kLayerEnemy;
         bright_shells_ = true;
         reload_ = 0.34;
     }
@@ -358,12 +423,13 @@ public:
     static constexpr double kRespawnSafe = 1.5;
     static constexpr double kHitSafe = 0.4;
 
-    void take_damage(int amount) override {
+    void take_damage(const Hit& hit) override {
         if (safe_time_ > 0) return;
-        health -= amount;
+        health -= hit.amount;
         start_flash();
         safe_time_ = kHitSafe;
         if (health <= 0) {
+            report_destroyed(hit, 0);
             if (Lives* lives = find_lives(get_tree())) lives->lose_life();
             world_of(this)->add_child<Explosion>(position, 24.0f);
             position = start_position_;
@@ -407,9 +473,9 @@ private:
     double safe_time_ = 0;
 };
 
-// An enemy vehicle body. It collides with walls and other enemies but
-// passes through the player; a child Area2D named "Hitbox" damages the
-// player on contact. It is in the "enemies" group (waves wait for that
+// An enemy vehicle body (team 1 by default; its player sets the team). It
+// collides with walls and teammates but passes through opponents; a child
+// Area2D named "Hitbox" damages opponents on contact. It is in the "enemies" group (waves wait for that
 // group to empty). Destroyed, it scores and explodes; then it's removed,
 // or with respawn_seconds set, comes back where it started after that
 // long. Damaged, it shows health pips. Its controller is normally a
@@ -419,8 +485,7 @@ private:
 class Enemy : public Vehicle {
 public:
     Enemy() : Vehicle("Enemy") {
-        collision_layer = kLayerEnemy;
-        collision_mask = kLayerWorld | kLayerEnemy;
+        set_team(1);
         speed = 90;
         turn_speed = 4;
         turret_turn_speed = 2.5;
@@ -428,18 +493,17 @@ public:
         shell_speed_ = 260;
         shell_life_ = 1.2;
         shell_damage_ = 20;
-        shell_targets_ = kLayerPlayer;
         bright_shells_ = false;
         reload_ = 2;
     }
 
-    void take_damage(int amount) override {
+    void take_damage(const Hit& hit) override {
         if (dead_) return;
-        health -= amount;
+        health -= hit.amount;
         start_flash();
         if (health > 0) return;
         dead_ = true;
-        add_score(get_tree(), score_);
+        report_destroyed(hit, score_);
         world_of(this)->add_child<Explosion>(position, 24.0f);
         if (respawn_seconds_ <= 0) {
             queue_free();
@@ -459,8 +523,11 @@ protected:
         Node* hitbox = get_node("Hitbox");
         CollisionObject2D* object = hitbox ? hitbox->as_collision_object() : nullptr;
         if (object && object->kind() == CollisionObject2D::Kind::Area) {
+            // The hitbox looks only for opponents (see set_team).
             static_cast<Area2D*>(object)->body_entered.connect([this](Node2D* body) {
-                if (body->is_in_group("players")) static_cast<Vehicle*>(body)->take_damage(contact_damage_);
+                if (!body->is_in_group("vehicles")) return;
+                auto* other = static_cast<Vehicle*>(body);
+                if (other->team != team) other->take_damage(Hit{contact_damage_, owner_id, team, "ram"});
             });
         }
     }
@@ -471,6 +538,8 @@ protected:
         if (key == "respawn_seconds") return value.get(&respawn_seconds_);
         return Vehicle::_set(key, value);
     }
+
+    bool is_targetable() const override { return !dead_; }
 
     bool tick_body(double delta) override {
         if (!dead_) return true;
@@ -553,9 +622,9 @@ private:
 
 // A bot that drives the roads. Every so often (or when its vehicle runs
 // into something) it picks a new direction, north, south, east or west:
-// when the player is within chase_range, half the time the one most
-// towards the player; otherwise at random. It aims at the player and fires
-// when the turret is lined up and the player is within fire_range.
+// when the nearest opponent is within chase_range, half the time the one
+// most towards it; otherwise at random. It aims at the nearest opponent
+// and fires when the turret is lined up and it is within fire_range.
 //
 // Properties: seed (repeatable choices; derived from the vehicle's start
 // position if not given), chase_range, fire_range.
@@ -586,14 +655,14 @@ public:
     }
 
     real_t aim_heading(Vehicle& vehicle) override {
-        Node2D* player = find_player();
+        Node2D* player = vehicle.nearest_opponent();
         if (!player) return vehicle.turret_heading;
         Vec2 to = player->position - vehicle.position;
         return std::atan2(to.y, to.x);
     }
 
     bool wants_fire(Vehicle& vehicle) override {
-        Node2D* player = find_player();
+        Node2D* player = vehicle.nearest_opponent();
         if (!player) return false;
         Vec2 to = player->position - vehicle.position;
         real_t want = std::atan2(to.y, to.x);
@@ -610,11 +679,6 @@ protected:
     }
 
 private:
-    Node2D* find_player() {
-        auto players = get_tree()->get_nodes_in_group("players");
-        return players.empty() ? nullptr : players.front()->as_node2d();
-    }
-
     // A small deterministic generator (xorshift32).
     uint32_t next_random() {
         if (rng_ == 0) rng_ = 0x9e3779b9u;
@@ -632,7 +696,7 @@ private:
         auto allowed = [&](real_t h) {
             return vehicle.is_on_wall() || std::fabs(std::remainder(h - current - kPi, 2 * kPi)) > 0.1f;
         };
-        Node2D* player = find_player();
+        Node2D* player = vehicle.nearest_opponent();
         Vec2 to = player ? player->position - vehicle.position : Vec2{};
         bool near_player = player && to.length() < chase_range_;
         if (near_player && next_random() % 2 == 0) {
@@ -667,12 +731,18 @@ private:
 // A participant in the match, human or bot, lasting while it has something
 // to control. Children: one Controller and the body it controls (today a
 // vehicle; the first Node2D child). When ready it hands the body to the
-// controller. It passes `position` and `heading_degrees` set on it to its
+// controller and gives it the player's team (property `team`, 0 to 3)
+// and id; it keeps its own score of what it destroys. It passes `position` and `heading_degrees` set on it to its
 // body, so a unit scene whose root is a Player can be placed by a Spawn.
 // Once its body is gone (destroyed for good), it removes itself.
 class Player : public Node {
 public:
-    Player() : Node("Player") { add_to_group("participants"); }
+    Player() : Node("Player"), id_(next_id_++) { add_to_group("participants"); }
+
+    int id() const { return id_; }
+    int team = 0;
+    // Points for the units this player destroyed (from Events).
+    int score = 0;
 
 protected:
     void _ready() override {
@@ -683,7 +753,21 @@ protected:
         }
         Node2D* body = find_body();
         if (body) body_name_ = body->get_name();
-        if (body && body->is_in_group("vehicles")) static_cast<Vehicle*>(body)->possess(controller);
+        if (body && body->is_in_group("vehicles")) {
+            static_cast<Vehicle*>(body)->possess(controller, id_, get_name(), team);
+        }
+        if (Events* events = find_events(get_tree())) {
+            connection_ = events->unit_destroyed.connect([this](const UnitDestroyed& e) {
+                if (e.attacker_id == id_) score += e.points;
+            });
+        }
+    }
+
+    void _exit_tree() override {
+        if (Events* events = find_events(get_tree()); events && connection_) {
+            events->unit_destroyed.disconnect(connection_);
+        }
+        connection_ = 0;
     }
 
     void _physics_process(double delta) override {
@@ -696,6 +780,7 @@ protected:
             Node2D* body = find_body();
             return body && body->set(key, value);
         }
+        if (key == "team") return value.get(&team) && team >= 0 && team < kMaxTeams;
         return Node::_set(key, value);
     }
 
@@ -707,6 +792,9 @@ private:
         return nullptr;
     }
 
+    static inline int next_id_ = 1;
+    int id_;
+    int connection_ = 0;
     std::string body_name_;
 };
 

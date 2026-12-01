@@ -2,11 +2,16 @@
 ; plaza where one block is missing. The tank turns and drives along the
 ; roads collecting pickups. No gravity: the tank's body floats.
 ;
-; Collision layers (bit values): 1 world, 2 player, 4 enemy, 8 pickup.
+; Collision layers (bit values): 1 world, 2 team 0 (the player), 4 team 1
+; (the attackers), 8 pickup. Bodies take their team's layer from their
+; Player.
 
 [scene format=1]
 
 [node name="TopDown" type="Level"]
+
+; Game events (units destroyed), for the score and later a kill feed.
+[node name="Events" type="Events" parent="."]
 
 [node name="Match" type="Match" parent="."]
 win_text = "TOWN CLEAR"
@@ -119,6 +124,7 @@ position = Vector2(360, 100)
 
 ; The human player and the tank body it controls.
 [node name="You" type="Player" parent="."]
+team = 0
 
 [node name="Controller" type="HumanController" parent="You"]
 

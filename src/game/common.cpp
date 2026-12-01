@@ -54,6 +54,42 @@ bool Match::_set(std::string_view key, const Value& value) {
     return Node::_set(key, value);
 }
 
+uint32_t team_layer(int team) {
+    switch (team) {
+    case 0: return kLayerPlayer;
+    case 1: return kLayerEnemy;
+    case 2: return 1u << 4;
+    case 3: return 1u << 5;
+    default: return 0;
+    }
+}
+
+uint32_t opponent_layers(int team) {
+    uint32_t layers = 0;
+    for (int t = 0; t < kMaxTeams; ++t) {
+        if (t != team) layers |= team_layer(t);
+    }
+    return layers;
+}
+
+void Score::_ready() {
+    if (Events* events = find_events(get_tree())) {
+        connection_ = events->unit_destroyed.connect([this](const UnitDestroyed& e) {
+            if (e.attacker_team == team) score += e.points;
+        });
+    }
+}
+
+void Score::_exit_tree() {
+    if (Events* events = find_events(get_tree()); events && connection_) events->unit_destroyed.disconnect(connection_);
+    connection_ = 0;
+}
+
+bool Score::_set(std::string_view key, const Value& value) {
+    if (key == "team") return value.get(&team) && team >= 0 && team < kMaxTeams;
+    return Node::_set(key, value);
+}
+
 void Lives::lose_life() {
     Match* match = find_match(get_tree());
     if (match && !match->is_playing()) return;
@@ -78,6 +114,7 @@ Node* first_in_group(SceneTree* tree, const char* group) {
 }
 }  // namespace
 
+Events* find_events(SceneTree* tree) { return static_cast<Events*>(first_in_group(tree, "events")); }
 Match* find_match(SceneTree* tree) { return static_cast<Match*>(first_in_group(tree, "match")); }
 Score* find_score(SceneTree* tree) { return static_cast<Score*>(first_in_group(tree, "score")); }
 Lives* find_lives(SceneTree* tree) { return static_cast<Lives*>(first_in_group(tree, "lives")); }

@@ -17,11 +17,22 @@ namespace pocket {
 class SceneTree;
 
 // Collision layers (bit values; scene files write the numbers):
-// 1 world, 2 player, 4 enemy, 8 pickup.
+// 1 world, 2 player, 4 enemy, 8 pickup. Teams 0 and 1 use the player and
+// enemy bits (see team_layer); the side scene still uses them directly.
 constexpr uint32_t kLayerWorld = 1u << 0;
 constexpr uint32_t kLayerPlayer = 1u << 1;
 constexpr uint32_t kLayerEnemy = 1u << 2;
 constexpr uint32_t kLayerPickup = 1u << 3;
+
+// Teams: every player, and every body a player controls, has a team
+// (0 to kMaxTeams - 1). A team's bodies are on its own collision layer,
+// so damage, targeting and blocking follow from the team.
+constexpr int kMaxTeams = 4;
+// Team 0: 2, team 1: 4 (the old player and enemy bits), team 2: 16,
+// team 3: 32 (8 is pickups).
+uint32_t team_layer(int team);
+// Every team's layer except `team`'s.
+uint32_t opponent_layers(int team);
 
 // A scene's root. Properties: gravity (applied to the physics space when
 // the scene enters the tree; otherwise Godot's default stays).
@@ -79,13 +90,46 @@ private:
     bool pointer_was_down_ = true;
 };
 
-// The scene's score. No properties.
+// The scene's score, for one team: points for every unit that team
+// destroys (from Events), plus anything added directly (pickups).
+// Properties: team (default 0).
 class Score : public Node {
 public:
     Score() : Node("Score") { add_to_group("score"); }
 
     int score = 0;
+    int team = 0;
     void add(int points) { score += points; }
+
+protected:
+    void _ready() override;
+    void _exit_tree() override;
+    bool _set(std::string_view key, const Value& value) override;
+
+private:
+    int connection_ = 0;
+};
+
+// A destroyed unit, as reported to listeners: for scoring, kill feeds and
+// statistics. Attacker id 0 means unknown.
+struct UnitDestroyed {
+    std::string victim;  // the victim's player name (or body name)
+    int victim_team = 0;
+    int points = 0;      // what destroying it is worth
+    int attacker_id = 0;
+    int attacker_team = -1;
+    std::string cause;   // "shell", "ram", ...
+    Vec2 position{};
+};
+
+// The scene's game events. Put one in each scene that has combat;
+// features emit and listen through find_events(). Listeners disconnect in
+// their _exit_tree.
+class Events : public Node {
+public:
+    Events() : Node("Events") { add_to_group("events"); }
+
+    Signal<const UnitDestroyed&> unit_destroyed;
 };
 
 // The player's lives. Losing the last one loses the match (if the scene
@@ -114,6 +158,7 @@ public:
 };
 
 // The scene's feature nodes, or nullptr where the scene has none.
+Events* find_events(SceneTree* tree);
 Match* find_match(SceneTree* tree);
 Score* find_score(SceneTree* tree);
 Lives* find_lives(SceneTree* tree);

@@ -8,6 +8,9 @@
 
 [node name="WavesTest" type="Level"]
 
+; Game events (units destroyed), for the score and later a kill feed.
+[node name="Events" type="Events" parent="."]
+
 [node name="Match" type="Match" parent="."]
 win_text = "TOWN CLEAR"
 
@@ -50,6 +53,7 @@ heading_degrees = 0
 
 ; The human player and the tank body it controls.
 [node name="You" type="Player" parent="."]
+team = 0
 
 [node name="Controller" type="HumanController" parent="You"]
 

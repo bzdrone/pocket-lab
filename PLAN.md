@@ -368,17 +368,31 @@ results may move only with a reason):
    top-down scene match the previous build exactly; a screenshot shows
    combat as before. The side scene's `Runner` is unchanged (not part of
    the domain yet).
-3. Teams: replace the fixed player and enemy collision layers with team
-   membership (damage and targeting by team). With it, damage
-   attribution (each hit records attacker, team and cause) and a
-   `unit_destroyed` event, which Score and Waves listen to instead of
-   `Enemy` adding its own score (see DOMAIN.md). Town Sweep is two teams
-   and should play the same.
+3. **Done (2026-12-01):** teams. Each `Player` has a `team` (0–3) and
+   gives it, with its id and name, to the body it controls; the body's
+   collision layers come from the team (`team_layer`: teams 0 and 1 keep
+   the old player and enemy bits). Shells and the enemies' ramming
+   hitbox hit opponents' layers; bots aim at and chase the nearest
+   opponent. Every hit carries its attacker (player id, team) and cause
+   (`shell`, `ram`). A scene's `Events` node has a `unit_destroyed`
+   signal: vehicles report their destruction there, `Score` (property
+   `team`) counts its team's kills, and each `Player` keeps its own
+   score; `Enemy` no longer adds score itself. Defaults kept from Town
+   Sweep: vehicles are blocked by teammates and pass through opponents;
+   pickups are still for the human's body; `Waves` still counts the
+   `enemies` group (it moves to the event in step 4).
+   **Checked:** all five headless runs and 20 intermediate top-down runs
+   match the previous build exactly; a temporary trace showed hits
+   attributed both ways ("You destroyed Buggy by shell: +100", "Buggy
+   destroyed You by shell").
 4. Split domain from application: `games/town_sweep/` (the top-down
    scene, its units and a manifest; register only the types its
    features need, so the loader rejects anything else) and
    `src/features/` (only what the table calls shared: vehicles, turrets,
-   combat, teams). Town Sweep plays the same; the headless tests show it.
+   combat, teams). `Waves` switches from counting the `enemies` group to
+   the `unit_destroyed` event (a one-tick change in wave timing would be
+   acceptable, with the pinned results updated and the reason given).
+   Town Sweep plays the same; the headless tests show it.
 5. Command Seat, first slice, kept small so it tests the split rather
    than building a strategy game: a following camera, a few of the
    player's tanks, select one and point to move (pen, touch or mouse)

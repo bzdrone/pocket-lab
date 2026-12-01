@@ -182,6 +182,8 @@ controls, and humans and NPCs follow the same rules.
 | Spawn location | fixed start / spawn points / base or vehicle | fixed start | base |
 | Orders to other players | none / commander orders bots | none | yes (point-and-select) |
 | Players per team | 1 human + bots / several humans | 1 human vs bots | 1 human + bots |
+| Vehicle collision | blocked by teammates, pass through opponents / blocked by everyone | teammates only (built) | to decide |
+| Who collects pickups | the human's body / any teammate | the human's body (built) | to decide |
 
 In Town Sweep the attacking buggies and tanks become bot players in
 vehicles with no respawn, and the player's tank is a human player whose

@@ -100,6 +100,7 @@ void register_input_types(NodeRegistry& registry) {
 void register_common_types(NodeRegistry& registry) {
     registry.add<Level>("Level");
     registry.add<Match>("Match");
+    registry.add<Events>("Events");
     registry.add<Score>("Score");
     registry.add<Lives>("Lives");
     registry.add<PlayerHealth>("PlayerHealth");
