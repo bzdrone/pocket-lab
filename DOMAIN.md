@@ -17,11 +17,20 @@ line direction").
 
 ## Terms
 
-- **Domain:** the family of games the shared code serves.
-- **Domain engineering:** building the shared part (the **platform**:
-  engine and shared features) once, well tested.
-- **Application engineering:** building each game from the platform by
-  choosing features and setting their parameters.
+Use **engine**, **kit**, and **game** in everyday Pocket Lab discussions.
+
+| Pocket Lab term | PLE term | Scope |
+|---|---|---|
+| **Engine** | Part of the shared platform | Lower-level services such as physics, input, rendering, and scene loading. |
+| **Kit** | Domain-specific part of the shared platform | Reusable gameplay features such as vehicle combat, teams, and controller interfaces. |
+| **Game** | Application or product | A playable title such as Town Sweep, with its own rules, bot behavior, scenes, and tuning. |
+
+In PLE terms, the **platform** is the engine and kit together. The
+**domain** is the family of games they serve. **Domain engineering**
+builds the shared platform, and **application engineering** builds a
+game using it. For example, the engine supplies physics, the kit applies
+vehicle commands, and Town Sweep decides where its bots drive.
+
 - **Feature:** a capability a game can have. It is *shared* (every game
   has it), *optional*, one of several *alternatives*, or an *or* group
   (one or more).
@@ -71,12 +80,28 @@ in two minds stays in its own game until a second game needs it.
 | `Match`, `Score`, `Lives`, win conditions, instancing unit scenes, `HudStatus` (a game's own HUD status line) | | |
 | Path planning and path following (bots) | | |
 
-**Path planning and path following are domain** (steered by the user,
-2026-12-01): every bot moves by planning a path and following it, so
-both live in the shared platform. What differs per game is the graph and
-costs it plans over, and how a bot chooses where to go (Town Sweep's bots
-pick road junctions; Command Seat's follow orders), not how it gets
-there. See "Navigation" below.
+**The game chooses move locations and targets.** The kit carries out
+those orders across simulation ticks. It plans and follows paths, steers,
+aims, and decides when to fire at the assigned target. Games supply the
+graph and movement costs and can issue a new order when their rules call
+for it. See "Navigation" below.
+
+**Firing policy belongs mostly in the kit.** Given a target, the kit
+should make the routine firing decision using range, line of sight,
+aim alignment, reload state, and ammo conservation where ammo is modeled.
+A game can set higher-level intent, such as hold fire, or tune the kit's
+policy if its rules call for it. The exact ammo conservation policy is
+open. Line-of-sight and ammo-aware firing are future work.
+
+**References across game and kit code.** Keep raw pointers and references
+to the immediate call. If a game needs to refer to an object across ticks
+or inside a suspended event handler, store an ID, a handle, or a weak
+reference and resolve it when needed. The lookup must be able to report
+that the object is gone. A bot's target order is the first use case. If
+the target disappears, the kit can report a lost target and the game can
+choose another. The representation is open. If IDs or slots are reused,
+a generation or equivalent check should keep an old reference from
+resolving to a new object.
 
 Undecided: spawning
 (Command Seat's factories produce units, close to `Spawn`).
@@ -202,9 +227,12 @@ walking it) are shared by every game and every bot.
   towards the next waypoint, slow for corners, arrive and stop, and
   re-plan when blocked. Because it outputs commands, a bot drives the
   same vehicle body a human does (see "Players, soldiers and vehicles").
-- **Above it, per game:** deciding *where* to go. Town Sweep's bots pick
-  junctions and chase the player within range; Command Seat's bots go
-  where the commander orders.
+- **Game orders:** a game can give a bot a move location, a target, or
+  both. Town Sweep can pick a road junction to move to and a player to
+  target. Command Seat can translate the commander's selections into
+  orders. The kit continues executing each order across ticks and can
+  report outcomes such as arrival, a blocked path, or a lost target so
+  the game can decide what to do next.
 
 **Variation points:**
 

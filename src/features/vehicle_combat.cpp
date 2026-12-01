@@ -655,6 +655,46 @@ private:
 
 }  // namespace
 
+void BotVehicleController::possessed(const ControlledVehicle& vehicle) {
+    target_heading_ = vehicle.heading;
+}
+
+void BotVehicleController::respawned(const ControlledVehicle& vehicle) {
+    target_heading_ = vehicle.heading;
+}
+
+Drive BotVehicleController::drive(const ControlledVehicle& vehicle, double delta) {
+    decision_time_ -= delta;
+    if (decision_time_ <= 0 || vehicle.is_on_wall()) {
+        const HeadingOrder order = choose_heading(vehicle, target_heading_);
+        target_heading_ = order.heading;
+        decision_time_ = order.reconsider_after;
+    }
+    const real_t diff = std::remainder(target_heading_ - vehicle.heading, 2 * kPi);
+    return {std::clamp(diff * 4, -1.0f, 1.0f), std::fabs(diff) < 0.3f ? 1.0f : 0.0f};
+}
+
+real_t BotVehicleController::aim_heading(const ControlledVehicle& vehicle) {
+    const Node2D* target = vehicle.nearest_opponent();
+    if (!target) return vehicle.turret_heading;
+    const Vec2 to = target->position - vehicle.position;
+    return std::atan2(to.y, to.x);
+}
+
+bool BotVehicleController::wants_fire(const ControlledVehicle& vehicle) {
+    const Node2D* target = vehicle.nearest_opponent();
+    if (!target) return false;
+    const Vec2 to = target->position - vehicle.position;
+    const real_t aim = std::atan2(to.y, to.x);
+    const real_t diff = std::remainder(aim - vehicle.shown(vehicle.turret_heading), 2 * kPi);
+    return std::fabs(diff) < 0.2f && to.length() < fire_range_;
+}
+
+bool BotVehicleController::_set(std::string_view key, const Value& value) {
+    if (key == "fire_range") return value.get(&fire_range_);
+    return Controller::_set(key, value);
+}
+
 int combat_player_id(const Node& node) {
     return node.is_in_group("participants") ? static_cast<const Player&>(node).id() : 0;
 }

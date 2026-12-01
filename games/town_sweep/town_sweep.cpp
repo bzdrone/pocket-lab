@@ -1,4 +1,3 @@
-#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -23,59 +22,30 @@ constexpr real_t kPi = 3.14159265f;
 // A bot that drives the roads. Every so often (or when its vehicle runs
 // into something) it picks a new direction, north, south, east or west:
 // when the nearest opponent is within chase_range, half the time the one
-// most towards it; otherwise at random. It aims at the nearest opponent
-// and fires when the turret is lined up and it is within fire_range.
+// most towards it; otherwise at random. The kit executes the heading
+// and engages nearby opponents.
 //
 // Properties: seed (repeatable choices; derived from the vehicle's start
 // position if not given), chase_range, fire_range.
-class BotController : public Controller {
+class BotController : public BotVehicleController {
 public:
-    BotController() : Controller("BotController") {}
+    BotController() : BotVehicleController("BotController") {}
 
     void possessed(const ControlledVehicle& vehicle) override {
+        BotVehicleController::possessed(vehicle);
         if (!seeded_) {
             // No seed given: derive one from where it starts, so units from
             // the same scene file still choose differently.
             rng_ = static_cast<uint32_t>(vehicle.position.x * 73.0f) * 2654435761u ^
                    static_cast<uint32_t>(vehicle.position.y * 31.0f) * 40503u;
         }
-        target_heading_ = vehicle.heading;
-    }
-
-    void respawned(const ControlledVehicle& vehicle) override { target_heading_ = vehicle.heading; }
-
-    Drive drive(const ControlledVehicle& vehicle, double delta) override {
-        decide_time_ -= delta;
-        if (decide_time_ <= 0 || vehicle.is_on_wall()) choose_direction(vehicle);
-        real_t diff = std::remainder(target_heading_ - vehicle.heading, 2 * kPi);
-        Drive d;
-        d.turn = std::clamp(diff * 4, -1.0f, 1.0f);
-        d.drive = std::fabs(diff) < 0.3f ? 1.0f : 0.0f;  // turn on the spot first
-        return d;
-    }
-
-    real_t aim_heading(const ControlledVehicle& vehicle) override {
-        const Node2D* player = vehicle.nearest_opponent();
-        if (!player) return vehicle.turret_heading;
-        Vec2 to = player->position - vehicle.position;
-        return std::atan2(to.y, to.x);
-    }
-
-    bool wants_fire(const ControlledVehicle& vehicle) override {
-        const Node2D* player = vehicle.nearest_opponent();
-        if (!player) return false;
-        Vec2 to = player->position - vehicle.position;
-        real_t want = std::atan2(to.y, to.x);
-        bool lined_up = std::fabs(std::remainder(want - vehicle.shown(vehicle.turret_heading), 2 * kPi)) < 0.2f;
-        return lined_up && to.length() < fire_range_;
     }
 
 protected:
     bool _set(std::string_view key, const Value& value) override {
         if (key == "seed") return seeded_ = value.get(&rng_);
         if (key == "chase_range") return value.get(&chase_range_);
-        if (key == "fire_range") return value.get(&fire_range_);
-        return Controller::_set(key, value);
+        return BotVehicleController::_set(key, value);
     }
 
 private:
@@ -88,8 +58,9 @@ private:
         return rng_;
     }
 
-    void choose_direction(const ControlledVehicle& vehicle) {
-        decide_time_ = 1.0 + static_cast<double>(next_random() % 1500) / 1000.0;  // 1 to 2.5 s
+    HeadingOrder choose_heading(const ControlledVehicle& vehicle, real_t previous_heading) override {
+        const double delay = 1.0 + static_cast<double>(next_random() % 1500) / 1000.0;
+        real_t heading = previous_heading;
         real_t current = std::round(vehicle.heading / (kPi / 2)) * (kPi / 2);
         real_t options[4] = {0, kPi / 2, kPi, -kPi / 2};
         // Never straight back, unless it has just hit something.
@@ -106,26 +77,23 @@ private:
                 real_t score = Vec2{std::cos(h), std::sin(h)}.dot(to.normalized());
                 if (score > best) {
                     best = score;
-                    target_heading_ = h;
+                    heading = h;
                 }
             }
-            return;
+            return {heading, delay};
         }
         for (int tries = 0; tries < 8; ++tries) {
             real_t h = options[next_random() % 4];
             if (allowed(h)) {
-                target_heading_ = h;
-                return;
+                return {h, delay};
             }
         }
+        return {heading, delay};
     }
 
     uint32_t rng_ = 1;
     bool seeded_ = false;
     real_t chase_range_ = 260;
-    real_t fire_range_ = 260;
-    real_t target_heading_ = 0;
-    double decide_time_ = 0;
 };
 
 // --- Waves (Town Sweep) ------------------------------------------------

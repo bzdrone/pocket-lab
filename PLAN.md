@@ -350,12 +350,13 @@ in [DOMAIN.md](DOMAIN.md): a draft, done by the agent from public,
 genre-level knowledge and steered by the user (see its sources rule). A
 short name for the product line is open.
 
-**Layers (target):**
+**Layers (target):** engine, kit, and game. See the
+[PLE terminology mapping](DOMAIN.md#terms).
 
 - `src/engine/`: the core; knows no game.
-- `src/features/`: shared game features, each with its own tests and a
+- `src/features/`: the kit, whose shared game features each have tests and a
   declared list of parameters (name, type, default, range).
-- `games/<name>/`: an application: a manifest naming its features and
+- `games/<name>/`: a game with a manifest naming its features and
   game-wide settings, plus its scenes, units, assets and a little glue.
 
 **Game configuration:** each game keeps its feature selection in a
@@ -419,8 +420,11 @@ results may move only with a reason):
    loss checks still pass.
    Vehicle combat now builds as its own library in `src/features/` with
    a separate node registration entry point. Town Sweep registers its
-   own road-roaming bot controller, which reads vehicle state and returns
-   commands through the shared controller interface. Town Sweep's scenes
+   own road-roaming policy. The kit requests a heading when the previous
+   decision expires or the vehicle hits a wall, then handles per-tick
+   steering, aiming, and firing at the nearest opponent. Move locations
+   and explicit target orders are the next interface step.
+   Town Sweep's scenes
    now live alongside the application and are packaged under the existing
    `scenes/` paths. Feature selection at launch is still pending.
 5. Command Seat, first slice, kept small so it tests the split rather

@@ -38,6 +38,32 @@ public:
     virtual bool wants_fire(const ControlledVehicle&) { return false; }
 };
 
+// Executes heading decisions and engages nearby opponents across ticks.
+class BotVehicleController : public Controller {
+public:
+    using Controller::Controller;
+
+    void possessed(const ControlledVehicle& vehicle) override;
+    void respawned(const ControlledVehicle& vehicle) override;
+    Drive drive(const ControlledVehicle& vehicle, double delta) final;
+    real_t aim_heading(const ControlledVehicle& vehicle) final;
+    bool wants_fire(const ControlledVehicle& vehicle) final;
+
+protected:
+    struct HeadingOrder {
+        real_t heading;
+        double reconsider_after;
+    };
+
+    virtual HeadingOrder choose_heading(const ControlledVehicle& vehicle, real_t previous_heading) = 0;
+    bool _set(std::string_view key, const Value& value) override;
+
+private:
+    real_t target_heading_ = 0;
+    double decision_time_ = 0;
+    real_t fire_range_ = 260;
+};
+
 void register_vehicle_combat_types(NodeRegistry& registry);
 int combat_player_id(const Node& node);  // 0 for a node other than Player
 
