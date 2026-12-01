@@ -3,10 +3,14 @@
 **Status: draft.** This is Pocket Lab's domain analysis, in product line
 engineering (PLE) terms: the scope of the family of games, what they
 have in common, what varies, and the feature model that records it. The
-breakdown below was proposed by the agent from the current code and
-general knowledge of the genre. The user has worked on games at the
-centre of this genre, and their own analysis (a brain dump is planned)
-takes precedence wherever it differs.
+analysis is done by the agent from the current code and public, general
+knowledge of the genre; the user steers it (accepting, rejecting or
+redirecting at a high level).
+
+**Sources rule (decided 2026-12-01):** the analysis uses only public,
+genre-level knowledge. It does not ask for, use or record specifics from
+commercial games the user has worked on (their designs, numbers, code or
+internal practices); the games here are original.
 
 Decisions and the order of work stay in [PLAN.md](PLAN.md) ("Product
 line direction").
@@ -126,6 +130,55 @@ names in team colours; a few short-lived lines in a corner. It needs:
   its enemies go (today it polls the `enemies` group); later, end-screen
   statistics count kills per team.
 
+## Players, soldiers and vehicles
+
+Steered by the user (2026-12-01): a **player** is separate from what it
+controls, and humans and NPCs follow the same rules.
+
+- **Player:** a participant that lasts the whole match: team, name,
+  score and statistics, and a controller. Every combatant is a player,
+  including NPCs; an NPC is simply a player with a bot controller.
+- **Controller** (one per player): **human** (local input; later a
+  remote human over the network) or **bot** (AI). Any player can be
+  switched to a bot, for example to fill a team or replace a human who
+  leaves.
+- **What the player controls:** at any moment, exactly one of
+  - a **soldier** (on foot),
+  - a **vehicle**, with the player's soldier inside it, or
+  - **nothing**, while dead (waiting to respawn, or out).
+- **Vehicles have seats** (driver, gunner, passenger). A vehicle may be
+  empty. The player in the driver's seat steers it; a gunner aims its
+  turret.
+- **Same rules for everyone:** bots enter vehicles, die and respawn the
+  way humans do, so the rules are written once.
+
+**Why it helps:**
+
+- Humans and bots produce the same thing, *commands per physics tick*
+  (move, aim, fire, enter or exit), so a bot, a local human and later a
+  remote human are interchangeable. This is also what netcode prediction,
+  traces and replay work on.
+- Body code (soldier, vehicle) holds no input or AI logic; controller
+  code holds no physics. Today `Tank` mixes player input with the
+  vehicle, and `Enemy` mixes AI with the vehicle.
+
+**Variation points (games differ here):**
+
+| Variation | Options | Town Sweep | Command Seat |
+|---|---|---|---|
+| Soldiers on foot | yes / no (vehicle-only) | no: the soldier is implicit in the tank | yes |
+| Enter and exit vehicles | yes / no | no | yes |
+| Seats per vehicle | driver only / driver + gunner / + passengers | driver only | to decide |
+| Vehicle destroyed with occupants | occupants die / eject | die | to decide |
+| Respawn | lives / timer / team tickets / none | lives (player); none (wave enemies) | to decide |
+| Spawn location | fixed start / spawn points / base or vehicle | fixed start | base |
+| Orders to other players | none / commander orders bots | none | yes (point-and-select) |
+| Players per team | 1 human + bots / several humans | 1 human vs bots | 1 human + bots |
+
+In Town Sweep the attacking buggies and tanks become bot players in
+vehicles with no respawn, and the player's tank is a human player whose
+soldier never leaves it.
+
 ## Feature model (first draft)
 
 ```
@@ -143,10 +196,20 @@ Game
 │   └── FogOfWar (optional)
 ├── Teams (shared):              every unit and building has a team;
 │                                damage, targeting and colours follow it
+├── Players (shared):            team, score, stats, one controller
+│   ├── Controller (alternative per player): Human (local; later remote) | Bot
+│   ├── Controls (one at a time): Soldier | Vehicle (soldier inside) | none
+│   ├── Respawn (alternative):    Lives | Timer | Tickets | None
+│   ├── SpawnLocation (or):       FixedStart | SpawnPoints | Base
+│   └── Orders (optional):        commander gives orders to bot players
 ├── Units:                       kind: Soldier | Vehicle | Aircraft;
 │   │                            Turrets, Combat (health, bullets)
+│   ├── SoldiersOnFoot (optional)
+│   ├── Seats (shared):          Driver | Gunner | Passenger (or)
+│   ├── EnterExit (optional):    requires SoldiersOnFoot
+│   ├── OccupantsOnDestroy (alternative): Die | Eject
 │   ├── DamageAttribution (shared): hits record attacker, team, cause
-│   └── AI (alternative):        RoamRoads | MoveToOrders
+│   └── AI (alternative, for Bot controllers): RoamRoads | MoveToOrders
 ├── Buildings (optional):        static; Destructible | Capturable |
 │                                ProducesUnits (optional, or)
 ├── Events (shared):             unit_destroyed(victim, attacker, cause)
@@ -164,6 +227,8 @@ Game
     ├── Alert (optional)
     └── Radar (optional)
 Constraints: Handheld ⇒ Gamepad; PointSelect ⇒ Pointer ∨ VirtualCursor;
+             EnterExit ⇒ SoldiersOnFoot; Eject ⇒ SoldiersOnFoot;
+             Orders ⇒ Bot controllers on the commander's team;
              Waves ⇒ WavesCleared; KillFeed ⇒ Teams ∧ DamageAttribution;
              HUD Status needs ≥1 Rules feature;
              cross-device replay ⇒ fixed-point real_t
@@ -171,8 +236,8 @@ Constraints: Handheld ⇒ Gamepad; PointSelect ⇒ Pointer ∨ VirtualCursor;
 
 ## Open in this analysis
 
-- The user's own commonality analysis of the genre (planned brain dump):
-  what every game had, what varied, the minimum combined-arms set.
+- The minimum combined-arms feature set: which features every member
+  game must have (to be proposed, then steered by the user).
 - Further kinds the user expects: tickets, squad or team panels,
   capture-point state, respawn screens.
 - Whether objectives and announcements are one system (an objective

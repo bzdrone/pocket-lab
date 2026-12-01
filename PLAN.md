@@ -328,7 +328,8 @@ time**, only when a game needs it; nothing is extracted ahead of need.
 roads and buildings, with scores and a win condition. The **domain
 analysis** (scope, commonality and variability of Town Sweep and Command
 Seat, the HUD and on-screen text kinds, events, and the feature model) is
-in [DOMAIN.md](DOMAIN.md), a draft until the user's own analysis. A
+in [DOMAIN.md](DOMAIN.md): a draft, done by the agent from public,
+genre-level knowledge and steered by the user (see its sources rule). A
 short name for the product line is open.
 
 **Layers (target):**
@@ -345,18 +346,27 @@ results may move only with a reason):
 1. **Done (2026-12-01):** `GameState` split into `Match`, `Score`,
    `Lives` and `PlayerHealth` (see "Scene files"). The headless results
    of all five runs are unchanged; screenshots show the HUD as before.
-2. Teams: replace the fixed player and enemy collision layers with team
+2. Players and controllers (see DOMAIN.md, "Players, soldiers and
+   vehicles"): a `Player` node per participant (team, score, one
+   controller), and a controller that is human (local input) or bot (AI),
+   both producing commands per physics tick (move, aim, fire). `Tank`
+   splits into a vehicle body plus a human controller, `Enemy` into a
+   vehicle body plus a bot controller; the vehicle holds no input or AI
+   code. Town Sweep stays vehicle-only (the soldier is implicit and never
+   leaves the tank; wave enemies are bot players that don't respawn) and
+   should play the same.
+3. Teams: replace the fixed player and enemy collision layers with team
    membership (damage and targeting by team). With it, damage
    attribution (each hit records attacker, team and cause) and a
    `unit_destroyed` event, which Score and Waves listen to instead of
    `Enemy` adding its own score (see DOMAIN.md). Town Sweep is two teams
    and should play the same.
-3. Split domain from application: `games/town_sweep/` (the top-down
+4. Split domain from application: `games/town_sweep/` (the top-down
    scene, its units and a manifest; register only the types its
    features need, so the loader rejects anything else) and
    `src/features/` (only what the table calls shared: vehicles, turrets,
    combat, teams). Town Sweep plays the same; the headless tests show it.
-4. Command Seat, first slice, kept small so it tests the split rather
+5. Command Seat, first slice, kept small so it tests the split rather
    than building a strategy game: a following camera, a few of the
    player's tanks, select one and point to move (pen, touch or mouse)
    along roads, an enemy group using the shared combat, and a win by
@@ -364,10 +374,10 @@ results may move only with a reason):
    its own; any feature it has to fork or work around shows a boundary
    in the wrong place. This step brings terrain, roads and navigation
    into the domain.
-5. Terrain and roads for both games: Town Sweep's `Streets` and `Block`
+6. Terrain and roads for both games: Town Sweep's `Streets` and `Block`
    grid become terrain tiles and a road layer, and its road-roaming
    moves onto the road graph. Town Sweep should play the same.
-6. Give feature types a declared parameter list, used for validation and
+7. Give feature types a declared parameter list, used for validation and
    docs.
 
 Open questions for this direction are listed under "Open" above.
