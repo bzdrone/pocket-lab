@@ -77,6 +77,26 @@ void Canvas::fill_polygon(const Vec2* points, int count, Color color) {
     backend_fill_convex(scratch_.data(), count, color);
 }
 
+Vec2 Canvas::get_texture_size(std::string_view path) {
+    Vec2 size;
+    return backend_texture(path, &size) >= 0 ? size : Vec2{};
+}
+
+void Canvas::draw_texture_region(std::string_view path, Vec2 source, Vec2 source_size, Vec2 position,
+                                 Vec2 size, Color modulate) {
+    Vec2 texture_size;
+    int texture = backend_texture(path, &texture_size);
+    if (texture < 0) return;
+    Vec2 corners[4] = {transform_.xform(position), transform_.xform(position + Vec2{size.x, 0}),
+                       transform_.xform(position + size), transform_.xform(position + Vec2{0, size.y})};
+    if (is_axis_aligned()) {
+        // Upright sprites land on whole pixels, so they stay sharp as they move.
+        Vec2 snap{std::round(corners[0].x) - corners[0].x, std::round(corners[0].y) - corners[0].y};
+        for (Vec2& c : corners) c += snap;
+    }
+    backend_draw_texture(texture, source, source_size, corners, modulate);
+}
+
 void Canvas::draw_text(Vec2 position, std::string_view text, Color color, int scale) {
     backend_text(transform_.xform(position), text, color, std::max(1, scale));
 }

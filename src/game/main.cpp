@@ -4,6 +4,8 @@
 //       open a window (SDL3 builds) on scenes/NAME.scene, next to the
 //       executable; "side" by default. NAME may also be a path to a
 //       .scene file.
+//   pocket_lab [--scene NAME] --screenshot FILE [--frames N]
+//       open the window, save frame N (default 60) to FILE as a PNG, quit
 //   pocket_lab --headless [--scene NAME] [--frames N]
 //       run without a window, with scripted input (walk right, jump);
 //       prints the player's state at the end
@@ -28,15 +30,20 @@ using namespace pocket;
 
 namespace {
 
+// The folder the executable is in: where scenes/ and assets/ are copied,
+// and what "res://" paths refer to.
+std::string exe_dir(const char* argv0) {
+    std::string exe(argv0);
+    size_t slash = exe.rfind('/');
+    return slash == std::string::npos ? "." : exe.substr(0, slash);
+}
+
 // A bare name means scenes/NAME.scene beside the executable.
 std::string scene_path(const std::string& name, const char* argv0) {
     bool is_path = name.find('/') != std::string::npos ||
                    (name.size() > 6 && name.compare(name.size() - 6, 6, ".scene") == 0);
     if (is_path) return name;
-    std::string exe(argv0);
-    size_t slash = exe.rfind('/');
-    std::string dir = slash == std::string::npos ? "." : exe.substr(0, slash);
-    return dir + "/scenes/" + name + ".scene";
+    return exe_dir(argv0) + "/scenes/" + name + ".scene";
 }
 
 Node2D* find_player(SceneTree& tree) {
@@ -72,15 +79,22 @@ int main(int argc, char** argv) {
     bool headless = !POCKET_WITH_SDL3;
     uint64_t frames = 120;
     std::string scene_name = "side";
+    std::string screenshot;
+    bool frames_given = false;
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--headless") == 0) {
             headless = true;
         } else if (std::strcmp(argv[i], "--frames") == 0 && i + 1 < argc) {
             frames = std::strtoull(argv[++i], nullptr, 10);
+            frames_given = true;
+        } else if (std::strcmp(argv[i], "--screenshot") == 0 && i + 1 < argc) {
+            screenshot = argv[++i];
         } else if (std::strcmp(argv[i], "--scene") == 0 && i + 1 < argc) {
             scene_name = argv[++i];
         } else {
-            std::fprintf(stderr, "usage: %s [--scene NAME|PATH] [--headless [--frames N]]\n", argv[0]);
+            std::fprintf(stderr,
+                         "usage: %s [--scene NAME|PATH] [--headless | --screenshot FILE] [--frames N]\n",
+                         argv[0]);
             return 2;
         }
     }
@@ -101,7 +115,8 @@ int main(int argc, char** argv) {
 
 #if POCKET_WITH_SDL3
     Sdl3Platform platform;
-    if (!platform.init("Pocket Lab")) return 1;
+    if (!platform.init("Pocket Lab", exe_dir(argv[0]))) return 1;
+    if (!screenshot.empty()) platform.request_screenshot(screenshot, frames_given ? frames : 60);
     run(platform, tree);
 #endif
     return 0;

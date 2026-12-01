@@ -9,6 +9,7 @@
 #include "engine/physics/area_2d.h"
 #include "engine/physics/character_body_2d.h"
 #include "engine/physics/collision_shape_2d.h"
+#include "engine/sprite_2d.h"
 
 namespace pocket {
 
@@ -47,6 +48,7 @@ void register_engine_types(NodeRegistry& registry) {
     registry.add<CollisionShape2D>("CollisionShape2D");
     registry.add<Camera2D>("Camera2D");
     registry.add<CanvasLayer>("CanvasLayer");
+    registry.add<Sprite2D>("Sprite2D");
 }
 
 std::string SceneError::to_string() const {

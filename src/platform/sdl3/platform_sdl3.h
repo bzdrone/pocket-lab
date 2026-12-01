@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <string>
 
 #include "engine/platform.h"
 
@@ -24,8 +25,17 @@ public:
     Sdl3Platform();
     ~Sdl3Platform() override;
 
-    // Opens the window. Returns false (and prints why) on failure.
-    bool init(const char* title, int window_scale = 1);
+    // Opens the window. `res_root` is the folder "res://" paths refer to
+    // (where the game's scenes and assets are). Returns false (and prints
+    // why) on failure.
+    bool init(const char* title, std::string res_root, int window_scale = 1);
+
+    // Saves frame number `frame` (counted from 1) to a PNG, then quits.
+    // For checking what the game draws without watching it.
+    void request_screenshot(std::string path, uint64_t frame) {
+        screenshot_path_ = std::move(path);
+        screenshot_frame_ = frame;
+    }
 
     bool begin_frame(Input& input, double& elapsed) override;
     void end_frame(SceneTree& tree) override;
@@ -38,6 +48,9 @@ private:
     std::unique_ptr<Sdl3Canvas> canvas_;
     uint64_t last_ticks_ns_ = 0;
     bool quit_requested_ = false;
+    uint64_t frames_drawn_ = 0;
+    std::string screenshot_path_;
+    uint64_t screenshot_frame_ = 0;
 
     // The finger currently driving the pointer, if any (0 = none).
     uint64_t active_finger_ = 0;

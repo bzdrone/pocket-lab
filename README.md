@@ -60,6 +60,25 @@ Layout and settings live in the scene file; behaviour lives in C++ node
 types registered by name (`Runner`, `Patroller`, `Tank`, `Block`,
 `Pickup`, ...), the way a Godot script is attached to a node.
 
+### Sprites and assets
+
+Images live in `assets/`, copied next to the executable with the scenes.
+Paths starting `res://` mean that folder, as in Godot:
+`texture = "res://assets/sprites/town-sweep-units-48.png"`. A `Sprite2D`
+draws one frame of a sheet (`hframes` × `vframes`). For pre-rotated
+sheets, the node stays unrotated and code picks the frame from the
+heading, as the top-down tank does.
+
+Sprite sheets come from video-toolkit's sprite-sheet process.
+`assets/sprites/README.md` records each sheet's source, checksum and
+layout; re-render, copy and update it when the art changes.
+
+### Screenshots
+
+`pocket_lab --scene topdown --screenshot shot.png --frames 30` opens the
+window, saves frame 30 as a PNG and quits: a way to check what the game
+draws without watching it.
+
 ### Test scenes
 
 The window shows the 720×480 game screen, letterboxed to fit if the
@@ -96,6 +115,7 @@ SDL chooses X11 on the Chromebook by default. To try Wayland:
 | `src/platform/sdl3/` | The SDL3 platform: window, input, drawing |
 | `src/game/` | The game's node types and their registration |
 | `scenes/` | Scene files: `side`, `topdown`, `input` |
+| `assets/` | Images and other files scenes use (`res://assets/...`), with provenance |
 | `tests/` | Engine tests |
 
 ## Status

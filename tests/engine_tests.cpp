@@ -19,6 +19,7 @@
 #include "engine/value.h"
 #include "engine/scene_tree.h"
 #include "engine/signal.h"
+#include "engine/sprite_2d.h"
 
 using namespace pocket;
 
@@ -590,6 +591,95 @@ void test_scene_errors() {
     CHECK(error.message.find("cannot open") != std::string::npos);
 }
 
+// --- Sprites -------------------------------------------------------------
+
+// Pretends every texture is 160×100 and records texture draws.
+class TextureCanvas : public Canvas {
+public:
+    struct Draw {
+        Vec2 source;
+        Vec2 source_size;
+        Vec2 corners[4];
+    };
+    std::vector<Draw> draws;
+    std::vector<std::string> requested;
+
+protected:
+    void backend_fill_rect(Vec2, Vec2, Color) override {}
+    void backend_line(Vec2, Vec2, Color) override {}
+    void backend_fill_convex(const Vec2*, int, Color) override {}
+    void backend_text(Vec2, std::string_view, Color, int) override {}
+    int backend_texture(std::string_view path, Vec2* size) override {
+        requested.emplace_back(path);
+        if (path == "missing.png") return -1;
+        *size = {160, 100};
+        return 0;
+    }
+    void backend_draw_texture(int, Vec2 source, Vec2 source_size, const Vec2 corners[4], Color) override {
+        draws.push_back({source, source_size, {corners[0], corners[1], corners[2], corners[3]}});
+    }
+};
+
+void test_sprite_frames() {
+    SceneTree tree;
+    auto* sprite = tree.get_root()->add_child<Sprite2D>();
+    sprite->texture = "sheet.png";
+    sprite->hframes = 4;  // 40×50 frames
+    sprite->vframes = 2;
+    sprite->position = {100.25f, 50};
+    sprite->set_frame_coords(3, 1);
+    CHECK(sprite->frame == 7 && sprite->get_frame_column() == 3 && sprite->get_frame_row() == 1);
+
+    TextureCanvas canvas;
+    tree.draw(canvas);
+    CHECK(canvas.draws.size() == 1);
+    if (canvas.draws.size() != 1) return;
+    const auto& d = canvas.draws[0];
+    CHECK(near(d.source.x, 120) && near(d.source.y, 50));
+    CHECK(near(d.source_size.x, 40) && near(d.source_size.y, 50));
+    // Centred on the node, snapped to a whole pixel (100.25 - 20 -> 80).
+    CHECK(near(d.corners[0].x, 80) && near(d.corners[0].y, 25));
+    CHECK(near(d.corners[2].x, 120) && near(d.corners[2].y, 75));
+
+    // Not centred, with an offset; frames wrap around.
+    sprite->centered = false;
+    sprite->offset = {2, 3};
+    sprite->frame = 9;  // wraps to 1
+    sprite->position = {100, 50};
+    canvas.draws.clear();
+    tree.draw(canvas);
+    CHECK(canvas.draws.size() == 1 && near(canvas.draws[0].source.x, 40) &&
+          near(canvas.draws[0].corners[0].x, 102) && near(canvas.draws[0].corners[0].y, 53));
+
+    // A texture that can't load draws nothing.
+    sprite->texture = "missing.png";
+    canvas.draws.clear();
+    tree.draw(canvas);
+    CHECK(canvas.draws.empty());
+}
+
+void test_sprite_from_scene() {
+    NodeRegistry registry;
+    register_engine_types(registry);
+    SceneError error;
+    auto scene = load_scene(R"([node name="S" type="Sprite2D"]
+texture = "res://a.png"
+hframes = 16
+vframes = 7
+frame = 17
+centered = false
+offset = Vector2(1, 2)
+modulate = Color8(255, 255, 255, 128)
+)", registry, "sprite", &error);
+    CHECK(scene != nullptr);
+    if (!scene) return;
+    Sprite2D* s = scene->as_sprite2d();
+    CHECK(s && s->texture == "res://a.png" && s->hframes == 16 && s->vframes == 7);
+    CHECK(s && s->get_frame_column() == 1 && s->get_frame_row() == 1 && !s->centered);
+    CHECK(s && s->modulate.a == 128 && near(s->offset.y, 2));
+    check_scene_error("[node name=\"S\" type=\"Sprite2D\"]\nhframes = 0", 2, "hframes");
+}
+
 void test_headless_run() {
     Log log;  // outlives the tree, which logs exits when destroyed
     SceneTree tree;
@@ -626,6 +716,8 @@ int main() {
     test_parse_values();
     test_load_scene();
     test_scene_errors();
+    test_sprite_frames();
+    test_sprite_from_scene();
     if (g_failures == 0) {
         std::printf("all engine tests passed\n");
         return 0;

@@ -29,6 +29,7 @@ add_library(pocket_engine STATIC
     src/engine/platform_headless.cpp
     src/engine/scene_file.cpp
     src/engine/scene_tree.cpp
+    src/engine/sprite_2d.cpp
     src/engine/value.cpp
     src/engine/physics/character_body_2d.cpp
     src/engine/physics/collision_object_2d.cpp
@@ -47,11 +48,14 @@ add_executable(pocket_lab
     src/game/topdown_scene.cpp)
 target_link_libraries(pocket_lab PRIVATE pocket_engine)
 
-# Scene files go next to the executable, as they will in a packaged build.
+# Scenes and assets go next to the executable, as they will in a packaged
+# build; "res://" paths refer to that folder.
 add_custom_target(pocket_scenes ALL
     COMMAND ${CMAKE_COMMAND} -E copy_directory
         ${CMAKE_SOURCE_DIR}/scenes ${CMAKE_BINARY_DIR}/scenes
-    COMMENT "Copying scenes")
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+        ${CMAKE_SOURCE_DIR}/assets ${CMAKE_BINARY_DIR}/assets
+    COMMENT "Copying scenes and assets")
 add_dependencies(pocket_lab pocket_scenes)
 
 if(POCKET_WITH_SDL3)
@@ -91,5 +95,5 @@ set_tests_properties(headless_side PROPERTIES
     PASS_REGULAR_EXPRESSION "player at \\(440\\.00, 324\\.00\\)")
 add_test(NAME headless_topdown COMMAND pocket_lab --headless --scene topdown --frames 120)
 set_tests_properties(headless_topdown PROPERTIES
-    PASS_REGULAR_EXPRESSION "player at \\(354\\.56, 466\\.00\\)")
+    PASS_REGULAR_EXPRESSION "player at \\(349\\.21, 462\\.00\\)")
 add_test(NAME headless_input COMMAND pocket_lab --headless --scene input --frames 10)

@@ -16,6 +16,7 @@ class CanvasLayer;
 class CollisionObject2D;
 class Node2D;
 class SceneTree;
+class Sprite2D;
 struct Value;
 
 // The base of everything in a scene, as in Godot. A node has a name, a
@@ -88,6 +89,7 @@ public:
     virtual CollisionObject2D* as_collision_object() { return nullptr; }
     virtual Camera2D* as_camera2d() { return nullptr; }
     virtual CanvasLayer* as_canvas_layer() { return nullptr; }
+    virtual Sprite2D* as_sprite2d() { return nullptr; }
 
 protected:
     virtual void _enter_tree() {}

@@ -23,6 +23,13 @@ the publication review.
 - Scene layouts and settings go in `scenes/*.scene`, behaviour in C++
   node types registered by name. A new property needs a `_set()` case
   that passes unknown keys on to the base class.
+- Assets live in `assets/` and are referenced as `res://assets/...`.
+  Record every asset's source, checksum, license and layout in the
+  README beside it; sprite sheets come from video-toolkit's sprite-sheet
+  process.
+- To check a visual change, take a screenshot
+  (`pocket_lab --scene NAME --screenshot FILE --frames N`) and look at it,
+  rather than claiming it looks right.
 - Device code stays behind the `Platform` interface: only the SDL3
   platform implementation calls SDL; the rest of `src/engine/` and
   `src/game/` never do.

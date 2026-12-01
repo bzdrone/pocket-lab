@@ -14,7 +14,14 @@ namespace pocket {
 
 class Sdl3Canvas : public Canvas {
 public:
-    explicit Sdl3Canvas(SDL_Renderer* renderer) : renderer_(renderer) {}
+    Sdl3Canvas(SDL_Renderer* renderer, std::string res_root)
+        : renderer_(renderer), res_root_(std::move(res_root)) {}
+
+    ~Sdl3Canvas() override {
+        for (auto& t : textures_) {
+            if (t.texture) SDL_DestroyTexture(t.texture);
+        }
+    }
 
 protected:
     void backend_fill_rect(Vec2 position, Vec2 size, Color color) override {
@@ -64,6 +71,51 @@ private:
     SDL_Renderer* renderer_;
     std::vector<SDL_Vertex> vertices_;
     std::vector<int> indices_;
+
+    struct LoadedTexture {
+        std::string path;
+        SDL_Texture* texture;  // nullptr if loading failed (reported once)
+        Vec2 size;
+    };
+    std::string res_root_;
+    std::vector<LoadedTexture> textures_;
+
+protected:
+    int backend_texture(std::string_view path, Vec2* size) override {
+        for (size_t i = 0; i < textures_.size(); ++i) {
+            if (textures_[i].path == path) {
+                *size = textures_[i].size;
+                return textures_[i].texture ? static_cast<int>(i) : -1;
+            }
+        }
+        std::string file(path);
+        if (file.rfind("res://", 0) == 0) file = res_root_ + "/" + file.substr(6);
+        SDL_Texture* texture = nullptr;
+        Vec2 found{};
+        if (SDL_Surface* surface = SDL_LoadPNG(file.c_str())) {
+            texture = SDL_CreateTextureFromSurface(renderer_, surface);
+            found = {static_cast<real_t>(surface->w), static_cast<real_t>(surface->h)};
+            SDL_DestroySurface(surface);
+        }
+        if (!texture) std::fprintf(stderr, "can't load texture %s: %s\n", file.c_str(), SDL_GetError());
+        textures_.push_back({std::string(path), texture, found});
+        *size = found;
+        return texture ? static_cast<int>(textures_.size() - 1) : -1;
+    }
+
+    void backend_draw_texture(int texture, Vec2 source, Vec2 source_size, const Vec2 corners[4],
+                              Color modulate) override {
+        const LoadedTexture& t = textures_[static_cast<size_t>(texture)];
+        SDL_FColor c{modulate.r / 255.0f, modulate.g / 255.0f, modulate.b / 255.0f, modulate.a / 255.0f};
+        float u0 = source.x / t.size.x, v0 = source.y / t.size.y;
+        float u1 = (source.x + source_size.x) / t.size.x, v1 = (source.y + source_size.y) / t.size.y;
+        SDL_Vertex v[4] = {{{corners[0].x, corners[0].y}, c, {u0, v0}},
+                           {{corners[1].x, corners[1].y}, c, {u1, v0}},
+                           {{corners[2].x, corners[2].y}, c, {u1, v1}},
+                           {{corners[3].x, corners[3].y}, c, {u0, v1}}};
+        const int quad[6] = {0, 1, 2, 0, 2, 3};
+        SDL_RenderGeometry(renderer_, t.texture, v, 4, quad, 6);
+    }
 };
 
 Sdl3Platform::Sdl3Platform() = default;
@@ -75,7 +127,7 @@ Sdl3Platform::~Sdl3Platform() {
     SDL_Quit();
 }
 
-bool Sdl3Platform::init(const char* title, int window_scale) {
+bool Sdl3Platform::init(const char* title, std::string res_root, int window_scale) {
     // Keep each input device's events separate: pens and fingers should
     // not also arrive as mouse events, or pens as touches.
     SDL_SetHint(SDL_HINT_PEN_MOUSE_EVENTS, "0");
@@ -96,7 +148,7 @@ bool Sdl3Platform::init(const char* title, int window_scale) {
     SDL_SetRenderLogicalPresentation(renderer_, kScreenWidth, kScreenHeight,
                                      SDL_LOGICAL_PRESENTATION_LETTERBOX);
     SDL_SetRenderVSync(renderer_, 1);
-    canvas_ = std::make_unique<Sdl3Canvas>(renderer_);
+    canvas_ = std::make_unique<Sdl3Canvas>(renderer_, std::move(res_root));
 
     std::printf("SDL %d.%d.%d, video driver: %s, renderer: %s\n", SDL_MAJOR_VERSION,
                 SDL_MINOR_VERSION, SDL_MICRO_VERSION, SDL_GetCurrentVideoDriver(),
@@ -257,6 +309,17 @@ void Sdl3Platform::end_frame(SceneTree& tree) {
                   SDL_GetCurrentVideoDriver(), pen_events_, touch_events_, mouse_events_);
     canvas_->draw_text({8, kScreenHeight - 20}, line, Color{120, 130, 150, 255}, 2);
 
+    ++frames_drawn_;
+    if (!screenshot_path_.empty() && frames_drawn_ == screenshot_frame_) {
+        SDL_Surface* shot = SDL_RenderReadPixels(renderer_, nullptr);
+        if (!shot || !SDL_SavePNG(shot, screenshot_path_.c_str())) {
+            std::fprintf(stderr, "screenshot failed: %s\n", SDL_GetError());
+        } else {
+            std::printf("saved %s\n", screenshot_path_.c_str());
+        }
+        if (shot) SDL_DestroySurface(shot);
+        quit_requested_ = true;
+    }
     SDL_RenderPresent(renderer_);
 }
 

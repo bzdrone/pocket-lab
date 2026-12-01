@@ -208,10 +208,38 @@ executable by CMake.
   move. Tests cover every value type, typed reads, loading a tree with
   properties, and each error message with its line.
 
+## Sprites (built)
+
+- **Source:** video-toolkit's sprite-sheet guide (`guides/sprite-sheets.md`)
+  and its Town sweep example. The user chose the 48-pixel size (tank hull
+  48 px long). The sheet is copied to `assets/sprites/` with its
+  provenance in `assets/sprites/README.md`.
+- **Engine:** `Canvas::draw_texture_region` and `get_texture_size`, with
+  textures named by path and loaded on first use (SDL's built-in PNG
+  loader; `res://` is the executable's folder). `Sprite2D` (`texture`,
+  `hframes`, `vframes`, `frame`, `centered`, `offset`, `modulate`), also
+  usable from scene files. Upright sprites snap to whole pixels.
+- **Top-down tank:** the node stays unrotated; its `heading` turns
+  smoothly and picks each sprite's column (16 headings), the row picks
+  the part (hull, turret). It drives the way the sprite faces (the
+  heading rounded to the nearest column): driving at the exact heading
+  looked like sliding sideways, since the art could point up to 11°
+  away (reported by the user). Its collider grew to an 18-px circle to
+  match the art. The headless check's expected position moved with
+  these changes, to (349.21, 462.00).
+- **Checked by screenshot** (`--screenshot`): the tank at -90° and 30°,
+  hull and turret aligned. **Played by hand** (2026-11-30): after the
+  drive-the-way-it-faces fix, the user said driving "seemed right".
+- **Open:** video-toolkit's license section doesn't yet say how its
+  rendered still sheets are licensed (its code is MIT, its videos CC BY
+  4.0). Fine for this private project; settle it before anything public
+  uses the sheets.
+
 ## Next
 
-1. Pick what to build next (for example a tile map, sprites, camera
-   smoothing, or the first netcode experiment).
+1. Pick what to build next (for example enemies from the same sheet, a
+   turret that aims separately, a tile map, camera smoothing, or the
+   first netcode experiment).
 2. Handheld build (waiting until the user is home with the device): an
    ARM cross-compile preset, and SDL3 on the RG34XXSP (KMSDRM), checked
    against the facts above.
