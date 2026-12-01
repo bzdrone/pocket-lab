@@ -42,8 +42,9 @@ public:
     void step_physics();
 
     // --- Drawing ---
-    // Size of the game screen in pixels (Godot's viewport size).
-    Vec2 viewport_size{360, 240};
+    // Size of the game screen in pixels (Godot's viewport size). The
+    // design size: 720×480, the RG34XXSP's native screen.
+    Vec2 viewport_size{720, 480};
     // Draws the world through the current camera, then (if enabled) the
     // collision shapes, then each CanvasLayer in screen space. Platforms
     // call this once per frame, after advance().

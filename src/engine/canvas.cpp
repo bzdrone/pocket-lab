@@ -77,8 +77,8 @@ void Canvas::fill_polygon(const Vec2* points, int count, Color color) {
     backend_fill_convex(scratch_.data(), count, color);
 }
 
-void Canvas::draw_text(Vec2 position, std::string_view text, Color color) {
-    backend_text(transform_.xform(position), text, color);
+void Canvas::draw_text(Vec2 position, std::string_view text, Color color, int scale) {
+    backend_text(transform_.xform(position), text, color, std::max(1, scale));
 }
 
 }  // namespace pocket

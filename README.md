@@ -11,8 +11,9 @@ debugging tools growing alongside.
 
 - **Runs on both devices.** On the handheld with its buttons, and on the
   Chromebook with graphics and, ideally, touch and pen.
-- **A polished 2D look.** A low internal resolution (around 320×240),
-  scaled up; with enough effort, Metal Slug-level polish in its own style.
+- **A polished 2D look.** Drawn at 720×480, the handheld's native
+  resolution, with smooth code-rendered art; with enough effort,
+  Metal Slug-level polish in its own style.
 - **Networking and debugging experiments**, drawn from the netcode
   writing project: client-server prediction and resimulation, smoothing,
   remote players, a simulated link (latency, jitter, loss), trace files,
@@ -44,7 +45,8 @@ Use `native-release` for an optimised build.
 
 ### Test scenes
 
-The window shows a 360×240 game screen scaled to fit. Esc quits; F1
+The window shows the 720×480 game screen, letterboxed to fit if the
+window is resized. Esc quits; F1
 shows the collision shapes (blue static, orange characters, green
 areas, white tops on one-way platforms). The bottom line shows the
 video driver and how many pen, touch and mouse events have arrived.

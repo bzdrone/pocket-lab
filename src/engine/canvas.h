@@ -36,15 +36,16 @@ public:
     void stroke_circle(Vec2 center, real_t radius, Color color);
     // Convex polygons only (drawn as a triangle fan).
     void fill_polygon(const Vec2* points, int count, Color color);
-    // 8×8-pixel debug font. Only the position is transformed: text is
-    // never rotated or scaled.
-    void draw_text(Vec2 position, std::string_view text, Color color);
+    // 8×8-pixel debug font, enlarged by a whole-number `scale`. Only the
+    // position is transformed: text never rotates or follows the
+    // transform's scale.
+    void draw_text(Vec2 position, std::string_view text, Color color, int scale = 1);
 
 protected:
     virtual void backend_fill_rect(Vec2 position, Vec2 size, Color color) = 0;
     virtual void backend_line(Vec2 from, Vec2 to, Color color) = 0;
     virtual void backend_fill_convex(const Vec2* points, int count, Color color) = 0;
-    virtual void backend_text(Vec2 position, std::string_view text, Color color) = 0;
+    virtual void backend_text(Vec2 position, std::string_view text, Color color, int scale) = 0;
 
 private:
     bool is_axis_aligned() const { return transform_.x.y == 0 && transform_.y.x == 0; }

@@ -45,10 +45,14 @@ protected:
                            static_cast<int>(indices_.size()));
     }
 
-    void backend_text(Vec2 position, std::string_view text, Color color) override {
+    void backend_text(Vec2 position, std::string_view text, Color color, int scale) override {
         set_color(color);
         std::string s(text);  // SDL needs a terminated string
-        SDL_RenderDebugText(renderer_, position.x, position.y, s.c_str());
+        // Enlarge with the render scale; positions are divided to match.
+        float f = static_cast<float>(scale);
+        SDL_SetRenderScale(renderer_, f, f);
+        SDL_RenderDebugText(renderer_, position.x / f, position.y / f, s.c_str());
+        SDL_SetRenderScale(renderer_, 1, 1);
     }
 
 private:
@@ -90,7 +94,7 @@ bool Sdl3Platform::init(const char* title, int window_scale) {
         return false;
     }
     SDL_SetRenderLogicalPresentation(renderer_, kScreenWidth, kScreenHeight,
-                                     SDL_LOGICAL_PRESENTATION_INTEGER_SCALE);
+                                     SDL_LOGICAL_PRESENTATION_LETTERBOX);
     SDL_SetRenderVSync(renderer_, 1);
     canvas_ = std::make_unique<Sdl3Canvas>(renderer_);
 
@@ -251,7 +255,7 @@ void Sdl3Platform::end_frame(SceneTree& tree) {
     char line[96];
     std::snprintf(line, sizeof line, "%s  pen:%u touch:%u mouse:%u",
                   SDL_GetCurrentVideoDriver(), pen_events_, touch_events_, mouse_events_);
-    canvas_->draw_text({4, kScreenHeight - 10}, line, Color{120, 130, 150, 255});
+    canvas_->draw_text({8, kScreenHeight - 20}, line, Color{120, 130, 150, 255}, 2);
 
     SDL_RenderPresent(renderer_);
 }

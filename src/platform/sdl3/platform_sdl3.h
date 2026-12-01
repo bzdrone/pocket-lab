@@ -14,19 +14,18 @@ namespace pocket {
 class Sdl3Canvas;
 
 // The SDL3 platform: a window, keyboard, mouse, touch and pen input, and
-// 2D drawing through SDL's renderer. The game screen is a fixed
-// 360×240, scaled up by whole numbers to fit the window (2× fills the
-// RG34XXSP's 720×480 exactly).
+// 2D drawing through SDL's renderer. The game screen is a fixed 720×480,
+// the RG34XXSP's native resolution, letterboxed to fit the window.
 class Sdl3Platform : public Platform {
 public:
-    static constexpr int kScreenWidth = 360;
-    static constexpr int kScreenHeight = 240;
+    static constexpr int kScreenWidth = 720;
+    static constexpr int kScreenHeight = 480;
 
     Sdl3Platform();
     ~Sdl3Platform() override;
 
     // Opens the window. Returns false (and prints why) on failure.
-    bool init(const char* title, int window_scale = 2);
+    bool init(const char* title, int window_scale = 1);
 
     bool begin_frame(Input& input, double& elapsed) override;
     void end_frame(SceneTree& tree) override;

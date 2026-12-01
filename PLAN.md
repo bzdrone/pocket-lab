@@ -39,6 +39,14 @@ is; history belongs in Git.
   presets come with SDL3. Debug builds use AddressSanitizer and UBSan.
 - **Tests without a framework:** plain `CHECK` macros in `tests/`, run by
   CTest, plus a headless run of the game.
+- **Design size 720×480** (decided 2026-11-30), the RG34XXSP's native
+  screen (still to confirm on the device). One game pixel is one screen
+  pixel there; the Chromebook window is letterboxed. The earlier
+  360×240 suited hand-drawn pixel art, but the art will be smooth,
+  code-rendered sprites from video-toolkit. The scenes were rescaled 2×
+  (the side scene doubles gravity to keep the jump timing the user
+  approved). `SceneTree::viewport_size` holds the size, so another
+  device can differ. Debug text is drawn at 2× to stay readable.
 - **Not TypeScript** (the arcade projects cover that).
 - **Not lockstep.** The networking focus is client-server prediction and
   the debugging features described in the netcode writing project.
@@ -92,7 +100,7 @@ headless implementation (fixed time step, scripted input).
 - The engine gained `_draw(Canvas&)` and a `PointerState` in `Input`
   (kind, position, pressure, tilt, eraser). `src/platform/sdl3/` maps
   keyboard, mouse, touch and pen events into `Input` and draws through
-  SDL's 2D renderer, with a 360×240 game screen at whole-number scales.
+  SDL's 2D renderer (first at 360×240; now 720×480, see below).
 - On the Chromebook VM, SDL picks **X11** by default; **Wayland** also
   works with `SDL_VIDEO_DRIVER=wayland`.
 - **Tested by hand on the Chromebook (2026-11-30, X11 driver):** pen
@@ -164,15 +172,16 @@ original placeholders. Each runs headless in CTest; engine tests cover
 shape overlaps, landing, wall sliding, one-way platforms, floating mode,
 layers, area signals, camera limits, canvas layers and local drawing.
 
-**Played by hand (2026-11-30):** the `side` scene looks good to the user
-on the Chromebook. `topdown` not yet played by hand.
+**Played by hand (2026-11-30):** the `side` and `topdown` scenes both
+work and feel good to the user on the Chromebook.
 
 Later, as the games need them: a tile map, a navigation graph, sprites,
 camera zoom and smoothing, a spatial grid for the physics space.
 
 ## Next
 
-1. Play `topdown` by hand, and pick what to build next.
+1. Pick what to build next (for example a tile map, sprites, camera
+   smoothing, or the first netcode experiment).
 2. Handheld build (waiting until the user is home with the device): an
    ARM cross-compile preset, and SDL3 on the RG34XXSP (KMSDRM), checked
    against the facts above.

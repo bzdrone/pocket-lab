@@ -40,7 +40,7 @@ protected:
             dots_.clear();
             return;
         }
-        real_t radius = 0.5f + p.pressure * 5;
+        real_t radius = 1 + p.pressure * 10;
         // X tilt shifts red, Y tilt shifts blue.
         auto channel = [](real_t tilt) {
             return static_cast<uint8_t>(std::clamp(128 + tilt * 1.4f, 0.0f, 255.0f));
@@ -73,19 +73,19 @@ protected:
         const PointerState& p = get_tree()->input().pointer();
         Color hint{150, 160, 180, 255};
         Color text{220, 230, 240, 255};
-        canvas.draw_text({4, 4}, "draw with pen, mouse or finger", hint);
-        canvas.draw_text({4, 14}, "pen eraser clears; Esc quits", hint);
+        canvas.draw_text({8, 8}, "draw with pen, mouse or finger", hint, 2);
+        canvas.draw_text({8, 28}, "pen eraser clears; Esc quits", hint, 2);
         char line[96];
         std::snprintf(line, sizeof line, "%-5s %s  x%5.1f y%5.1f", kind_name(p.kind),
                       p.down ? "down" : "up  ", static_cast<double>(p.position.x),
                       static_cast<double>(p.position.y));
-        canvas.draw_text({4, 28}, line, text);
+        canvas.draw_text({8, 56}, line, text, 2);
         std::snprintf(line, sizeof line, "pressure %.3f  tilt %+5.1f %+5.1f  %s",
                       static_cast<double>(p.pressure), static_cast<double>(p.tilt.x),
                       static_cast<double>(p.tilt.y), p.eraser ? "ERASER" : "");
-        canvas.draw_text({4, 38}, line, text);
-        canvas.fill_rect({4, 50}, {100, 4}, Color{60, 70, 90, 255});
-        canvas.fill_rect({4, 50}, {100 * p.pressure, 4}, Color{120, 220, 140, 255});
+        canvas.draw_text({8, 76}, line, text, 2);
+        canvas.fill_rect({8, 100}, {200, 8}, Color{60, 70, 90, 255});
+        canvas.fill_rect({8, 100}, {200 * p.pressure, 8}, Color{120, 220, 140, 255});
     }
 };
 

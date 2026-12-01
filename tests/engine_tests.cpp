@@ -411,7 +411,7 @@ protected:
     void backend_fill_rect(Vec2 position, Vec2, Color) override { rect_positions.push_back(position); }
     void backend_line(Vec2, Vec2, Color) override {}
     void backend_fill_convex(const Vec2*, int, Color) override { ++polygons; }
-    void backend_text(Vec2, std::string_view, Color) override {}
+    void backend_text(Vec2, std::string_view, Color, int) override {}
 };
 
 class Dot : public Node2D {
@@ -423,7 +423,8 @@ protected:
 };
 
 void test_camera_and_layers() {
-    SceneTree tree;  // viewport 360×240
+    SceneTree tree;
+    tree.viewport_size = {360, 240};
     auto* dot = tree.get_root()->add_child<Dot>();
     dot->position = {500, 100};
     auto* camera = tree.get_root()->add_child<Camera2D>();
