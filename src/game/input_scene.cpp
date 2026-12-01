@@ -108,9 +108,6 @@ void register_common_types(NodeRegistry& registry) {
     registry.add<TouchControls>("TouchControls");
     registry.add<Hud>("Hud");
     registry.add<DebugToggles>("DebugToggles");
-    registry.add<Waves>("Waves");
-    registry.add<Wave>("Wave");
-    registry.add<Spawn>("Spawn");
 }
 
 void register_game_types(NodeRegistry& registry) {

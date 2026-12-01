@@ -84,7 +84,12 @@ Lives* find_lives(SceneTree* tree) { return static_cast<Lives*>(first_in_group(t
 PlayerHealth* find_player_health(SceneTree* tree) {
     return static_cast<PlayerHealth*>(first_in_group(tree, "player_health"));
 }
-Waves* find_waves(SceneTree* tree) { return static_cast<Waves*>(first_in_group(tree, "waves")); }
+std::vector<const HudStatus*> find_hud_status(SceneTree* tree) {
+    std::vector<const HudStatus*> out;
+    if (!tree) return out;
+    for (Node* n : tree->get_nodes_in_group("hud_status")) out.push_back(static_cast<const HudStatus*>(n));
+    return out;
+}
 
 bool match_playing(SceneTree* tree) {
     const Match* match = find_match(tree);
@@ -200,7 +205,6 @@ void Hud::_draw(Canvas& canvas) {
     const Score* score = find_score(tree);
     const Lives* lives = find_lives(tree);
     const PlayerHealth* health = find_player_health(tree);
-    const Waves* waves = find_waves(tree);
     int points = score ? score->score : 0;
     char line[64];
     std::snprintf(line, sizeof line, "SCORE %04d  LIVES %d", points, lives ? lives->lives : 0);
@@ -221,10 +225,10 @@ void Hud::_draw(Canvas& canvas) {
             centred("R OR TAP TO PLAY AGAIN", screen.y / 2 + 22, 2, Color{150, 160, 180, 255});
         }
     }
-    if (waves && waves->wave_count() > 0) {
-        char wave[32];
-        std::snprintf(wave, sizeof wave, "WAVE %d/%d", waves->wave, waves->wave_count());
-        canvas.draw_text({500, 4}, wave, Color{180, 190, 210, 255}, 2);
+    // The game's own status (Town Sweep: the wave), right of the health bar.
+    for (const HudStatus* status : find_hud_status(tree)) {
+        std::string text = status->hud_text();
+        if (!text.empty()) canvas.draw_text({500, 4}, text, Color{180, 190, 210, 255}, 2);
     }
     canvas.fill_rect({0, 0}, {width, 24}, Color{10, 12, 20, 160});
     canvas.draw_text({8, 4}, line, Color{255, 230, 150, 255}, 2);
@@ -238,119 +242,6 @@ void Hud::_draw(Canvas& canvas) {
     }
     canvas.draw_text({width - 8 - 8 * static_cast<real_t>(hint_.size()), 8}, hint_,
                      Color{130, 140, 160, 255});
-}
-
-// --- Waves ---------------------------------------------------------------
-
-namespace {
-
-// Blinks where a unit is about to arrive, then brings it in.
-class SpawnMarker : public Node2D {
-public:
-    SpawnMarker(Vec2 at, std::string scene, real_t heading_degrees)
-        : Node2D("SpawnMarker"), scene_(std::move(scene)), heading_degrees_(heading_degrees) {
-        position = at;
-        add_to_group("enemies");  // the wave isn't clear while one is coming
-    }
-
-    static constexpr double kWarning = 0.9;
-
-protected:
-    void _physics_process(double delta) override {
-        age_ += delta;
-        if (age_ < kWarning || is_queued_for_deletion()) return;
-        SceneError error;
-        std::unique_ptr<Node> unit = get_tree()->instantiate(scene_, &error);
-        if (!unit) {
-            std::fprintf(stderr, "%s\n", error.to_string().c_str());
-        } else {
-            unit->set("position", Value::of(position));
-            unit->set("heading_degrees", Value::of(heading_degrees_));
-            get_parent()->add_child(std::move(unit));
-        }
-        queue_free();
-    }
-
-    void _draw(Canvas& canvas) override {
-        bool on = static_cast<int>(age_ * 8) % 2 == 0;
-        real_t r = 10 + 14 * static_cast<real_t>(age_ / kWarning);
-        canvas.stroke_circle({}, r, Color{255, 120, 80, static_cast<uint8_t>(on ? 230 : 90)});
-        canvas.stroke_circle({}, r * 0.6f, Color{255, 200, 120, static_cast<uint8_t>(on ? 160 : 60)});
-    }
-
-private:
-    std::string scene_;
-    real_t heading_degrees_;
-    double age_ = 0;
-};
-
-}  // namespace
-
-bool Spawn::_set(std::string_view key, const Value& value) {
-    if (key == "scene") return value.get(&scene);
-    if (key == "delay") return value.get(&delay);
-    if (key == "heading_degrees") return value.get(&heading_degrees);
-    return Node2D::_set(key, value);
-}
-
-bool Waves::_set(std::string_view key, const Value& value) {
-    if (key == "first_delay") return value.get(&first_delay_);
-    if (key == "gap") return value.get(&gap_);
-    return Node::_set(key, value);
-}
-
-void Waves::_ready() {
-    for (int i = 0; i < get_child_count(); ++i) {
-        if (get_child(i)->is_in_group("wave")) waves_.push_back(get_child(i));
-    }
-    timer_ = first_delay_;
-}
-
-void Waves::start_wave(int index) {
-    current_ = index;
-    wave_time_ = 0;
-    spawning_ = true;
-    wave = index + 1;
-    if (Match* match = find_match(get_tree())) {
-        char text[32];
-        std::snprintf(text, sizeof text, "WAVE %d", index + 1);
-        match->announce(text, 1.5);
-    }
-}
-
-void Waves::_physics_process(double delta) {
-    Match* match = find_match(get_tree());
-    if (match && !match->is_playing()) return;
-    if (spawning_) {
-        // Bring in this wave's units as their delays come up.
-        double before = wave_time_;
-        wave_time_ += delta;
-        bool more = false;
-        Node* this_wave = waves_[static_cast<size_t>(current_)];
-        for (int i = 0; i < this_wave->get_child_count(); ++i) {
-            Node* child = this_wave->get_child(i);
-            if (!child->is_in_group("spawn")) continue;
-            auto* spawn = static_cast<Spawn*>(child);
-            if (spawn->delay >= before && spawn->delay < wave_time_) {
-                get_parent()->add_child<SpawnMarker>(spawn->position, spawn->scene, spawn->heading_degrees);
-            }
-            if (spawn->delay >= wave_time_) more = true;
-        }
-        spawning_ = more;
-        return;
-    }
-    // Between waves: wait for the field to clear, then the gap.
-    if (!get_tree()->get_nodes_in_group("enemies").empty()) {
-        timer_ = current_ < 0 ? timer_ : gap_;
-        if (current_ >= 0) return;
-    }
-    timer_ -= delta;
-    if (timer_ > 0) return;
-    if (current_ + 1 < static_cast<int>(waves_.size())) {
-        start_wave(current_ + 1);
-    } else if (match && current_ >= 0) {
-        match->win();
-    }
 }
 
 void DebugToggles::_physics_process(double delta) {

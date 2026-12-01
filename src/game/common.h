@@ -41,8 +41,8 @@ private:
 // The scene's game rules are separate feature nodes, so a scene has the
 // features it contains: Match (playing, won or lost), Score, Lives and
 // PlayerHealth. Each joins its own group and is found with the find_
-// functions below; a scene without one simply lacks that feature. Waves
-// (further down) is another.
+// functions below; a scene without one simply lacks that feature. A game
+// adds its own status (Town Sweep's waves) through HudStatus.
 
 // Whether the game is still on, how it ended, and the banner across the
 // screen. Once won or lost, the action stops (players, enemies and waves
@@ -113,14 +113,27 @@ public:
     int max_health = 0;
 };
 
-class Waves;
-
 // The scene's feature nodes, or nullptr where the scene has none.
 Match* find_match(SceneTree* tree);
 Score* find_score(SceneTree* tree);
 Lives* find_lives(SceneTree* tree);
 PlayerHealth* find_player_health(SceneTree* tree);
-Waves* find_waves(SceneTree* tree);
+
+// A line of status a game shows on the HUD and in the headless summary,
+// such as Town Sweep's "WAVE 2/4". The HUD draws every HudStatus in the
+// scene; the domain does not know what they count. Joins "hud_status".
+class HudStatus : public Node {
+public:
+    explicit HudStatus(std::string name) : Node(std::move(name)) { add_to_group("hud_status"); }
+
+    // For the HUD, e.g. "WAVE 2/4"; empty shows nothing.
+    virtual std::string hud_text() const = 0;
+    // For the headless summary, e.g. "wave 2/4"; empty prints nothing.
+    virtual std::string summary_text() const = 0;
+};
+
+// The scene's HudStatus nodes, in tree order.
+std::vector<const HudStatus*> find_hud_status(SceneTree* tree);
 
 // True unless the scene has a Match that has ended.
 bool match_playing(SceneTree* tree);
@@ -194,58 +207,6 @@ protected:
 
 private:
     std::string hint_;
-};
-
-// Waves of enemies, as Wave children each holding Spawn children. A wave
-// starts once the one before is cleared (no node in the "enemies" group
-// is left), after `gap` seconds; clearing the last wave wins the game.
-// Properties: first_delay, gap (seconds).
-class Waves : public Node {
-public:
-    Waves() : Node("Waves") { add_to_group("waves"); }
-
-    // For the HUD: the current wave (1-based; 0 before the first) and
-    // how many there are.
-    int wave = 0;
-    int wave_count() const { return static_cast<int>(waves_.size()); }
-
-protected:
-    void _ready() override;
-    void _physics_process(double delta) override;
-    bool _set(std::string_view key, const Value& value) override;
-
-private:
-    void start_wave(int index);
-
-    std::vector<Node*> waves_;
-    int current_ = -1;
-    double timer_ = 0;
-    double first_delay_ = 1.5;
-    double gap_ = 2;
-    double wave_time_ = 0;
-    bool spawning_ = false;
-};
-
-// One wave: its Spawn children. Has no properties of its own.
-class Wave : public Node {
-public:
-    Wave() : Node("Wave") { add_to_group("wave"); }
-};
-
-// Where and when a wave brings in a unit: `scene` (a unit scene file) is
-// instanced at this node's position after `delay` seconds from the
-// wave's start, facing `heading_degrees`. A warning marker shows there
-// first. Properties: scene, delay, heading_degrees.
-class Spawn : public Node2D {
-public:
-    Spawn() : Node2D("Spawn") { add_to_group("spawn"); }
-
-    std::string scene;
-    double delay = 0;
-    real_t heading_degrees = 0;
-
-protected:
-    bool _set(std::string_view key, const Value& value) override;
 };
 
 // F1 toggles the collision-shape view in every scene.

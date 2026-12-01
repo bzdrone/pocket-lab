@@ -210,10 +210,14 @@ executable by CMake.
 - **Game rules are feature nodes** (split 2026-12-01, product line
   step 1): `Match` (playing, won or lost; the banner; restart; its
   `win_text` and `lose_text` are properties), `Score`, `Lives` and
-  `PlayerHealth`, plus `Waves`. Each joins its own group and is found
-  with `find_match()` and the like (no pointers passed around); a scene
-  has the features it contains, and the HUD and the headless summary
-  show only those.
+  `PlayerHealth`. Each joins its own group and is found with
+  `find_match()` and the like (no pointers passed around); a scene has
+  the features it contains, and the HUD and the headless summary show
+  only those. A game adds its own status line through `HudStatus` (the
+  HUD and the summary draw every one; the shared code doesn't know what
+  they count): **`Waves`, `Wave` and `Spawn` are Town Sweep's** (moved to
+  `topdown_scene.cpp`, 2026-12-01), and `Waves` is a `HudStatus` showing
+  "WAVE n/m".
   `Level` roots can set the scene's gravity.
 - **Not yet:** signal connections in the file (scripts connect in
   `_ready`), nested scene instances, sub-resources, saving scenes.

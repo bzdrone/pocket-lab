@@ -83,8 +83,10 @@ int run_headless(SceneTree& tree, uint64_t frames, bool fire) {
         std::printf("; score %d, lives %d", score ? score->score : 0, lives ? lives->lives : 0);
         const PlayerHealth* health = find_player_health(&tree);
         if (health && health->max_health > 0) std::printf(", health %d", health->health);
-        const Waves* waves = find_waves(&tree);
-        if (waves && waves->wave_count() > 0) std::printf(", wave %d/%d", waves->wave, waves->wave_count());
+        for (const HudStatus* status : find_hud_status(&tree)) {
+            std::string text = status->summary_text();
+            if (!text.empty()) std::printf(", %s", text.c_str());
+        }
         if (match) {
             const char* phase = match->phase == Match::Phase::Won    ? "won"
                                 : match->phase == Match::Phase::Lost ? "lost"

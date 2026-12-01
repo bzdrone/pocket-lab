@@ -64,11 +64,11 @@ in two minds stays in its own game until a second game needs it.
 
 | Domain (both games) | Town Sweep only | Command Seat only |
 |---|---|---|
-| `Vehicle` (heading, sprite columns, drives the way it faces) | `Waves` / `Wave` / `Spawn` timing | Point-and-select orders |
+| `Vehicle` (heading, sprite columns, drives the way it faces) | `Waves` / `Wave` / `Spawn` (moved into Town Sweep's code) | Point-and-select orders |
 | Turrets, `Bullet`, `Explosion`, health, damage | Road-roaming choice of destination | Follow camera with limits |
 | Teams | Fixed camera setup | Off-road movement costs |
 | Terrain with a road layer | "TOWN CLEAR" text (now a `Match` property) | Radar, fog of war, economy (later) |
-| `Match`, `Score`, `Lives`, win conditions, instancing unit scenes | | |
+| `Match`, `Score`, `Lives`, win conditions, instancing unit scenes, `HudStatus` (a game's own HUD status line) | | |
 | Path planning and path following (bots) | | |
 
 **Path planning and path following are domain** (steered by the user,
