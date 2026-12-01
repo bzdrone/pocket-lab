@@ -1,34 +1,39 @@
-; Buggy, instanced by waves (see scenes/topdown.scene). Sprites
-; from the Town sweep sheet; see assets/sprites/README.md.
+; Buggy: a bot player (BotController) in an enemy vehicle body,
+; instanced by waves (see scenes/topdown.scene). Sprites from the Town
+; sweep sheet; see assets/sprites/README.md.
 
 [scene format=1]
 
-[node name="Buggy" type="Enemy"]
+[node name="Buggy" type="Player"]
+
+[node name="Controller" type="BotController" parent="."]
+fire_range = 240
+
+[node name="Body" type="Enemy" parent="."]
 speed = 100
 max_health = 2
 score = 100
-fire_range = 240
 reload = 1.4
 turret_turn_speed = 5
 
-[node name="CollisionShape2D" type="CollisionShape2D" parent="."]
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Body"]
 shape = Circle(12)
 
-[node name="Hull" type="Sprite2D" parent="."]
+[node name="Hull" type="Sprite2D" parent="Body"]
 texture = "res://assets/sprites/town-sweep-units-48.png"
 hframes = 16
 vframes = 7
 frame = 64
 
-[node name="Turret" type="Sprite2D" parent="."]
+[node name="Turret" type="Sprite2D" parent="Body"]
 texture = "res://assets/sprites/town-sweep-units-48.png"
 hframes = 16
 vframes = 7
 frame = 80
 
-[node name="Hitbox" type="Area2D" parent="."]
+[node name="Hitbox" type="Area2D" parent="Body"]
 collision_layer = 0
 collision_mask = 2
 
-[node name="CollisionShape2D" type="CollisionShape2D" parent="Hitbox"]
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Body/Hitbox"]
 shape = Circle(11)

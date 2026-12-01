@@ -48,13 +48,18 @@ scene = "res://scenes/units/buggy.scene"
 position = Vector2(60, 240)
 heading_degrees = 0
 
-[node name="Player" type="Tank" parent="."]
+; The human player and the tank body it controls.
+[node name="You" type="Player" parent="."]
+
+[node name="Controller" type="HumanController" parent="You"]
+
+[node name="Tank" type="Tank" parent="You"]
 position = Vector2(340, 240)
 heading_degrees = 180
 max_health = 100
 reload = 0.34
 
-[node name="CollisionShape2D" type="CollisionShape2D" parent="Player"]
+[node name="CollisionShape2D" type="CollisionShape2D" parent="You/Tank"]
 shape = Circle(18)
 
 [node name="HudLayer" type="CanvasLayer" parent="."]

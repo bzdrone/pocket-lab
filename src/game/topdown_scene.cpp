@@ -1,10 +1,10 @@
-// Node types for the top-down scene (scenes/topdown.scene): vehicles (the
-// player's tank and enemies), their bullets and explosions, and the
-// streets.
+// Node types for the top-down scene (scenes/topdown.scene): players and
+// their controllers (human or bot), the vehicle bodies they control (the
+// player's tank and enemies), bullets and explosions, and the streets.
 //
-// Player controls. Keyboard: left/right turn, up/down drive, Space, Z or
-// J fire. Pointer (mouse, pen or touch held down): the tank turns towards
-// it, drives there and fires.
+// A Player has a controller and a body. The controller decides (from
+// input or AI); the body moves, aims and fires. See DOMAIN.md, "Players,
+// soldiers and vehicles".
 
 #include <algorithm>
 #include <cmath>
@@ -55,13 +55,43 @@ private:
 
 class Vehicle;
 
+// What a controller asks a vehicle to do with its hull for one tick:
+// turn (-1 to 1, as a share of turn_speed) and drive (-1 to 1, as a share
+// of speed).
+struct Drive {
+    real_t turn = 0;
+    real_t drive = 0;
+};
+
+// Decides what a vehicle does each physics tick, for a human (input) or a
+// bot (AI). The vehicle calls it during its own tick: drive() before it
+// moves, then aim_heading() and wants_fire() after it has moved and turned
+// its turret. A controller is a child of a Player; it holds no physics.
+class Controller : public Node {
+public:
+    explicit Controller(std::string name) : Node(std::move(name)) { add_to_group("controllers"); }
+
+    // The vehicle it now controls (once, when the player is ready).
+    virtual void possessed(Vehicle& vehicle) { (void)vehicle; }
+    // The vehicle came back after being destroyed.
+    virtual void respawned(Vehicle& vehicle) { (void)vehicle; }
+
+    virtual Drive drive(Vehicle& vehicle, double delta) = 0;
+    // Where the turret should turn to (vehicles with a fixed turret ignore it).
+    virtual real_t aim_heading(Vehicle& vehicle);
+    virtual bool wants_fire(Vehicle& vehicle) {
+        (void)vehicle;
+        return false;
+    }
+};
+
 // A bullet or shell: an area that flies straight, damages the first
 // vehicle it touches among `targets` (collision layers), and stops at
 // walls. Created in code, not in scene files.
 class Bullet : public Area2D {
 public:
-    Bullet(Vec2 at, Vec2 velocity, double life, int damage, uint32_t targets, bool from_player)
-        : Area2D("Bullet"), velocity_(velocity), life_(life), damage_(damage), from_player_(from_player) {
+    Bullet(Vec2 at, Vec2 velocity, double life, int damage, uint32_t targets, bool bright)
+        : Area2D("Bullet"), velocity_(velocity), life_(life), damage_(damage), bright_(bright) {
         position = at;
         collision_layer = 0;  // nothing looks for bullets
         collision_mask = kLayerWorld | targets;
@@ -78,7 +108,7 @@ protected:
     }
 
     void _draw(Canvas& canvas) override {
-        if (from_player_) {
+        if (bright_) {
             // A bright streak along its path.
             Vec2 back = velocity_.normalized() * -14.0f;
             canvas.draw_line(back, {}, Color{56, 200, 255, 120});
@@ -93,11 +123,20 @@ private:
     Vec2 velocity_;
     double life_;
     int damage_;
-    bool from_player_;
+    bool bright_;
 };
 
-// A top-down vehicle in floating motion mode (no gravity, no floor). Give
-// it a CollisionShape2D child (a circle, since collision ignores rotation).
+// The scene's root, where bullets and explosions go (a vehicle's parent
+// may be its Player).
+Node* world_of(Node* node) {
+    Node* scene = node->get_tree() ? node->get_tree()->get_current_scene() : nullptr;
+    return scene ? scene : node->get_parent();
+}
+
+// A top-down vehicle body in floating motion mode (no gravity, no floor).
+// Give it a CollisionShape2D child (a circle, since collision ignores
+// rotation). It does what its controller (set by its Player) asks and
+// holds no input or AI code; without a controller it sits still.
 //
 // The node itself stays unrotated: `heading` (radians, clockwise from
 // facing right) turns smoothly, and so does `turret_heading`. Optional
@@ -108,8 +147,12 @@ private:
 // column), so it never seems to slide. Without sprites it draws
 // placeholder shapes and uses the exact headings.
 //
+// The turret turns towards the controller's aim at turret_turn_speed;
+// with turret_turn_speed 0 it stays fixed forward. The gun fires when the
+// controller wants and it has reloaded.
+//
 // Properties: speed, turn_speed (rad/s), heading, heading_degrees,
-// max_health.
+// max_health, turret_turn_speed (rad/s), reload (seconds), shell_damage.
 class Vehicle : public CharacterBody2D {
 public:
     explicit Vehicle(std::string name) : CharacterBody2D(std::move(name)) {
@@ -120,10 +163,23 @@ public:
     real_t turn_speed = 3;
     real_t heading = 0;
     real_t turret_heading = 0;
+    real_t turret_turn_speed = 0;
     int max_health = 1;
     int health = 1;
 
     virtual void take_damage(int amount) = 0;
+
+    void possess(Controller* controller) {
+        controller_ = controller;
+        if (controller_) controller_->possessed(*this);
+    }
+
+    // The heading rounded to the nearest sheet column (or as is, without sprites).
+    real_t shown(real_t h) const {
+        int columns = hull_ ? hull_->hframes : 0;
+        if (columns < 1) return h;
+        return static_cast<real_t>(column(h, columns)) * 2 * kPi / static_cast<real_t>(columns);
+    }
 
 protected:
     void _ready() override {
@@ -146,23 +202,41 @@ protected:
             return true;
         }
         if (key == "max_health") return value.get(&max_health) && max_health > 0;
+        if (key == "turret_turn_speed") return value.get(&turret_turn_speed);
+        if (key == "reload") return value.get(&reload_);
+        if (key == "shell_damage") return value.get(&shell_damage_);
         return CharacterBody2D::_set(key, value);
     }
 
-    // Turns (-1 to 1, as a share of turn_speed) and drives (-1 to 1, as a
-    // share of speed) for one tick.
-    void steer(real_t turn, real_t drive, real_t dt) {
-        heading = std::remainder(heading + turn * turn_speed * dt, 2 * kPi);
-        velocity = direction(shown(heading)) * (drive * speed);
-        move_and_slide();
+    // One tick: the body's own bookkeeping, then the controller's driving,
+    // the turret and the gun.
+    void _physics_process(double delta) override {
+        const real_t dt = static_cast<real_t>(delta);
+        if (!match_playing(get_tree())) return;
+        if (!tick_body(delta)) return;
+        Drive d = controller_ ? controller_->drive(*this, delta) : Drive{};
+        steer(d.turn, d.drive, dt);
+        cooldown_ = std::max(0.0, cooldown_ - static_cast<double>(dt));
+        if (turret_turn_speed <= 0) {
+            turret_heading = heading;
+        } else if (controller_) {
+            real_t diff = std::remainder(controller_->aim_heading(*this) - turret_heading, 2 * kPi);
+            real_t step = turret_turn_speed * dt;
+            turret_heading = std::remainder(turret_heading + std::clamp(diff, -step, step), 2 * kPi);
+        }
+        if (controller_ && cooldown_ <= 0 && controller_->wants_fire(*this)) {
+            Vec2 dir = direction(shown(turret_heading));
+            world_of(this)->add_child<Bullet>(position + dir * muzzle_, dir * shell_speed_, shell_life_,
+                                              shell_damage_, shell_targets_, bright_shells_);
+            cooldown_ = reload_;
+        }
     }
 
-    // Fires along the turret's shown heading, from its muzzle.
-    void fire(real_t muzzle, real_t bullet_speed, double life, int damage, uint32_t targets,
-              bool from_player) {
-        Vec2 dir = direction(shown(turret_heading));
-        get_parent()->add_child<Bullet>(position + dir * muzzle, dir * bullet_speed, life, damage,
-                                        targets, from_player);
+    // The body's own per-tick work before the controller acts; false to
+    // skip the rest of the tick (for example while destroyed).
+    virtual bool tick_body(double delta) {
+        (void)delta;
+        return true;
     }
 
     void _process(double delta) override {
@@ -199,14 +273,27 @@ protected:
         }
     }
 
-    // The heading rounded to the nearest sheet column (or as is, without sprites).
-    real_t shown(real_t h) const {
-        int columns = hull_ ? hull_->hframes : 0;
-        if (columns < 1) return h;
-        return static_cast<real_t>(column(h, columns)) * 2 * kPi / static_cast<real_t>(columns);
-    }
+    Controller* controller() const { return controller_; }
+
+    // The gun (set by each vehicle type; reload and shell_damage are also
+    // properties).
+    real_t muzzle_ = 30;
+    real_t shell_speed_ = 520;
+    double shell_life_ = 0.6;
+    int shell_damage_ = 1;
+    uint32_t shell_targets_ = 0;
+    bool bright_shells_ = false;
+    double reload_ = 1;
 
 private:
+    // Turns (-1 to 1, as a share of turn_speed) and drives (-1 to 1, as a
+    // share of speed) for one tick.
+    void steer(real_t turn, real_t drive, real_t dt) {
+        heading = std::remainder(heading + turn * turn_speed * dt, 2 * kPi);
+        velocity = direction(shown(heading)) * (drive * speed);
+        move_and_slide();
+    }
+
     Sprite2D* find_sprite(const char* name) {
         Node* node = get_node(name);
         return node ? node->as_sprite2d() : nullptr;
@@ -228,10 +315,14 @@ private:
         }
     }
 
+    Controller* controller_ = nullptr;
     Sprite2D* hull_ = nullptr;
     Sprite2D* turret_ = nullptr;
     double flash_ = 0;
+    double cooldown_ = 0;
 };
+
+real_t Controller::aim_heading(Vehicle& vehicle) { return vehicle.turret_heading; }
 
 void Bullet::_ready() {
     body_entered.connect([this](Node2D* body) {
@@ -242,16 +333,23 @@ void Bullet::_ready() {
     });
 }
 
-// The player's tank, driven by keys or the pointer, with its turret fixed
-// forward. It has health; at zero it loses a life and goes back to where
-// it started, at full health and safe for a moment (it blinks meanwhile).
-// Properties (besides Vehicle's): reload (seconds between shots).
+// The player's tank body, with its turret fixed forward. It has health;
+// at zero it loses a life and goes back to where it started, at full
+// health and safe for a moment (it blinks meanwhile). Its controller is
+// normally a HumanController. Properties: Vehicle's.
 class Tank : public Vehicle {
 public:
     Tank() : Vehicle("Tank") {
         collision_layer = kLayerPlayer;
         collision_mask = kLayerWorld;
         max_health = 100;
+        muzzle_ = 30;
+        shell_speed_ = 520;
+        shell_life_ = 0.6;
+        shell_damage_ = 1;
+        shell_targets_ = kLayerEnemy;
+        bright_shells_ = true;
+        reload_ = 0.34;
     }
 
     static constexpr double kRespawnSafe = 1.5;
@@ -264,7 +362,7 @@ public:
         safe_time_ = kHitSafe;
         if (health <= 0) {
             if (Lives* lives = find_lives(get_tree())) lives->lose_life();
-            get_parent()->add_child<Explosion>(position, 24.0f);
+            world_of(this)->add_child<Explosion>(position, 24.0f);
             position = start_position_;
             heading = start_heading_;
             velocity = {};
@@ -283,40 +381,9 @@ protected:
         report_health();
     }
 
-    bool _set(std::string_view key, const Value& value) override {
-        if (key == "reload") return value.get(&reload_);
-        return Vehicle::_set(key, value);
-    }
-
-    void _physics_process(double delta) override {
-        const real_t dt = static_cast<real_t>(delta);
-        if (!match_playing(get_tree())) return;
+    bool tick_body(double delta) override {
         safe_time_ = std::max(0.0, safe_time_ - delta);
-        cooldown_ = std::max(0.0, cooldown_ - delta);
-        SceneTree* tree = get_tree();
-        const Input& input = tree->input();
-        const PointerState& p = input.pointer();
-
-        real_t turn = input.get_axis("move_left", "move_right");
-        real_t drive = input.get_axis("move_down", "move_up");
-        bool firing = input.is_action_pressed("fire");
-        if (p.down) {
-            // Steer towards the pointer, drive while it's ahead, and fire.
-            firing = true;
-            Vec2 to = tree->screen_to_world(p.position) - position;
-            if (to.length() > 12) {
-                real_t want = std::atan2(to.y, to.x);
-                real_t diff = std::remainder(want - heading, 2 * kPi);
-                turn = std::clamp(diff * 4, -1.0f, 1.0f);
-                drive = std::cos(diff) > 0.7f ? 1.0f : 0.0f;
-            }
-        }
-        steer(turn, drive, dt);
-        turret_heading = heading;
-        if (firing && cooldown_ <= 0) {
-            fire(30, 520, 0.6, 1, kLayerEnemy, true);
-            cooldown_ = reload_;
-        }
+        return true;
     }
 
     uint8_t tint_alpha() const override {
@@ -335,25 +402,17 @@ private:
     Vec2 start_position_{};
     real_t start_heading_ = 0;
     double safe_time_ = 0;
-    double cooldown_ = 0;
-    double reload_ = 0.34;
 };
 
-// An enemy vehicle that drives the roads. Every so often (or when it runs
-// into something) it picks a new direction, north, south, east or west:
-// when the player is within chase_range, half the time the one most
-// towards the player; otherwise at random. Its turret turns towards the
-// player and fires when lined up and within fire_range. It collides with
-// walls and other enemies but passes through the player; a child Area2D
-// named "Hitbox" damages the player on contact. It is in the "enemies"
-// group (waves wait for that group to empty). Destroyed, it scores and
-// explodes; then it's removed, or with respawn_seconds set, comes back
-// where it started after that long.
+// An enemy vehicle body. It collides with walls and other enemies but
+// passes through the player; a child Area2D named "Hitbox" damages the
+// player on contact. It is in the "enemies" group (waves wait for that
+// group to empty). Destroyed, it scores and explodes; then it's removed,
+// or with respawn_seconds set, comes back where it started after that
+// long. Damaged, it shows health pips. Its controller is normally a
+// BotController.
 //
-// Properties (besides Vehicle's): seed (repeatable choices; derived from
-// the start position if not given), chase_range,
-// fire_range, reload, turret_turn_speed, score, shell_damage,
-// contact_damage, respawn_seconds.
+// Properties (besides Vehicle's): score, contact_damage, respawn_seconds.
 class Enemy : public Vehicle {
 public:
     Enemy() : Vehicle("Enemy") {
@@ -361,6 +420,14 @@ public:
         collision_mask = kLayerWorld | kLayerEnemy;
         speed = 90;
         turn_speed = 4;
+        turret_turn_speed = 2.5;
+        muzzle_ = 26;
+        shell_speed_ = 260;
+        shell_life_ = 1.2;
+        shell_damage_ = 20;
+        shell_targets_ = kLayerPlayer;
+        bright_shells_ = false;
+        reload_ = 2;
     }
 
     void take_damage(int amount) override {
@@ -370,7 +437,7 @@ public:
         if (health > 0) return;
         dead_ = true;
         add_score(get_tree(), score_);
-        get_parent()->add_child<Explosion>(position, 24.0f);
+        world_of(this)->add_child<Explosion>(position, 24.0f);
         if (respawn_seconds_ <= 0) {
             queue_free();
             return;
@@ -384,13 +451,6 @@ protected:
     void _ready() override {
         Vehicle::_ready();
         add_to_group("enemies");
-        if (!seeded_) {
-            // No seed given: derive one from where it starts, so units from
-            // the same scene file still choose differently.
-            rng_ = static_cast<uint32_t>(position.x * 73.0f) * 2654435761u ^
-                   static_cast<uint32_t>(position.y * 31.0f) * 40503u;
-        }
-        target_heading_ = heading;
         start_position_ = position;
         start_heading_ = heading;
         Node* hitbox = get_node("Hitbox");
@@ -403,33 +463,17 @@ protected:
     }
 
     bool _set(std::string_view key, const Value& value) override {
-        if (key == "seed") return seeded_ = value.get(&rng_);
-        if (key == "chase_range") return value.get(&chase_range_);
-        if (key == "fire_range") return value.get(&fire_range_);
-        if (key == "reload") return value.get(&reload_);
-        if (key == "turret_turn_speed") return value.get(&turret_turn_speed_);
         if (key == "score") return value.get(&score_);
-        if (key == "shell_damage") return value.get(&shell_damage_);
         if (key == "contact_damage") return value.get(&contact_damage_);
         if (key == "respawn_seconds") return value.get(&respawn_seconds_);
         return Vehicle::_set(key, value);
     }
 
-    void _physics_process(double delta) override {
-        const real_t dt = static_cast<real_t>(delta);
-        if (!match_playing(get_tree())) return;
-        if (dead_) {
-            respawn_time_ -= delta;
-            if (respawn_time_ <= 0) respawn();
-            return;
-        }
-        decide_time_ -= delta;
-        if (decide_time_ <= 0 || is_on_wall()) choose_direction();
-        real_t diff = std::remainder(target_heading_ - heading, 2 * kPi);
-        real_t turn = std::clamp(diff * 4, -1.0f, 1.0f);
-        real_t drive = std::fabs(diff) < 0.3f ? 1.0f : 0.0f;  // turn on the spot first
-        steer(turn, drive, dt);
-        aim_and_fire(dt);
+    bool tick_body(double delta) override {
+        if (!dead_) return true;
+        respawn_time_ -= delta;
+        if (respawn_time_ <= 0) respawn();
+        return false;
     }
 
     void _draw(Canvas& canvas) override {
@@ -450,26 +494,122 @@ private:
         position = start_position_;
         heading = start_heading_;
         turret_heading = heading;
-        target_heading_ = heading;
         health = max_health;
         visible = true;
         set_active(true);
+        if (controller()) controller()->respawned(*this);
     }
 
-    void aim_and_fire(real_t dt) {
-        cooldown_ = std::max(0.0, cooldown_ - static_cast<double>(dt));
-        auto players = get_tree()->get_nodes_in_group("players");
-        if (players.empty()) return;
-        Vec2 to = players.front()->as_node2d()->position - position;
-        real_t want = std::atan2(to.y, to.x);
-        real_t diff = std::remainder(want - turret_heading, 2 * kPi);
-        real_t step = turret_turn_speed_ * dt;
-        turret_heading = std::remainder(turret_heading + std::clamp(diff, -step, step), 2 * kPi);
-        bool lined_up = std::fabs(std::remainder(want - shown(turret_heading), 2 * kPi)) < 0.2f;
-        if (lined_up && to.length() < fire_range_ && cooldown_ <= 0) {
-            fire(26, 260, 1.2, shell_damage_, kLayerPlayer, false);
-            cooldown_ = reload_;
+    int score_ = 100;
+    int contact_damage_ = 34;
+    bool dead_ = false;
+    double respawn_time_ = 0;
+    double respawn_seconds_ = 0;
+    Vec2 start_position_{};
+    real_t start_heading_ = 0;
+};
+
+// A human at this device. Keyboard: left/right turn, up/down drive, Space,
+// Z or J fire. Pointer (mouse, pen or touch held down): the vehicle turns
+// towards it, drives there and fires.
+class HumanController : public Controller {
+public:
+    HumanController() : Controller("HumanController") {}
+
+    Drive drive(Vehicle& vehicle, double delta) override {
+        (void)delta;
+        SceneTree* tree = get_tree();
+        const Input& input = tree->input();
+        const PointerState& p = input.pointer();
+        Drive d;
+        d.turn = input.get_axis("move_left", "move_right");
+        d.drive = input.get_axis("move_down", "move_up");
+        firing_ = input.is_action_pressed("fire");
+        if (p.down) {
+            // Steer towards the pointer, drive while it's ahead, and fire.
+            firing_ = true;
+            Vec2 to = tree->screen_to_world(p.position) - vehicle.position;
+            if (to.length() > 12) {
+                real_t want = std::atan2(to.y, to.x);
+                real_t diff = std::remainder(want - vehicle.heading, 2 * kPi);
+                d.turn = std::clamp(diff * 4, -1.0f, 1.0f);
+                d.drive = std::cos(diff) > 0.7f ? 1.0f : 0.0f;
+            }
         }
+        return d;
+    }
+
+    bool wants_fire(Vehicle& vehicle) override {
+        (void)vehicle;
+        return firing_;
+    }
+
+private:
+    bool firing_ = false;
+};
+
+// A bot that drives the roads. Every so often (or when its vehicle runs
+// into something) it picks a new direction, north, south, east or west:
+// when the player is within chase_range, half the time the one most
+// towards the player; otherwise at random. It aims at the player and fires
+// when the turret is lined up and the player is within fire_range.
+//
+// Properties: seed (repeatable choices; derived from the vehicle's start
+// position if not given), chase_range, fire_range.
+class BotController : public Controller {
+public:
+    BotController() : Controller("BotController") {}
+
+    void possessed(Vehicle& vehicle) override {
+        if (!seeded_) {
+            // No seed given: derive one from where it starts, so units from
+            // the same scene file still choose differently.
+            rng_ = static_cast<uint32_t>(vehicle.position.x * 73.0f) * 2654435761u ^
+                   static_cast<uint32_t>(vehicle.position.y * 31.0f) * 40503u;
+        }
+        target_heading_ = vehicle.heading;
+    }
+
+    void respawned(Vehicle& vehicle) override { target_heading_ = vehicle.heading; }
+
+    Drive drive(Vehicle& vehicle, double delta) override {
+        decide_time_ -= delta;
+        if (decide_time_ <= 0 || vehicle.is_on_wall()) choose_direction(vehicle);
+        real_t diff = std::remainder(target_heading_ - vehicle.heading, 2 * kPi);
+        Drive d;
+        d.turn = std::clamp(diff * 4, -1.0f, 1.0f);
+        d.drive = std::fabs(diff) < 0.3f ? 1.0f : 0.0f;  // turn on the spot first
+        return d;
+    }
+
+    real_t aim_heading(Vehicle& vehicle) override {
+        Node2D* player = find_player();
+        if (!player) return vehicle.turret_heading;
+        Vec2 to = player->position - vehicle.position;
+        return std::atan2(to.y, to.x);
+    }
+
+    bool wants_fire(Vehicle& vehicle) override {
+        Node2D* player = find_player();
+        if (!player) return false;
+        Vec2 to = player->position - vehicle.position;
+        real_t want = std::atan2(to.y, to.x);
+        bool lined_up = std::fabs(std::remainder(want - vehicle.shown(vehicle.turret_heading), 2 * kPi)) < 0.2f;
+        return lined_up && to.length() < fire_range_;
+    }
+
+protected:
+    bool _set(std::string_view key, const Value& value) override {
+        if (key == "seed") return seeded_ = value.get(&rng_);
+        if (key == "chase_range") return value.get(&chase_range_);
+        if (key == "fire_range") return value.get(&fire_range_);
+        return Controller::_set(key, value);
+    }
+
+private:
+    Node2D* find_player() {
+        auto players = get_tree()->get_nodes_in_group("players");
+        return players.empty() ? nullptr : players.front()->as_node2d();
     }
 
     // A small deterministic generator (xorshift32).
@@ -481,17 +621,17 @@ private:
         return rng_;
     }
 
-    void choose_direction() {
+    void choose_direction(Vehicle& vehicle) {
         decide_time_ = 1.0 + static_cast<double>(next_random() % 1500) / 1000.0;  // 1 to 2.5 s
-        real_t current = std::round(heading / (kPi / 2)) * (kPi / 2);
+        real_t current = std::round(vehicle.heading / (kPi / 2)) * (kPi / 2);
         real_t options[4] = {0, kPi / 2, kPi, -kPi / 2};
         // Never straight back, unless it has just hit something.
         auto allowed = [&](real_t h) {
-            return is_on_wall() || std::fabs(std::remainder(h - current - kPi, 2 * kPi)) > 0.1f;
+            return vehicle.is_on_wall() || std::fabs(std::remainder(h - current - kPi, 2 * kPi)) > 0.1f;
         };
-        auto players = get_tree()->get_nodes_in_group("players");
-        Vec2 to = players.empty() ? Vec2{} : players.front()->as_node2d()->position - position;
-        bool near_player = !players.empty() && to.length() < chase_range_;
+        Node2D* player = find_player();
+        Vec2 to = player ? player->position - vehicle.position : Vec2{};
+        bool near_player = player && to.length() < chase_range_;
         if (near_player && next_random() % 2 == 0) {
             real_t best = -2;
             for (real_t h : options) {
@@ -517,19 +657,54 @@ private:
     bool seeded_ = false;
     real_t chase_range_ = 260;
     real_t fire_range_ = 260;
-    double reload_ = 2;
-    real_t turret_turn_speed_ = 2.5;
-    int score_ = 100;
-    int shell_damage_ = 20;
-    int contact_damage_ = 34;
     real_t target_heading_ = 0;
     double decide_time_ = 0;
-    double cooldown_ = 0;
-    bool dead_ = false;
-    double respawn_time_ = 0;
-    double respawn_seconds_ = 0;
-    Vec2 start_position_{};
-    real_t start_heading_ = 0;
+};
+
+// A participant in the match, human or bot, lasting while it has something
+// to control. Children: one Controller and the body it controls (today a
+// vehicle; the first Node2D child). When ready it hands the body to the
+// controller. It passes `position` and `heading_degrees` set on it to its
+// body, so a unit scene whose root is a Player can be placed by a Spawn.
+// Once its body is gone (destroyed for good), it removes itself.
+class Player : public Node {
+public:
+    Player() : Node("Player") { add_to_group("participants"); }
+
+protected:
+    void _ready() override {
+        Controller* controller = nullptr;
+        for (int i = 0; i < get_child_count(); ++i) {
+            Node* child = get_child(i);
+            if (!controller && child->is_in_group("controllers")) controller = static_cast<Controller*>(child);
+        }
+        Node2D* body = find_body();
+        if (body) body_name_ = body->get_name();
+        if (body && body->is_in_group("vehicles")) static_cast<Vehicle*>(body)->possess(controller);
+    }
+
+    void _physics_process(double delta) override {
+        (void)delta;
+        if (!body_name_.empty() && !get_node(body_name_) && !is_queued_for_deletion()) queue_free();
+    }
+
+    bool _set(std::string_view key, const Value& value) override {
+        if (key == "position" || key == "heading_degrees") {
+            Node2D* body = find_body();
+            return body && body->set(key, value);
+        }
+        return Node::_set(key, value);
+    }
+
+private:
+    Node2D* find_body() const {
+        for (int i = 0; i < get_child_count(); ++i) {
+            if (Node2D* n = get_child(i)->as_node2d()) return n;
+        }
+        return nullptr;
+    }
+
+    std::string body_name_;
 };
 
 // The road surface and the plaza fountain, for a 720×480 town.
@@ -550,6 +725,9 @@ protected:
 void register_topdown_types(NodeRegistry& registry) {
     registry.add<Tank>("Tank");
     registry.add<Enemy>("Enemy");
+    registry.add<Player>("Player");
+    registry.add<HumanController>("HumanController");
+    registry.add<BotController>("BotController");
     registry.add<Streets>("Streets");
 }
 

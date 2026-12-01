@@ -204,8 +204,8 @@ executable by CMake.
 - **`NodeRegistry`**: type names to factories, with no reflection. The
   engine registers its own types; the game registers `Level`, `Match`,
   `Score`, `Lives`, `PlayerHealth`, `Block`, `Pickup`, `TouchControls`,
-  `Hud`, `Runner`,
-  `Patroller`, `Backdrop`, `Tank`, `Streets`, `PenTrail`,
+  `Hud`, `Player`, `HumanController`, `BotController`, `Runner`,
+  `Patroller`, `Backdrop`, `Tank`, `Enemy`, `Streets`, `PenTrail`,
   `InputReadout`.
 - **Game rules are feature nodes** (split 2026-12-01, product line
   step 1): `Match` (playing, won or lost; the banner; restart; its
@@ -346,15 +346,24 @@ results may move only with a reason):
 1. **Done (2026-12-01):** `GameState` split into `Match`, `Score`,
    `Lives` and `PlayerHealth` (see "Scene files"). The headless results
    of all five runs are unchanged; screenshots show the HUD as before.
-2. Players and controllers (see DOMAIN.md, "Players, soldiers and
-   vehicles"): a `Player` node per participant (team, score, one
-   controller), and a controller that is human (local input) or bot (AI),
-   both producing commands per physics tick (move, aim, fire). `Tank`
-   splits into a vehicle body plus a human controller, `Enemy` into a
-   vehicle body plus a bot controller; the vehicle holds no input or AI
-   code. Town Sweep stays vehicle-only (the soldier is implicit and never
-   leaves the tank; wave enemies are bot players that don't respawn) and
-   should play the same.
+2. **Done (2026-12-01):** players and controllers (see DOMAIN.md,
+   "Players, soldiers and vehicles"). A `Player` node has a `Controller`
+   child (`HumanController` with the old tank input code, or
+   `BotController` with the old enemy AI: road-roaming, chasing, `seed`,
+   `chase_range`, `fire_range`) and the body it controls. The `Vehicle`
+   body asks its controller during its own tick (`drive()` before moving,
+   `aim_heading()` and `wants_fire()` after), and holds the gun (muzzle,
+   shell speed and life, `reload`, `shell_damage`) and the turret slew
+   (`turret_turn_speed`; 0 keeps it fixed forward). Unit scenes are now
+   a `Player` root with a `BotController` and an `Enemy` body; the
+   player's tank is a `Player` "You" with a `HumanController`. A Player
+   passes `position` and `heading_degrees` to its body (so spawns work)
+   and removes itself once its body is gone. Bullets and explosions go to
+   the scene root. Team and per-player score come with step 3.
+   **Checked:** all five headless runs and 20 intermediate runs of the
+   top-down scene match the previous build exactly; a screenshot shows
+   combat as before. The side scene's `Runner` is unchanged (not part of
+   the domain yet).
 3. Teams: replace the fixed player and enemy collision layers with team
    membership (damage and targeting by team). With it, damage
    attribution (each hit records attacker, team and cause) and a
