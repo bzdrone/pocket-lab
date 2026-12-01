@@ -134,3 +134,13 @@ on SDL3. It has a scene tree, signals, input, drawing in local
 coordinates, cameras and screen-space layers, and a light physics layer
 that serves side-on and top-down games alike, with scenes loaded from
 text files. No game yet: three test scenes. See [PLAN.md](PLAN.md).
+
+## AI assistance
+
+Much of this project was written or assisted by AI tools and reviewed by
+the author. [AI-ASSISTANCE.md](AI-ASSISTANCE.md) lists the tools and
+models used.
+
+Media here is **code-rendered**: the sprites are drawn by code in
+video-toolkit (see `assets/sprites/README.md`), and the game draws
+everything else itself. Nothing is model-generated.
