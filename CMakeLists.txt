@@ -39,20 +39,42 @@ target_include_directories(pocket_engine PUBLIC src)
 target_link_libraries(pocket_engine PUBLIC pocket_options)
 
 option(POCKET_WITH_SDL3 "Build the SDL3 platform (downloads SDL)" ON)
+option(POCKET_WITH_YAML_CPP "Build the yaml-cpp dependency for runtime configuration" OFF)
+
+if(POCKET_WITH_YAML_CPP)
+    include(FetchContent)
+    set(YAML_CPP_BUILD_TESTS OFF)
+    set(YAML_CPP_BUILD_TOOLS OFF)
+    set(YAML_CPP_BUILD_CONTRIB OFF)
+    set(YAML_BUILD_SHARED_LIBS OFF)
+    set(YAML_CPP_INSTALL OFF)
+    # Upstream fix for CVE-2026-75432, after yaml-cpp-0.9.0.
+    FetchContent_Declare(pocket_yaml_cpp
+        GIT_REPOSITORY https://github.com/jbeder/yaml-cpp.git
+        GIT_TAG 8b2e6ba3288de15ed7a61d5c89cde2ed47327c1e)
+    FetchContent_MakeAvailable(pocket_yaml_cpp)
+endif()
+
+add_library(pocket_game_common STATIC src/game/common.cpp)
+target_link_libraries(pocket_game_common PUBLIC pocket_engine)
+
+add_library(pocket_vehicle_combat STATIC src/features/vehicle_combat.cpp)
+target_link_libraries(pocket_vehicle_combat PRIVATE pocket_game_common)
 
 add_executable(pocket_lab
     src/game/main.cpp
-    src/game/common.cpp
     src/game/input_scene.cpp
     src/game/side_scene.cpp
-    src/game/topdown_scene.cpp)
-target_link_libraries(pocket_lab PRIVATE pocket_engine)
+    games/town_sweep/town_sweep.cpp)
+target_link_libraries(pocket_lab PRIVATE pocket_game_common pocket_vehicle_combat)
 
 # Scenes and assets go next to the executable, as they will in a packaged
 # build; "res://" paths refer to that folder.
 add_custom_target(pocket_scenes ALL
     COMMAND ${CMAKE_COMMAND} -E copy_directory
         ${CMAKE_SOURCE_DIR}/scenes ${CMAKE_BINARY_DIR}/scenes
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+        ${CMAKE_SOURCE_DIR}/games/town_sweep/scenes ${CMAKE_BINARY_DIR}/scenes
     COMMAND ${CMAKE_COMMAND} -E copy_directory
         ${CMAKE_SOURCE_DIR}/assets ${CMAKE_BINARY_DIR}/assets
     COMMENT "Copying scenes and assets")

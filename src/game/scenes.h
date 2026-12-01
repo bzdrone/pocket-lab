@@ -10,10 +10,10 @@ class NodeRegistry;
 
 void register_common_types(NodeRegistry& registry);   // common.h
 void register_side_types(NodeRegistry& registry);     // Runner, Patroller, Backdrop
-void register_topdown_types(NodeRegistry& registry);  // Tank, Streets
+void register_town_sweep_types(NodeRegistry& registry);  // Streets and waves
 void register_input_types(NodeRegistry& registry);    // PenTrail, InputReadout
 
-// The engine's types plus all of the above.
+// The engine's types, shared features and all lab scenes.
 void register_game_types(NodeRegistry& registry);
 
 }  // namespace pocket

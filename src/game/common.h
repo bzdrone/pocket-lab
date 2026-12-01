@@ -114,6 +114,7 @@ private:
 // statistics. Attacker id 0 means unknown.
 struct UnitDestroyed {
     std::string victim;  // the victim's player name (or body name)
+    int victim_id = 0;
     int victim_team = 0;
     int points = 0;      // what destroying it is worth
     int attacker_id = 0;

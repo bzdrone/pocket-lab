@@ -9,9 +9,10 @@
 #include <cstdio>
 #include <vector>
 
+#include "engine/node2d.h"
 #include "engine/scene_file.h"
 #include "engine/scene_tree.h"
-#include "game/common.h"
+#include "features/vehicle_combat.h"
 #include "game/scenes.h"
 
 namespace pocket {
@@ -97,25 +98,12 @@ void register_input_types(NodeRegistry& registry) {
     registry.add<InputReadout>("InputReadout");
 }
 
-void register_common_types(NodeRegistry& registry) {
-    registry.add<Level>("Level");
-    registry.add<Match>("Match");
-    registry.add<Events>("Events");
-    registry.add<Score>("Score");
-    registry.add<Lives>("Lives");
-    registry.add<PlayerHealth>("PlayerHealth");
-    registry.add<Block>("Block");
-    registry.add<Pickup>("Pickup");
-    registry.add<TouchControls>("TouchControls");
-    registry.add<Hud>("Hud");
-    registry.add<DebugToggles>("DebugToggles");
-}
-
 void register_game_types(NodeRegistry& registry) {
     register_engine_types(registry);
     register_common_types(registry);
     register_side_types(registry);
-    register_topdown_types(registry);
+    register_vehicle_combat_types(registry);
+    register_town_sweep_types(registry);
     register_input_types(registry);
 }
 

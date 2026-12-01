@@ -44,9 +44,23 @@ a headless-only build with no download.
 
 Use `native-release` for an optimised build.
 
+### Dependency inventory
+
+| Dependency | Upstream and release | Resolved commit | Advisories |
+|---|---|---|---|
+| SDL3 | [libsdl-org/SDL, `release-3.4.2`](https://github.com/libsdl-org/SDL/releases/tag/release-3.4.2) | `683181b47cfabd293e3ea409f838915b8297a4fd` | [SDL security advisories](https://github.com/libsdl-org/SDL/security/advisories) |
+| yaml-cpp (opt-in) | [jbeder/yaml-cpp, fix after `yaml-cpp-0.9.0`](https://github.com/jbeder/yaml-cpp/commit/8b2e6ba3288de15ed7a61d5c89cde2ed47327c1e) | `8b2e6ba3288de15ed7a61d5c89cde2ed47327c1e` | [Upstream advisories](https://github.com/jbeder/yaml-cpp/security/advisories), [CVE-2026-75432](https://security-tracker.debian.org/tracker/CVE-2026-75432) |
+
+The SDL3 archive and SHA-256 pin are in [CMakeLists.txt](CMakeLists.txt).
+See [AGENTS.md](AGENTS.md#dependency-security) for the pinning and advisory
+review process.
+
+`-DPOCKET_WITH_YAML_CPP=ON` fetches and builds the pinned dependency.
+The runtime game loader is pending.
+
 ### Scene files
 
-Scenes are text files in `scenes/`, in a format inspired by Godot's
+Scenes are text files in `scenes/` and `games/town_sweep/scenes/`, in a format inspired by Godot's
 `.tscn`: `[node name= type= parent=]` sections in tree order, each with
 `key = value` properties. `--scene NAME` loads `scenes/NAME.scene` from
 next to the executable (CMake copies the folder there on every build);
@@ -61,7 +75,7 @@ Layout and settings live in the scene file; behaviour lives in C++ node
 types registered by name (`Runner`, `Patroller`, `Tank`, `Block`,
 `Pickup`, ...), the way a Godot script is attached to a node.
 
-Unit scenes in `scenes/units/` (`enemy_tank`, `buggy`) are instanced at
+Unit scenes in `games/town_sweep/scenes/units/` (`enemy_tank`, `buggy`) are instanced at
 runtime by waves, like Godot's `load(path).instantiate()`.
 
 ### Sprites and assets
@@ -121,8 +135,10 @@ SDL chooses X11 on the Chromebook by default. To try Wayland:
 | `src/engine/` | The Godot-inspired engine: nodes, scene tree, signals, input, drawing, camera, platform interface |
 | `src/engine/physics/` | Collision shapes, static and character bodies, areas, the physics space |
 | `src/platform/sdl3/` | The SDL3 platform: window, input, drawing |
-| `src/game/` | The game's node types and their registration |
-| `scenes/` | Scene files: `side`, `topdown`, `input` |
+| `src/features/` | Vehicle combat, including players, controllers, teams, and damage attribution |
+| `src/game/` | Lab entry point, common game nodes, and side and input scene code |
+| `games/town_sweep/` | Town Sweep's streets, wave rules, scenes, and runtime configuration files |
+| `scenes/` | Lab scenes: `side` and `input` |
 | `assets/` | Images and other files scenes use (`res://assets/...`), with provenance |
 | `tests/` | Engine tests |
 

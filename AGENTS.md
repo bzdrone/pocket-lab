@@ -38,3 +38,18 @@ the publication review.
   installing toolchains. Open questions in PLAN.md stay
   open until the user decides them.
 - Only use assets that are your own or clearly licensed for use.
+
+## Dependency security
+
+- Prefer official upstream releases. Pin release archives in CMake with
+  `URL_HASH SHA256=...` and Git checkouts with the full commit SHA. Record
+  the release tag when available.
+- Record each direct dependency's upstream repository, release tag,
+  resolved commit and advisory page in the README. Keep build pins in
+  CMake or the relevant build tool's dependency file.
+- Before adding or updating a dependency, query [OSV](https://google.github.io/osv.dev/api/)
+  by commit and review upstream advisories and release notes. Record any
+  findings or unavailable checks in the change review. An empty OSV
+  result means the database returned no matches.
+- When CI is available, use the inventory to recheck pinned versions
+  periodically for newly published advisories.

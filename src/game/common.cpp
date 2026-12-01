@@ -1,4 +1,5 @@
 #include "game/common.h"
+#include "game/scenes.h"
 
 #include <algorithm>
 #include <cmath>
@@ -287,6 +288,20 @@ void DebugToggles::_physics_process(double delta) {
     if (tree->input().is_action_just_pressed("debug_collisions")) {
         tree->debug_collisions = !tree->debug_collisions;
     }
+}
+
+void register_common_types(NodeRegistry& registry) {
+    registry.add<Level>("Level");
+    registry.add<Match>("Match");
+    registry.add<Events>("Events");
+    registry.add<Score>("Score");
+    registry.add<Lives>("Lives");
+    registry.add<PlayerHealth>("PlayerHealth");
+    registry.add<Block>("Block");
+    registry.add<Pickup>("Pickup");
+    registry.add<TouchControls>("TouchControls");
+    registry.add<Hud>("Hud");
+    registry.add<DebugToggles>("DebugToggles");
 }
 
 }  // namespace pocket

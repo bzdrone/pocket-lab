@@ -1,6 +1,6 @@
-// Node types for the top-down scene (scenes/topdown.scene): players and
+// Vehicle combat node types: players and
 // their controllers (human or bot), the vehicle bodies they control (the
-// player's tank and enemies), bullets and explosions, and the streets.
+// player's tank and enemies), bullets and explosions.
 //
 // A Player has a controller and a body. The controller decides (from
 // input or AI); the body moves, aims and fires. See DOMAIN.md, "Players,
@@ -9,9 +9,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
-#include <cstdio>
 #include <string>
-#include <vector>
 
 #include "engine/physics/area_2d.h"
 #include "engine/physics/character_body_2d.h"
@@ -21,7 +19,7 @@
 #include "engine/sprite_2d.h"
 #include "engine/value.h"
 #include "game/common.h"
-#include "game/scenes.h"
+#include "features/vehicle_combat.h"
 
 namespace pocket {
 
@@ -321,6 +319,7 @@ protected:
         if (!events) return;
         UnitDestroyed e;
         e.victim = owner_name.empty() ? get_name() : owner_name;
+        e.victim_id = owner_id;
         e.victim_team = team;
         e.points = points;
         e.attacker_id = hit.attacker_id;
@@ -475,8 +474,8 @@ private:
 
 // An enemy vehicle body (team 1 by default; its player sets the team). It
 // collides with walls and teammates but passes through opponents; a child
-// Area2D named "Hitbox" damages opponents on contact. It is in the "enemies" group (waves wait for that
-// group to empty). Destroyed, it scores and explodes; then it's removed,
+// Area2D named "Hitbox" damages opponents on contact.
+// Destroyed, it scores and explodes; then it's removed,
 // or with respawn_seconds set, comes back where it started after that
 // long. Damaged, it shows health pips. Its controller is normally a
 // BotController.
@@ -517,7 +516,6 @@ public:
 protected:
     void _ready() override {
         Vehicle::_ready();
-        add_to_group("enemies");
         start_position_ = position;
         start_heading_ = heading;
         Node* hitbox = get_node("Hitbox");
@@ -798,201 +796,18 @@ private:
     std::string body_name_;
 };
 
-// --- Waves (Town Sweep) ------------------------------------------------
-
-// Waves of enemies, as Wave children each holding Spawn children. A wave
-// starts once the one before is cleared (no node in the "enemies" group
-// is left), after `gap` seconds; clearing the last wave wins the game.
-// Properties: first_delay, gap (seconds).
-class Waves : public HudStatus {
-public:
-    Waves() : HudStatus("Waves") {}
-
-    // The current wave (1-based; 0 before the first) and how many there are.
-    int wave = 0;
-    int wave_count() const { return static_cast<int>(waves_.size()); }
-
-    std::string hud_text() const override { return status("WAVE"); }
-    std::string summary_text() const override { return status("wave"); }
-
-protected:
-    void _ready() override;
-    void _physics_process(double delta) override;
-    bool _set(std::string_view key, const Value& value) override;
-
-private:
-    std::string status(const char* label) const {
-        if (wave_count() == 0) return {};
-        char text[32];
-        std::snprintf(text, sizeof text, "%s %d/%d", label, wave, wave_count());
-        return text;
-    }
-
-    void start_wave(int index);
-
-    std::vector<Node*> waves_;
-    int current_ = -1;
-    double timer_ = 0;
-    double first_delay_ = 1.5;
-    double gap_ = 2;
-    double wave_time_ = 0;
-    bool spawning_ = false;
-};
-
-// One wave: its Spawn children. Has no properties of its own.
-class Wave : public Node {
-public:
-    Wave() : Node("Wave") { add_to_group("wave"); }
-};
-
-// Where and when a wave brings in a unit: `scene` (a unit scene file) is
-// instanced at this node's position after `delay` seconds from the
-// wave's start, facing `heading_degrees`. A warning marker shows there
-// first. Properties: scene, delay, heading_degrees.
-class Spawn : public Node2D {
-public:
-    Spawn() : Node2D("Spawn") { add_to_group("spawn"); }
-
-    std::string scene;
-    double delay = 0;
-    real_t heading_degrees = 0;
-
-protected:
-    bool _set(std::string_view key, const Value& value) override;
-};
-
-// Blinks where a unit is about to arrive, then brings it in.
-class SpawnMarker : public Node2D {
-public:
-    SpawnMarker(Vec2 at, std::string scene, real_t heading_degrees)
-        : Node2D("SpawnMarker"), scene_(std::move(scene)), heading_degrees_(heading_degrees) {
-        position = at;
-        add_to_group("enemies");  // the wave isn't clear while one is coming
-    }
-
-    static constexpr double kWarning = 0.9;
-
-protected:
-    void _physics_process(double delta) override {
-        age_ += delta;
-        if (age_ < kWarning || is_queued_for_deletion()) return;
-        SceneError error;
-        std::unique_ptr<Node> unit = get_tree()->instantiate(scene_, &error);
-        if (!unit) {
-            std::fprintf(stderr, "%s\n", error.to_string().c_str());
-        } else {
-            unit->set("position", Value::of(position));
-            unit->set("heading_degrees", Value::of(heading_degrees_));
-            get_parent()->add_child(std::move(unit));
-        }
-        queue_free();
-    }
-
-    void _draw(Canvas& canvas) override {
-        bool on = static_cast<int>(age_ * 8) % 2 == 0;
-        real_t r = 10 + 14 * static_cast<real_t>(age_ / kWarning);
-        canvas.stroke_circle({}, r, Color{255, 120, 80, static_cast<uint8_t>(on ? 230 : 90)});
-        canvas.stroke_circle({}, r * 0.6f, Color{255, 200, 120, static_cast<uint8_t>(on ? 160 : 60)});
-    }
-
-private:
-    std::string scene_;
-    real_t heading_degrees_;
-    double age_ = 0;
-};
-
-bool Spawn::_set(std::string_view key, const Value& value) {
-    if (key == "scene") return value.get(&scene);
-    if (key == "delay") return value.get(&delay);
-    if (key == "heading_degrees") return value.get(&heading_degrees);
-    return Node2D::_set(key, value);
-}
-
-bool Waves::_set(std::string_view key, const Value& value) {
-    if (key == "first_delay") return value.get(&first_delay_);
-    if (key == "gap") return value.get(&gap_);
-    return Node::_set(key, value);
-}
-
-void Waves::_ready() {
-    for (int i = 0; i < get_child_count(); ++i) {
-        if (get_child(i)->is_in_group("wave")) waves_.push_back(get_child(i));
-    }
-    timer_ = first_delay_;
-}
-
-void Waves::start_wave(int index) {
-    current_ = index;
-    wave_time_ = 0;
-    spawning_ = true;
-    wave = index + 1;
-    if (Match* match = find_match(get_tree())) {
-        char text[32];
-        std::snprintf(text, sizeof text, "WAVE %d", index + 1);
-        match->announce(text, 1.5);
-    }
-}
-
-void Waves::_physics_process(double delta) {
-    Match* match = find_match(get_tree());
-    if (match && !match->is_playing()) return;
-    if (spawning_) {
-        // Bring in this wave's units as their delays come up.
-        double before = wave_time_;
-        wave_time_ += delta;
-        bool more = false;
-        Node* this_wave = waves_[static_cast<size_t>(current_)];
-        for (int i = 0; i < this_wave->get_child_count(); ++i) {
-            Node* child = this_wave->get_child(i);
-            if (!child->is_in_group("spawn")) continue;
-            auto* spawn = static_cast<Spawn*>(child);
-            if (spawn->delay >= before && spawn->delay < wave_time_) {
-                get_parent()->add_child<SpawnMarker>(spawn->position, spawn->scene, spawn->heading_degrees);
-            }
-            if (spawn->delay >= wave_time_) more = true;
-        }
-        spawning_ = more;
-        return;
-    }
-    // Between waves: wait for the field to clear, then the gap.
-    if (!get_tree()->get_nodes_in_group("enemies").empty()) {
-        timer_ = current_ < 0 ? timer_ : gap_;
-        if (current_ >= 0) return;
-    }
-    timer_ -= delta;
-    if (timer_ > 0) return;
-    if (current_ + 1 < static_cast<int>(waves_.size())) {
-        start_wave(current_ + 1);
-    } else if (match && current_ >= 0) {
-        match->win();
-    }
-}
-
-// The road surface and the plaza fountain, for a 720×480 town.
-class Streets : public Node2D {
-public:
-    Streets() : Node2D("Streets") {}
-
-protected:
-    void _draw(Canvas& canvas) override {
-        canvas.fill_rect({0, 0}, {720, 480}, Color{70, 72, 80, 255});
-        canvas.fill_circle({440, 240}, 24, Color{90, 110, 150, 255});
-        canvas.fill_circle({440, 240}, 12, Color{150, 190, 230, 255});
-    }
-};
-
 }  // namespace
 
-void register_topdown_types(NodeRegistry& registry) {
+int combat_player_id(const Node& node) {
+    return node.is_in_group("participants") ? static_cast<const Player&>(node).id() : 0;
+}
+
+void register_vehicle_combat_types(NodeRegistry& registry) {
     registry.add<Tank>("Tank");
     registry.add<Enemy>("Enemy");
     registry.add<Player>("Player");
     registry.add<HumanController>("HumanController");
     registry.add<BotController>("BotController");
-    registry.add<Streets>("Streets");
-    registry.add<Waves>("Waves");
-    registry.add<Wave>("Wave");
-    registry.add<Spawn>("Spawn");
 }
 
 }  // namespace pocket

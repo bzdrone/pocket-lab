@@ -71,6 +71,12 @@ is; history belongs in Git.
 - **Signals and freed nodes:** Godot drops a signal connection when the
   listening node is freed; ours does not yet (listeners disconnect in
   `_exit_tree`). Revisit if this becomes error-prone.
+- **Application scripting experiment:** let game events start registered
+  application handlers. A handler can finish synchronously or use a
+  C++20 coroutine and `co_await` to suspend and resume later. Event
+  dispatch starts the handlers and gameplay continues while any handler
+  is suspended. Prototype resuming handlers on scene ticks and cancelling
+  outstanding handlers when the scene exits.
 - **Networking transport:** browsers have no raw UDP, so real play
   between devices needs WebSockets or WebRTC; a simulated in-process link
   needs neither.
@@ -79,11 +85,18 @@ is; history belongs in Git.
 - **Product line short name** for the 2D combined-arms domain. Ideas so
   far: Sandtable, Muster, Theatre, Kriegsspiel; avoid names echoing
   existing titles (Battle-, -front, -field, -zone).
-- **Game manifest format** (product line direction): a `[game]` section in
-  `.scene` syntax, or a separate file.
 - **Choosing the game:** one executable per game (each its own handheld
   port, with `pocket_lab` kept as the lab that registers everything), or
   one executable choosing the game at runtime.
+- **YAML parser:** CMake has an opt-in `yaml-cpp` build for the runtime game file.
+  The upstream `yaml-cpp-0.9.0` release is affected by
+  [CVE-2026-75432](https://security-tracker.debian.org/tracker/CVE-2026-75432).
+  The tracker identifies upstream commit
+  `8b2e6ba3288de15ed7a61d5c89cde2ed47327c1e` as the fix and CMake pins it. Prefer a release
+  containing the fix when available. Source download and OSV's exact
+  commit query were unavailable in the sandbox. Integration also needs a
+  decision on a parser adapter with exceptions or a parser with an
+  error-return API, such as LibYAML.
 
 ## To check (from memory, not yet verified)
 
@@ -295,7 +308,8 @@ score 250, reload 2.1 s; the player reloads in 0.34 s.
   cached), `change_scene_now`, deferred `change_scene_to_file` and
   `reload_current_scene`, and `resolve_path` for `res://`. The tree holds
   the registry and `res_root`; `main` loads the first scene through it.
-- **Unit scenes:** `scenes/units/enemy_tank.scene` and `buggy.scene`.
+- **Unit scenes:** `enemy_tank.scene` and `buggy.scene` under
+  `games/town_sweep/scenes/units/`.
   The four fixed enemies became four waves of 2–4 units entering from
   the left, right and top roads.
 - **`Waves` / `Wave` / `Spawn`** (scene-file types): a wave starts once
@@ -344,6 +358,16 @@ short name for the product line is open.
 - `games/<name>/`: an application: a manifest naming its features and
   game-wide settings, plus its scenes, units, assets and a little glue.
 
+**Game configuration:** each game keeps its feature selection in a
+checked-in `game.conf` fragment using Kconfig syntax (for example,
+`CONFIG_VEHICLE_COMBAT=y`). Edit the fragment directly or use Kconfig
+tooling. Run `python3 scripts/sync_game_features.py games/town_sweep` to
+copy enabled feature choices into the generated `features` list at the
+top of `game.yaml`. The launch path will read `game.yaml` and validate
+those selections against the compiled features and their dependencies.
+Gameplay tuning, including wave schedules and unit stats, also belongs
+in `game.yaml`. Scene files describe layout.
+
 **Steps, one at a time** (each keeps the headless tests passing; pinned
 results may move only with a reason):
 
@@ -379,8 +403,8 @@ results may move only with a reason):
    `team`) counts its team's kills, and each `Player` keeps its own
    score; `Enemy` no longer adds score itself. Defaults kept from Town
    Sweep: vehicles are blocked by teammates and pass through opponents;
-   pickups are still for the human's body; `Waves` still counts the
-   `enemies` group (it moves to the event in step 4).
+   pickups are still for the human's body. At this step `Waves` still
+   counted the `enemies` group.
    **Checked:** all five headless runs and 20 intermediate top-down runs
    match the previous build exactly; a temporary trace showed hits
    attributed both ways ("You destroyed Buggy by shell: +100", "Buggy
@@ -389,10 +413,15 @@ results may move only with a reason):
    scene, its units and a manifest; register only the types its
    features need, so the loader rejects anything else) and
    `src/features/` (only what the table calls shared: vehicles, turrets,
-   combat, teams). `Waves` switches from counting the `enemies` group to
-   the `unit_destroyed` event (a one-tick change in wave timing would be
-   acceptable, with the pinned results updated and the reason given).
-   Town Sweep plays the same; the headless tests show it.
+   combat, teams). The streets and wave code now live in
+   `games/town_sweep/`. `Waves` tracks pending arrivals and listens for
+   `unit_destroyed` for the player IDs it spawned. The headless win and
+   loss checks still pass.
+   Vehicle combat now builds as its own library in `src/features/` with
+   a separate node registration entry point. The existing bot controller
+   still includes Town Sweep's road-roaming policy. Town Sweep's scenes
+   now live alongside the application and are packaged under the existing
+   `scenes/` paths. Feature selection at launch is still pending.
 5. Command Seat, first slice, kept small so it tests the split rather
    than building a strategy game: a following camera, a few of the
    player's tanks, select one and point to move (pen, touch or mouse)
@@ -413,7 +442,8 @@ Open questions for this direction are listed under "Open" above.
 ## Next
 
 1. Play the waves by hand and tune them (wave contents, delays and gaps
-   are in `scenes/topdown.scene`; unit settings in `scenes/units/`).
+   are in `games/town_sweep/scenes/topdown.scene`; unit settings are in
+   its `units/` subdirectory).
    Then: items from the sheet, a tile map, camera smoothing, or the
    first netcode experiment.
 2. Handheld build (waiting until the user is home with the device): an
