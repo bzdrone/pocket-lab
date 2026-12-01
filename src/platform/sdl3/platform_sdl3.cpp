@@ -171,6 +171,8 @@ constexpr KeyAction kKeyActions[] = {
     {SDL_SCANCODE_UP, "move_up"},       {SDL_SCANCODE_W, "move_up"},
     {SDL_SCANCODE_UP, "jump"},          {SDL_SCANCODE_W, "jump"},
     {SDL_SCANCODE_SPACE, "jump"},       {SDL_SCANCODE_DOWN, "move_down"},
+    {SDL_SCANCODE_SPACE, "fire"},       {SDL_SCANCODE_Z, "fire"},
+    {SDL_SCANCODE_J, "fire"},
     {SDL_SCANCODE_S, "move_down"},      {SDL_SCANCODE_F1, "debug_collisions"},
 };
 

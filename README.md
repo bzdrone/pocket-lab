@@ -32,6 +32,7 @@ ctest --preset native-debug            # run the tests
 ./build/native-release/pocket_lab      # open the window (after a release build)
 ./build/native-release/pocket_lab --scene topdown
 ./build/native-debug/pocket_lab --headless --scene side   # no window, scripted input
+./build/native-debug/pocket_lab --headless --scene topdown --frames 1800 --fire  # ...holding fire
 ```
 
 The first configure downloads SDL 3.4.2 (checksum-pinned) and builds it
@@ -95,8 +96,10 @@ video driver and how many pen, touch and mouse events have arrived.
   touch screen, touch the top band to jump and hold the left or right
   half to move.
 - **`topdown`**: a fixed view over a grid of town blocks. Left/right turn
-  the tank, up/down drive it. Two enemy tanks and two buggies drive the
-  roads and cost a life on contact. Hold the mouse, pen or a finger down and
+  the tank, up/down drive it, Space, Z or J fire. Two enemy tanks and
+  two buggies drive the roads, aim their turrets at you and fire; shells
+  and contact cost health, and at zero a life. Destroyed enemies score
+  and come back after a few seconds. Hold the mouse, pen or a finger down and
   the tank steers towards it. No gravity: the same physics, in floating
   mode.
 - **`input`**: draw with a pen, the mouse or a finger. Dot size follows

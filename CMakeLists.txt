@@ -96,4 +96,7 @@ set_tests_properties(headless_side PROPERTIES
 add_test(NAME headless_topdown COMMAND pocket_lab --headless --scene topdown --frames 120)
 set_tests_properties(headless_topdown PROPERTIES
     PASS_REGULAR_EXPRESSION "player at \\(349\\.21, 462\\.00\\)")
+add_test(NAME headless_topdown_fire COMMAND pocket_lab --headless --scene topdown --frames 1800 --fire)
+set_tests_properties(headless_topdown_fire PROPERTIES
+    PASS_REGULAR_EXPRESSION "score 500, lives 1, health 80")
 add_test(NAME headless_input COMMAND pocket_lab --headless --scene input --frames 10)

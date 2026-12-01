@@ -247,12 +247,35 @@ safe for 1.5 s). No shooting yet. Checked by screenshots at several
 moments: they stay on the roads; parked at the start, the player loses
 two lives in about 15 s. Not yet played by hand.
 
+**Shooting and damage** (2026-11-30), with Town sweep's numbers where
+they fit: buggies 2 health, score 100, reload 1.4 s; tanks 4 health,
+score 250, reload 2.1 s; the player reloads in 0.34 s.
+
+- The player has 100 health (HUD bar); fires along its heading with
+  Space, Z or J, or while a pointer is held. Shells do 20, contact 34;
+  a brief safe spell follows a hit, and at zero it loses a life and
+  respawns at full health, safe for 1.5 s.
+- Enemy turrets turn on their own towards the player (the sheet's turret
+  rows) and fire when lined up and within `fire_range`. Destroyed, an
+  enemy scores, explodes, and returns to its start after 4 s. Damaged
+  enemies show health pips.
+- `Bullet` is an `Area2D` made in code: it damages the first vehicle on
+  its target layers and stops at walls. `Explosion` is a short effect.
+- Settings are scene-file properties: `max_health`, `reload`, `score`,
+  `fire_range`, `turret_turn_speed`, `shell_damage`, `contact_damage`.
+- **Checked:** `--headless --fire` (hold fire, 30 s) ends at score 500,
+  lives 1, health 80, pinned in CTest; screenshots show turrets tracking
+  the player and the health bar falling. Played by hand (2026-11-30):
+  works; the user says it "could use some tuning" (not yet specified).
+- **Known:** a diagonal sprite reaches a little past its round collider,
+  so it can look like it overlaps a block corner.
+
 ## Next
 
-1. Play the enemies by hand and tune them (speed, `chase_range`, seeds
-   are scene-file properties). Then: shooting, a turret that aims
-   separately, a tile map, camera smoothing, or the first netcode
-   experiment.
+1. Play the top-down scene by hand and tune it (speeds, ranges, health,
+   reload and damage are scene-file properties). Then: waves and a win
+   condition, items from the sheet, a tile map, camera smoothing, or
+   the first netcode experiment.
 2. Handheld build (waiting until the user is home with the device): an
    ARM cross-compile preset, and SDL3 on the RG34XXSP (KMSDRM), checked
    against the facts above.

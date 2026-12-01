@@ -6,9 +6,10 @@
 //       .scene file.
 //   pocket_lab [--scene NAME] --screenshot FILE [--frames N]
 //       open the window, save frame N (default 60) to FILE as a PNG, quit
-//   pocket_lab --headless [--scene NAME] [--frames N]
-//       run without a window, with scripted input (walk right, jump);
-//       prints the player's state at the end
+//   pocket_lab --headless [--scene NAME] [--frames N] [--fire]
+//       run without a window, with scripted input (walk right, jump;
+//       with --fire, also hold fire throughout); prints the player's
+//       position and the game state at the end
 
 #include <cstdio>
 #include <cstdlib>
@@ -51,8 +52,9 @@ Node2D* find_player(SceneTree& tree) {
     return players.empty() ? nullptr : players.front()->as_node2d();
 }
 
-int run_headless(SceneTree& tree, uint64_t frames) {
+int run_headless(SceneTree& tree, uint64_t frames, bool fire) {
     HeadlessPlatform platform(frames);
+    if (fire) platform.script_input(0, "fire", 1);
     platform.script_input(0, "move_right", 1);
     platform.script_input(0, "move_up", 1);
     platform.script_input(30, "jump", 1);
@@ -69,6 +71,10 @@ int run_headless(SceneTree& tree, uint64_t frames) {
         std::printf(": player at (%.2f, %.2f)", static_cast<double>(player->position.x),
                     static_cast<double>(player->position.y));
     }
+    if (const GameState* state = find_game_state(&tree)) {
+        std::printf("; score %d, lives %d", state->score, state->lives);
+        if (state->max_health > 0) std::printf(", health %d", state->health);
+    }
     std::printf("\n");
     return 0;
 }
@@ -81,12 +87,15 @@ int main(int argc, char** argv) {
     std::string scene_name = "side";
     std::string screenshot;
     bool frames_given = false;
+    bool fire = false;
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--headless") == 0) {
             headless = true;
         } else if (std::strcmp(argv[i], "--frames") == 0 && i + 1 < argc) {
             frames = std::strtoull(argv[++i], nullptr, 10);
             frames_given = true;
+        } else if (std::strcmp(argv[i], "--fire") == 0) {
+            fire = true;
         } else if (std::strcmp(argv[i], "--screenshot") == 0 && i + 1 < argc) {
             screenshot = argv[++i];
         } else if (std::strcmp(argv[i], "--scene") == 0 && i + 1 < argc) {
@@ -111,7 +120,7 @@ int main(int argc, char** argv) {
     tree.get_root()->add_child<DebugToggles>();
     tree.get_root()->add_child(std::move(scene));
 
-    if (headless) return run_headless(tree, frames);
+    if (headless) return run_headless(tree, frames, fire);
 
 #if POCKET_WITH_SDL3
     Sdl3Platform platform;

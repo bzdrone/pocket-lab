@@ -114,6 +114,8 @@ position = Vector2(360, 448)
 heading_degrees = -90
 speed = 140
 turn_speed = 3
+max_health = 100
+reload = 0.34
 
 [node name="CollisionShape2D" type="CollisionShape2D" parent="Player"]
 shape = Circle(18)
@@ -134,12 +136,19 @@ vframes = 7
 frame = 16
 
 ; Enemies: tanks use sheet rows 2 (hull) and 3 (turret), buggies rows 4
-; (body) and 5 (gun). They drive the roads and cost a life on contact.
+; (body) and 5 (gun). They drive the roads, aim their turrets at the
+; player and fire; contact also hurts. Health, score and fire settings
+; follow Town sweep's.
 [node name="EnemyTank1" type="Enemy" parent="."]
 position = Vector2(200, 32)
 heading_degrees = 0
 speed = 80
 seed = 11
+max_health = 4
+score = 250
+fire_range = 300
+reload = 2.1
+turret_turn_speed = 2.2
 
 [node name="CollisionShape2D" type="CollisionShape2D" parent="EnemyTank1"]
 shape = Circle(18)
@@ -168,6 +177,11 @@ position = Vector2(680, 310)
 heading_degrees = 90
 speed = 80
 seed = 23
+max_health = 4
+score = 250
+fire_range = 300
+reload = 2.1
+turret_turn_speed = 2.2
 
 [node name="CollisionShape2D" type="CollisionShape2D" parent="EnemyTank2"]
 shape = Circle(18)
@@ -196,6 +210,11 @@ position = Vector2(520, 170)
 heading_degrees = 180
 speed = 100
 seed = 37
+max_health = 2
+score = 100
+fire_range = 240
+reload = 1.4
+turret_turn_speed = 5
 
 [node name="CollisionShape2D" type="CollisionShape2D" parent="Buggy1"]
 shape = Circle(12)
@@ -224,6 +243,11 @@ position = Vector2(40, 310)
 heading_degrees = -90
 speed = 100
 seed = 53
+max_health = 2
+score = 100
+fire_range = 240
+reload = 1.4
+turret_turn_speed = 5
 
 [node name="CollisionShape2D" type="CollisionShape2D" parent="Buggy2"]
 shape = Circle(12)

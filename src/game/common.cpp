@@ -149,6 +149,14 @@ void Hud::_draw(Canvas& canvas) {
     real_t width = get_tree()->viewport_size.x;
     canvas.fill_rect({0, 0}, {width, 24}, Color{10, 12, 20, 160});
     canvas.draw_text({8, 4}, line, Color{255, 230, 150, 255}, 2);
+    if (state && state->max_health > 0) {
+        // Health bar after the score and lives.
+        real_t fraction = std::clamp(static_cast<real_t>(state->health) / static_cast<real_t>(state->max_health),
+                                     0.0f, 1.0f);
+        Color fill = fraction > 0.35f ? Color{120, 220, 140, 255} : Color{255, 91, 74, 255};
+        canvas.fill_rect({340, 7}, {140, 10}, Color{40, 44, 56, 255});
+        canvas.fill_rect({340, 7}, {140 * fraction, 10}, fill);
+    }
     canvas.draw_text({width - 8 - 16 * static_cast<real_t>(hint_.size()), 4}, hint_,
                      Color{130, 140, 160, 255}, 2);
 }

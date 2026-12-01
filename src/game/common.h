@@ -46,6 +46,10 @@ public:
     int score = 0;
     int lives = 3;
     int starting_lives = 3;
+    // The player's health, for the HUD; max_health 0 means the player has
+    // no health (the HUD then shows none).
+    int health = 0;
+    int max_health = 0;
 
     // Takes a life; on the last one, starts the game again.
     void lose_life();

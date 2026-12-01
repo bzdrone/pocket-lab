@@ -1,9 +1,10 @@
 // Node types for the top-down scene (scenes/topdown.scene): vehicles (the
-// player's tank and enemies) and the streets.
+// player's tank and enemies), their bullets and explosions, and the
+// streets.
 //
-// Player controls. Keyboard: left/right turn, up/down drive. Pointer
-// (mouse, pen or touch held down): the tank turns towards it and drives
-// there.
+// Player controls. Keyboard: left/right turn, up/down drive, Space, Z or
+// J fire. Pointer (mouse, pen or touch held down): the tank turns towards
+// it, drives there and fires.
 
 #include <algorithm>
 #include <cmath>
@@ -11,6 +12,7 @@
 
 #include "engine/physics/area_2d.h"
 #include "engine/physics/character_body_2d.h"
+#include "engine/physics/collision_shape_2d.h"
 #include "engine/scene_file.h"
 #include "engine/scene_tree.h"
 #include "engine/sprite_2d.h"
@@ -24,18 +26,90 @@ namespace {
 
 constexpr real_t kPi = 3.14159265f;
 
+Vec2 direction(real_t heading) { return {std::cos(heading), std::sin(heading)}; }
+
+// A short-lived burst where a vehicle died, or a spark where a bullet hit.
+class Explosion : public Node2D {
+public:
+    Explosion(Vec2 at, real_t size) : Node2D("Explosion"), size_(size) { position = at; }
+
+protected:
+    void _process(double delta) override {
+        age_ += delta;
+        if (age_ >= kLife) queue_free();
+    }
+
+    void _draw(Canvas& canvas) override {
+        real_t t = static_cast<real_t>(std::min(age_ / kLife, 1.0));
+        auto alpha = [t](real_t a) { return static_cast<uint8_t>(255 * a * (1 - t)); };
+        canvas.fill_circle({}, size_ * (0.4f + 0.8f * t), Color{255, 120, 40, alpha(0.8f)});
+        canvas.fill_circle({}, size_ * (0.25f + 0.4f * t), Color{255, 220, 120, alpha(1)});
+        canvas.stroke_circle({}, size_ * (0.6f + 1.2f * t), Color{255, 200, 150, alpha(0.7f)});
+    }
+
+private:
+    static constexpr double kLife = 0.5;
+    real_t size_;
+    double age_ = 0;
+};
+
+class Vehicle;
+
+// A bullet or shell: an area that flies straight, damages the first
+// vehicle it touches among `targets` (collision layers), and stops at
+// walls. Created in code, not in scene files.
+class Bullet : public Area2D {
+public:
+    Bullet(Vec2 at, Vec2 velocity, double life, int damage, uint32_t targets, bool from_player)
+        : Area2D("Bullet"), velocity_(velocity), life_(life), damage_(damage), from_player_(from_player) {
+        position = at;
+        collision_layer = 0;  // nothing looks for bullets
+        collision_mask = kLayerWorld | targets;
+        add_child<CollisionShape2D>(Shape2D::circle(3));
+    }
+
+protected:
+    void _ready() override;
+
+    void _physics_process(double delta) override {
+        position += velocity_ * static_cast<real_t>(delta);
+        life_ -= delta;
+        if (life_ <= 0) queue_free();
+    }
+
+    void _draw(Canvas& canvas) override {
+        if (from_player_) {
+            // A bright streak along its path.
+            Vec2 back = velocity_.normalized() * -14.0f;
+            canvas.draw_line(back, {}, Color{56, 200, 255, 120});
+            canvas.fill_circle({}, 3, Color{160, 244, 255, 255});
+        } else {
+            canvas.fill_circle({}, 6, Color{255, 106, 42, 80});
+            canvas.fill_circle({}, 3.5f, Color{255, 210, 122, 255});
+        }
+    }
+
+private:
+    Vec2 velocity_;
+    double life_;
+    int damage_;
+    bool from_player_;
+};
+
 // A top-down vehicle in floating motion mode (no gravity, no floor). Give
 // it a CollisionShape2D child (a circle, since collision ignores rotation).
 //
 // The node itself stays unrotated: `heading` (radians, clockwise from
-// facing right) turns smoothly. Optional Sprite2D children named "Hull"
-// and "Turret", on a pre-rotated sheet with a column per heading, show it:
-// each frame's column follows the heading, its row stays as the scene set
-// it. The vehicle drives the way the sprites face (the heading rounded to
-// the nearest column), so it never seems to slide. Without sprites it
-// draws placeholder shapes and drives at the exact heading.
+// facing right) turns smoothly, and so does `turret_heading`. Optional
+// Sprite2D children named "Hull" and "Turret", on a pre-rotated sheet with
+// a column per heading, show them: each frame's column follows its
+// heading, its row stays as the scene set it. The vehicle drives, and
+// fires, the way the sprites face (the headings rounded to the nearest
+// column), so it never seems to slide. Without sprites it draws
+// placeholder shapes and uses the exact headings.
 //
-// Properties: speed, turn_speed (rad/s), heading, heading_degrees.
+// Properties: speed, turn_speed (rad/s), heading, heading_degrees,
+// max_health.
 class Vehicle : public CharacterBody2D {
 public:
     explicit Vehicle(std::string name) : CharacterBody2D(std::move(name)) {
@@ -45,11 +119,19 @@ public:
     real_t speed = 140;
     real_t turn_speed = 3;
     real_t heading = 0;
+    real_t turret_heading = 0;
+    int max_health = 1;
+    int health = 1;
+
+    virtual void take_damage(int amount) = 0;
 
 protected:
     void _ready() override {
+        add_to_group("vehicles");
         hull_ = find_sprite("Hull");
         turret_ = find_sprite("Turret");
+        turret_heading = heading;
+        health = max_health;
         update_sprites();
     }
 
@@ -63,6 +145,7 @@ protected:
             heading = degrees * kPi / 180;
             return true;
         }
+        if (key == "max_health") return value.get(&max_health) && max_health > 0;
         return CharacterBody2D::_set(key, value);
     }
 
@@ -70,14 +153,23 @@ protected:
     // share of speed) for one tick.
     void steer(real_t turn, real_t drive, real_t dt) {
         heading = std::remainder(heading + turn * turn_speed * dt, 2 * kPi);
-        real_t facing = shown_heading();
-        velocity = Vec2{std::cos(facing), std::sin(facing)} * (drive * speed);
+        velocity = direction(shown(heading)) * (drive * speed);
         move_and_slide();
     }
 
+    // Fires along the turret's shown heading, from its muzzle.
+    void fire(real_t muzzle, real_t bullet_speed, double life, int damage, uint32_t targets,
+              bool from_player) {
+        Vec2 dir = direction(shown(turret_heading));
+        get_parent()->add_child<Bullet>(position + dir * muzzle, dir * bullet_speed, life, damage,
+                                        targets, from_player);
+    }
+
     void _process(double delta) override {
-        (void)delta;
+        flash_ = std::max(0.0, flash_ - delta);
         update_sprites();
+        // A red tint just after a hit.
+        set_sprite_tint(flash_ > 0 ? Color{255, 120, 120, tint_alpha()} : Color{255, 255, 255, tint_alpha()});
     }
 
     void _draw(Canvas& canvas) override {
@@ -91,11 +183,27 @@ protected:
         canvas.fill_circle({0, 0}, 7, Color{120, 190, 120, 255});        // turret
     }
 
-    // Tints both sprites (for flashing).
-    void set_sprite_alpha(uint8_t alpha) {
-        for (Sprite2D* sprite : {hull_, turret_}) {
-            if (sprite) sprite->modulate.a = alpha;
+    // Sets the alpha the sprites are drawn with (for blinking).
+    virtual uint8_t tint_alpha() const { return 255; }
+
+    void start_flash() { flash_ = 0.12; }
+
+    // Turns the vehicle's collision (body and any "Hitbox" area) on or off.
+    void set_active(bool active) {
+        for (CollisionShape2D* s : get_shapes()) s->disabled = !active;
+        Node* hitbox = get_node("Hitbox");
+        CollisionObject2D* object = hitbox ? hitbox->as_collision_object() : nullptr;
+        if (object && object->kind() == CollisionObject2D::Kind::Area) {
+            static_cast<Area2D*>(object)->monitoring = active;
+            for (CollisionShape2D* s : object->get_shapes()) s->disabled = !active;
         }
+    }
+
+    // The heading rounded to the nearest sheet column (or as is, without sprites).
+    real_t shown(real_t h) const {
+        int columns = hull_ ? hull_->hframes : 0;
+        if (columns < 1) return h;
+        return static_cast<real_t>(column(h, columns)) * 2 * kPi / static_cast<real_t>(columns);
     }
 
 private:
@@ -104,52 +212,66 @@ private:
         return node ? node->as_sprite2d() : nullptr;
     }
 
-    // How many headings the sprite sheet has (0 without sprites: any).
-    int sheet_headings() const { return hull_ ? hull_->hframes : 0; }
-
-    // The sheet column nearest the heading.
-    int heading_column(int columns) const {
-        real_t turn = std::fmod(heading / (2 * kPi) + 1, 1.0f);
+    static int column(real_t h, int columns) {
+        real_t turn = std::fmod(h / (2 * kPi) + 1, 1.0f);
         return static_cast<int>(std::lround(turn * static_cast<real_t>(columns))) % columns;
     }
 
-    // The heading the sprites show: the heading rounded to the nearest
-    // column, or the heading itself without sprites.
-    real_t shown_heading() const {
-        int columns = sheet_headings();
-        if (columns < 1) return heading;
-        return static_cast<real_t>(heading_column(columns)) * 2 * kPi / static_cast<real_t>(columns);
+    void update_sprites() {
+        if (hull_) hull_->set_frame_coords(column(heading, hull_->hframes), hull_->get_frame_row());
+        if (turret_) turret_->set_frame_coords(column(turret_heading, turret_->hframes), turret_->get_frame_row());
     }
 
-    void update_sprites() {
+    void set_sprite_tint(Color tint) {
         for (Sprite2D* sprite : {hull_, turret_}) {
-            if (sprite) sprite->set_frame_coords(heading_column(sprite->hframes), sprite->get_frame_row());
+            if (sprite) sprite->modulate = tint;
         }
     }
 
     Sprite2D* hull_ = nullptr;
     Sprite2D* turret_ = nullptr;
+    double flash_ = 0;
 };
 
-// The player's tank, driven by keys or the pointer. Enemies that touch it
-// call hurt(): it loses a life, goes back to where it started, and can't
-// be hurt again for a moment (it blinks meanwhile).
+void Bullet::_ready() {
+    body_entered.connect([this](Node2D* body) {
+        if (is_queued_for_deletion()) return;
+        if (body->is_in_group("vehicles")) static_cast<Vehicle*>(body)->take_damage(damage_);
+        get_parent()->add_child<Explosion>(position, 8.0f);
+        queue_free();
+    });
+}
+
+// The player's tank, driven by keys or the pointer, with its turret fixed
+// forward. It has health; at zero it loses a life and goes back to where
+// it started, at full health and safe for a moment (it blinks meanwhile).
+// Properties (besides Vehicle's): reload (seconds between shots).
 class Tank : public Vehicle {
 public:
     Tank() : Vehicle("Tank") {
         collision_layer = kLayerPlayer;
         collision_mask = kLayerWorld;
+        max_health = 100;
     }
 
-    static constexpr double kSafeSeconds = 1.5;
+    static constexpr double kRespawnSafe = 1.5;
+    static constexpr double kHitSafe = 0.4;
 
-    void hurt() {
+    void take_damage(int amount) override {
         if (safe_time_ > 0) return;
-        if (GameState* state = find_game_state(get_tree())) state->lose_life();
-        position = start_position_;
-        heading = start_heading_;
-        velocity = {};
-        safe_time_ = kSafeSeconds;
+        health -= amount;
+        start_flash();
+        safe_time_ = kHitSafe;
+        if (health <= 0) {
+            if (GameState* state = find_game_state(get_tree())) state->lose_life();
+            get_parent()->add_child<Explosion>(position, 24.0f);
+            position = start_position_;
+            heading = start_heading_;
+            velocity = {};
+            health = max_health;
+            safe_time_ = kRespawnSafe;
+        }
+        report_health();
     }
 
 protected:
@@ -158,19 +280,28 @@ protected:
         add_to_group("players");
         start_position_ = position;
         start_heading_ = heading;
+        report_health();
+    }
+
+    bool _set(std::string_view key, const Value& value) override {
+        if (key == "reload") return value.get(&reload_);
+        return Vehicle::_set(key, value);
     }
 
     void _physics_process(double delta) override {
         const real_t dt = static_cast<real_t>(delta);
-        if (safe_time_ > 0) safe_time_ = std::max(0.0, safe_time_ - delta);
+        safe_time_ = std::max(0.0, safe_time_ - delta);
+        cooldown_ = std::max(0.0, cooldown_ - delta);
         SceneTree* tree = get_tree();
         const Input& input = tree->input();
         const PointerState& p = input.pointer();
 
         real_t turn = input.get_axis("move_left", "move_right");
         real_t drive = input.get_axis("move_down", "move_up");
+        bool firing = input.is_action_pressed("fire");
         if (p.down) {
-            // Steer towards the pointer and drive while it's ahead.
+            // Steer towards the pointer, drive while it's ahead, and fire.
+            firing = true;
             Vec2 to = tree->screen_to_world(p.position) - position;
             if (to.length() > 12) {
                 real_t want = std::atan2(to.y, to.x);
@@ -180,30 +311,45 @@ protected:
             }
         }
         steer(turn, drive, dt);
+        turret_heading = heading;
+        if (firing && cooldown_ <= 0) {
+            fire(30, 520, 0.6, 1, kLayerEnemy, true);
+            cooldown_ = reload_;
+        }
     }
 
-    void _process(double delta) override {
-        Vehicle::_process(delta);
-        // Blink while safe.
-        bool shown = safe_time_ <= 0 || static_cast<int>(safe_time_ * 10) % 2 == 0;
-        set_sprite_alpha(shown ? 255 : 70);
+    uint8_t tint_alpha() const override {
+        bool blink = safe_time_ > kHitSafe && static_cast<int>(safe_time_ * 10) % 2 == 1;
+        return blink ? 70 : 255;
     }
 
 private:
+    void report_health() {
+        if (GameState* state = find_game_state(get_tree())) {
+            state->health = health;
+            state->max_health = max_health;
+        }
+    }
+
     Vec2 start_position_{};
     real_t start_heading_ = 0;
     double safe_time_ = 0;
+    double cooldown_ = 0;
+    double reload_ = 0.34;
 };
 
 // An enemy vehicle that drives the roads. Every so often (or when it runs
 // into something) it picks a new direction, north, south, east or west:
 // when the player is within chase_range, half the time the one most
-// towards the player; otherwise at random. It
-// collides with walls and other enemies but passes through the player; a
-// child Area2D named "Hitbox" hurts the player on contact.
+// towards the player; otherwise at random. Its turret turns towards the
+// player and fires when lined up and within fire_range. It collides with
+// walls and other enemies but passes through the player; a child Area2D
+// named "Hitbox" damages the player on contact. Destroyed, it scores,
+// explodes, and comes back where it started after a few seconds.
 //
-// Properties (besides Vehicle's): seed, for repeatable choices;
-// chase_range in pixels.
+// Properties (besides Vehicle's): seed (repeatable choices), chase_range,
+// fire_range, reload, turret_turn_speed, score, shell_damage,
+// contact_damage.
 class Enemy : public Vehicle {
 public:
     Enemy() : Vehicle("Enemy") {
@@ -213,15 +359,30 @@ public:
         turn_speed = 4;
     }
 
+    void take_damage(int amount) override {
+        if (dead_) return;
+        health -= amount;
+        start_flash();
+        if (health > 0) return;
+        dead_ = true;
+        respawn_time_ = kRespawnSeconds;
+        if (GameState* state = find_game_state(get_tree())) state->score += score_;
+        get_parent()->add_child<Explosion>(position, 24.0f);
+        visible = false;
+        set_active(false);
+    }
+
 protected:
     void _ready() override {
         Vehicle::_ready();
         target_heading_ = heading;
+        start_position_ = position;
+        start_heading_ = heading;
         Node* hitbox = get_node("Hitbox");
         CollisionObject2D* object = hitbox ? hitbox->as_collision_object() : nullptr;
         if (object && object->kind() == CollisionObject2D::Kind::Area) {
-            static_cast<Area2D*>(object)->body_entered.connect([](Node2D* body) {
-                if (body->is_in_group("players")) static_cast<Tank*>(body)->hurt();
+            static_cast<Area2D*>(object)->body_entered.connect([this](Node2D* body) {
+                if (body->is_in_group("players")) static_cast<Vehicle*>(body)->take_damage(contact_damage_);
             });
         }
     }
@@ -229,20 +390,73 @@ protected:
     bool _set(std::string_view key, const Value& value) override {
         if (key == "seed") return value.get(&rng_);
         if (key == "chase_range") return value.get(&chase_range_);
+        if (key == "fire_range") return value.get(&fire_range_);
+        if (key == "reload") return value.get(&reload_);
+        if (key == "turret_turn_speed") return value.get(&turret_turn_speed_);
+        if (key == "score") return value.get(&score_);
+        if (key == "shell_damage") return value.get(&shell_damage_);
+        if (key == "contact_damage") return value.get(&contact_damage_);
         return Vehicle::_set(key, value);
     }
 
     void _physics_process(double delta) override {
         const real_t dt = static_cast<real_t>(delta);
+        if (dead_) {
+            respawn_time_ -= delta;
+            if (respawn_time_ <= 0) respawn();
+            return;
+        }
         decide_time_ -= delta;
         if (decide_time_ <= 0 || is_on_wall()) choose_direction();
         real_t diff = std::remainder(target_heading_ - heading, 2 * kPi);
         real_t turn = std::clamp(diff * 4, -1.0f, 1.0f);
         real_t drive = std::fabs(diff) < 0.3f ? 1.0f : 0.0f;  // turn on the spot first
         steer(turn, drive, dt);
+        aim_and_fire(dt);
+    }
+
+    void _draw(Canvas& canvas) override {
+        Vehicle::_draw(canvas);
+        if (health >= max_health) return;
+        // Health pips above a damaged enemy.
+        const real_t w = 6;
+        real_t total = static_cast<real_t>(max_health) * (w + 2) - 2;
+        for (int k = 0; k < max_health; ++k) {
+            Color c = k < health ? Color{255, 91, 74, 255} : Color{42, 21, 19, 255};
+            canvas.fill_rect({-total / 2 + static_cast<real_t>(k) * (w + 2), -34}, {w, 4}, c);
+        }
     }
 
 private:
+    static constexpr double kRespawnSeconds = 4;
+
+    void respawn() {
+        dead_ = false;
+        position = start_position_;
+        heading = start_heading_;
+        turret_heading = heading;
+        target_heading_ = heading;
+        health = max_health;
+        visible = true;
+        set_active(true);
+    }
+
+    void aim_and_fire(real_t dt) {
+        cooldown_ = std::max(0.0, cooldown_ - static_cast<double>(dt));
+        auto players = get_tree()->get_nodes_in_group("players");
+        if (players.empty()) return;
+        Vec2 to = players.front()->as_node2d()->position - position;
+        real_t want = std::atan2(to.y, to.x);
+        real_t diff = std::remainder(want - turret_heading, 2 * kPi);
+        real_t step = turret_turn_speed_ * dt;
+        turret_heading = std::remainder(turret_heading + std::clamp(diff, -step, step), 2 * kPi);
+        bool lined_up = std::fabs(std::remainder(want - shown(turret_heading), 2 * kPi)) < 0.2f;
+        if (lined_up && to.length() < fire_range_ && cooldown_ <= 0) {
+            fire(26, 260, 1.2, shell_damage_, kLayerPlayer, false);
+            cooldown_ = reload_;
+        }
+    }
+
     // A small deterministic generator (xorshift32).
     uint32_t next_random() {
         if (rng_ == 0) rng_ = 0x9e3779b9u;
@@ -267,7 +481,7 @@ private:
             real_t best = -2;
             for (real_t h : options) {
                 if (!allowed(h)) continue;
-                real_t score = Vec2{std::cos(h), std::sin(h)}.dot(to.normalized());
+                real_t score = direction(h).dot(to.normalized());
                 if (score > best) {
                     best = score;
                     target_heading_ = h;
@@ -286,8 +500,19 @@ private:
 
     uint32_t rng_ = 1;
     real_t chase_range_ = 260;
+    real_t fire_range_ = 260;
+    double reload_ = 2;
+    real_t turret_turn_speed_ = 2.5;
+    int score_ = 100;
+    int shell_damage_ = 20;
+    int contact_damage_ = 34;
     real_t target_heading_ = 0;
     double decide_time_ = 0;
+    double cooldown_ = 0;
+    bool dead_ = false;
+    double respawn_time_ = 0;
+    Vec2 start_position_{};
+    real_t start_heading_ = 0;
 };
 
 // The road surface and the plaza fountain, for a 720×480 town.

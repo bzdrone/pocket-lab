@@ -35,6 +35,7 @@ struct Value {
     // untouched otherwise. Integers must be whole numbers.
     bool get(bool* out) const;
     bool get(real_t* out) const;
+    bool get(double* out) const;
     bool get(int* out) const;
     bool get(uint32_t* out) const;
     bool get(std::string* out) const;

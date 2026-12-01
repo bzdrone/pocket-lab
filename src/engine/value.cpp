@@ -16,6 +16,12 @@ bool Value::get(real_t* out) const {
     return true;
 }
 
+bool Value::get(double* out) const {
+    if (type != Type::Number) return false;
+    *out = number;
+    return true;
+}
+
 bool Value::get(int* out) const {
     if (type != Type::Number || number != std::floor(number)) return false;
     *out = static_cast<int>(number);
