@@ -30,8 +30,8 @@ is; history belongs in Git.
   `ClassDB`, `Variant`), scripting and resource import.
 - **SDL3 as the platform layer** (decided 2026-11-30). Emscripten ships an
   SDL3 port (`-sUSE_SDL=3`, no longer experimental), and SDL3's web
-  backend forwards pen pressure, tilt and eraser to SDL3's pen API. Still to confirm
-  with a real pen on the Chromebook.
+  backend forwards pen pressure, tilt and eraser to SDL3's pen API. Pen pressure
+  also reaches the native Linux build on the Chromebook (see SDL3 spike).
 - **Plain C++.** One modern standard (C++20), simple classes and virtual
   functions, no heavy templates or reflection, no exceptions or RTTI.
 - **Build system: CMake with Ninja and presets** (decided 2026-11-30).
@@ -42,22 +42,27 @@ is; history belongs in Git.
 - **Not TypeScript** (the arcade projects cover that).
 - **Not lockstep.** The networking focus is client-server prediction and
   the debugging features described in the netcode writing project.
+- **Both views from one core** (decided 2026-11-30): the engine supports
+  side-on (platformer, side-scroller) and top-down games alike. See
+  "Games to explore" below.
+- **No deterministic simulation for now** (decided 2026-11-30). Build
+  the game layer first; determinism, snapshots, traces and replay come
+  later with the netcode work.
 
 ## Open
 
 - **SDL3 source per target:** Emscripten's port for the web and SDL3 built
   from source for native and handheld, or one pinned source everywhere.
-- **Floating-point results across devices:** x86, ARM and WebAssembly can
-  produce slightly different results. Prediction tolerates this (the
-  server's state wins), but trace comparison and replay across devices
-  do not. Either replay on the same platform and compare traces with a
-  tolerance, or use fixed-point simulation state. Decide before writing
-  real sim code; `real_t` in `src/engine/math.h` (float for now) is the
-  single place to change.
+- **Floating-point results across devices** (deferred with the
+  deterministic simulation): x86, ARM and WebAssembly can produce
+  slightly different results. Prediction tolerates this (the server's
+  state wins), but trace comparison and replay across devices do not.
+  Either replay on the same platform and compare traces with a
+  tolerance, or use fixed-point simulation state. `real_t` in
+  `src/engine/math.h` (float for now) is the single place to change.
 - **Signals and freed nodes:** Godot drops a signal connection when the
   listening node is freed; ours does not yet (listeners disconnect in
   `_exit_tree`). Revisit if this becomes error-prone.
-- **Game type:** platformer or top-down.
 - **Networking transport:** browsers have no raw UDP, so real play
   between devices needs WebSockets or WebRTC; a simulated in-process link
   needs neither.
@@ -69,7 +74,6 @@ is; history belongs in Git.
 - RG34XXSP hardware: Allwinner H700, Mali-G31 (OpenGL ES), 720×480
   screen; firmwares (stock, muOS, Knulli) and PortMaster support.
 - SDL3 on the handheld (bundled with the port, KMSDRM backend).
-- Pen and touch in the Chromebook Linux VM compared with the browser.
 
 ## Engine skeleton (in place)
 
@@ -92,17 +96,60 @@ has a placeholder `Player` and a headless `main`.
   SDL's 2D renderer, with a 360×240 game screen at whole-number scales.
 - On the Chromebook VM, SDL picks **X11** by default; **Wayland** also
   works with `SDL_VIDEO_DRIVER=wayland`.
-- **Not yet tested by hand:** keyboard, touch and pen in the window, and
-  which driver passes more pen data. Record the results here.
+- **Tested by hand on the Chromebook (2026-11-30, X11 driver):** pen
+  events and pen pressure, touch, and mouse all register. So the Linux
+  VM passes pen pressure through to SDL3; the web build is not needed
+  for pen input. Tilt and the eraser were not specifically checked, and
+  Wayland was not tried by hand.
 - **Open:** the debug build's leak checker reports 176 bytes leaked at
   exit, with no frames from our code; probably a system graphics
   library. Confirm and add a suppression, or find the source.
 
+## Games to explore
+
+From the game-style videos in video-toolkit's `videos/`. These are
+directions, not commitments; each would be its own original game, not a
+copy of the video or of the game that inspired it.
+
+| Video | View | What it needs from the engine |
+|---|---|---|
+| Leaf Leap | Side-on platformer, following camera | Gravity and jumping, one-way roof platforms, a patrolling hazard, pickups, lives |
+| Battle victory (inspired by Rescue Raiders) | Side-scrolling battlefield, following camera | Ground units under gravity and a flying gunship without it, two bases, many units and projectiles, lane AI |
+| Town sweep (inspired by Crossfire) | Top-down, fixed camera | A tile grid of roads, vehicles following a road graph, waves, items |
+| Command Seat (inspired by Battlezone) | Top-down, following camera | Rotating vehicles and turrets, point-and-select orders (suits pen and touch), pathfinding, radar, fog of war, harvesting and building |
+
+## Physics-lite layer (planned next)
+
+The Godot pieces that let one core serve both views:
+
+- **`CollisionShape2D`**: rectangle and circle to start.
+- **`StaticBody2D`**: walls, floors and roofs.
+- **`CharacterBody2D`** with Godot's two motion modes: *grounded*
+  (side-on: gravity, floor, walls, `is_on_floor()`) and *floating*
+  (top-down: no floor, slide along walls). One `move_and_slide()`
+  serves both, so ground units and a flying unit can share a scene.
+  One-way collision for jump-through platforms.
+- **`Area2D`**: pickups and triggers (enter and exit signals).
+- **Collision layers and masks**: teams, projectiles.
+- **`Camera2D`**: follows a node (with limits) or stays fixed.
+- **`CanvasLayer`**: HUD and radar drawn in screen space over the world.
+
+Later, as the games need them: a tile map, a navigation graph, and
+filled polygons in `Canvas` for code-drawn vehicles in the videos' flat,
+outlined style.
+
+**Proving it:** two small test scenes sharing the core, chosen with
+`--scene`: a *side* scene (low roof, high roof, a patroller) and a
+*top-down* scene (walls on a grid, a vehicle that rotates and drives).
+Both are original placeholders. The class layout gets proposed for
+approval before the code is written.
+
 ## Next
 
-1. Test the spike by hand on the Chromebook (keyboard, touch, pen; X11
-   and Wayland).
-2. Web build: install Emscripten (emsdk), add a `web` preset using
-   Emscripten's SDL3 port, and adapt the main loop for the browser.
-3. Handheld build: an ARM cross-compile preset, and SDL3 on the
-   RG34XXSP (KMSDRM), checked against the facts above.
+1. Physics-lite layer and the two test scenes (above).
+2. Handheld build (waiting until the user is home with the device): an
+   ARM cross-compile preset, and SDL3 on the RG34XXSP (KMSDRM), checked
+   against the facts above.
+3. Web build (deferred: the native build already gets the pen): install
+   Emscripten (emsdk), add a `web` preset using Emscripten's SDL3 port,
+   and adapt the main loop for the browser.
