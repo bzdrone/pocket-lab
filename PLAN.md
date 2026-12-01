@@ -418,8 +418,9 @@ results may move only with a reason):
    `unit_destroyed` for the player IDs it spawned. The headless win and
    loss checks still pass.
    Vehicle combat now builds as its own library in `src/features/` with
-   a separate node registration entry point. The existing bot controller
-   still includes Town Sweep's road-roaming policy. Town Sweep's scenes
+   a separate node registration entry point. Town Sweep registers its
+   own road-roaming bot controller, which reads vehicle state and returns
+   commands through the shared controller interface. Town Sweep's scenes
    now live alongside the application and are packaged under the existing
    `scenes/` paths. Feature selection at launch is still pending.
 5. Command Seat, first slice, kept small so it tests the split rather

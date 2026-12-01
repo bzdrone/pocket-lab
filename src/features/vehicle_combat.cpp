@@ -56,14 +56,6 @@ private:
 
 class Vehicle;
 
-// What a controller asks a vehicle to do with its hull for one tick:
-// turn (-1 to 1, as a share of turn_speed) and drive (-1 to 1, as a share
-// of speed).
-struct Drive {
-    real_t turn = 0;
-    real_t drive = 0;
-};
-
 // One hit on a vehicle: how much, and who caused it (attacker id 0:
 // unknown), for scoring and attribution.
 struct Hit {
@@ -71,28 +63,6 @@ struct Hit {
     int attacker_id = 0;
     int attacker_team = -1;
     const char* cause = "";
-};
-
-// Decides what a vehicle does each physics tick, for a human (input) or a
-// bot (AI). The vehicle calls it during its own tick: drive() before it
-// moves, then aim_heading() and wants_fire() after it has moved and turned
-// its turret. A controller is a child of a Player; it holds no physics.
-class Controller : public Node {
-public:
-    explicit Controller(std::string name) : Node(std::move(name)) { add_to_group("controllers"); }
-
-    // The vehicle it now controls (once, when the player is ready).
-    virtual void possessed(Vehicle& vehicle) { (void)vehicle; }
-    // The vehicle came back after being destroyed.
-    virtual void respawned(Vehicle& vehicle) { (void)vehicle; }
-
-    virtual Drive drive(Vehicle& vehicle, double delta) = 0;
-    // Where the turret should turn to (vehicles with a fixed turret ignore it).
-    virtual real_t aim_heading(Vehicle& vehicle);
-    virtual bool wants_fire(Vehicle& vehicle) {
-        (void)vehicle;
-        return false;
-    }
 };
 
 // A bullet or shell: an area that flies straight, damages the first
@@ -163,16 +133,14 @@ Node* world_of(Node* node) {
 //
 // Properties: speed, turn_speed (rad/s), heading, heading_degrees,
 // max_health, turret_turn_speed (rad/s), reload (seconds), shell_damage.
-class Vehicle : public CharacterBody2D {
+class Vehicle : public ControlledVehicle {
 public:
-    explicit Vehicle(std::string name) : CharacterBody2D(std::move(name)) {
+    explicit Vehicle(std::string name) : ControlledVehicle(std::move(name)) {
         motion_mode = MotionMode::Floating;
     }
 
     real_t speed = 140;
     real_t turn_speed = 3;
-    real_t heading = 0;
-    real_t turret_heading = 0;
     real_t turret_turn_speed = 0;
     int max_health = 1;
     int health = 1;
@@ -209,10 +177,10 @@ public:
     }
 
     // The nearest opponent it could target, or nullptr.
-    Vehicle* nearest_opponent();
+    const Node2D* nearest_opponent() const override;
 
     // The heading rounded to the nearest sheet column (or as is, without sprites).
-    real_t shown(real_t h) const {
+    real_t shown(real_t h) const override {
         int columns = hull_ ? hull_->hframes : 0;
         if (columns < 1) return h;
         return static_cast<real_t>(column(h, columns)) * 2 * kPi / static_cast<real_t>(columns);
@@ -375,9 +343,7 @@ private:
     double cooldown_ = 0;
 };
 
-real_t Controller::aim_heading(Vehicle& vehicle) { return vehicle.turret_heading; }
-
-Vehicle* Vehicle::nearest_opponent() {
+const Node2D* Vehicle::nearest_opponent() const {
     Vehicle* best = nullptr;
     real_t best_distance = 0;
     for (Node* n : get_tree()->get_nodes_in_group("vehicles")) {
@@ -586,7 +552,7 @@ class HumanController : public Controller {
 public:
     HumanController() : Controller("HumanController") {}
 
-    Drive drive(Vehicle& vehicle, double delta) override {
+    Drive drive(const ControlledVehicle& vehicle, double delta) override {
         (void)delta;
         SceneTree* tree = get_tree();
         const Input& input = tree->input();
@@ -609,121 +575,12 @@ public:
         return d;
     }
 
-    bool wants_fire(Vehicle& vehicle) override {
-        (void)vehicle;
+    bool wants_fire(const ControlledVehicle&) override {
         return firing_;
     }
 
 private:
     bool firing_ = false;
-};
-
-// A bot that drives the roads. Every so often (or when its vehicle runs
-// into something) it picks a new direction, north, south, east or west:
-// when the nearest opponent is within chase_range, half the time the one
-// most towards it; otherwise at random. It aims at the nearest opponent
-// and fires when the turret is lined up and it is within fire_range.
-//
-// Properties: seed (repeatable choices; derived from the vehicle's start
-// position if not given), chase_range, fire_range.
-class BotController : public Controller {
-public:
-    BotController() : Controller("BotController") {}
-
-    void possessed(Vehicle& vehicle) override {
-        if (!seeded_) {
-            // No seed given: derive one from where it starts, so units from
-            // the same scene file still choose differently.
-            rng_ = static_cast<uint32_t>(vehicle.position.x * 73.0f) * 2654435761u ^
-                   static_cast<uint32_t>(vehicle.position.y * 31.0f) * 40503u;
-        }
-        target_heading_ = vehicle.heading;
-    }
-
-    void respawned(Vehicle& vehicle) override { target_heading_ = vehicle.heading; }
-
-    Drive drive(Vehicle& vehicle, double delta) override {
-        decide_time_ -= delta;
-        if (decide_time_ <= 0 || vehicle.is_on_wall()) choose_direction(vehicle);
-        real_t diff = std::remainder(target_heading_ - vehicle.heading, 2 * kPi);
-        Drive d;
-        d.turn = std::clamp(diff * 4, -1.0f, 1.0f);
-        d.drive = std::fabs(diff) < 0.3f ? 1.0f : 0.0f;  // turn on the spot first
-        return d;
-    }
-
-    real_t aim_heading(Vehicle& vehicle) override {
-        Node2D* player = vehicle.nearest_opponent();
-        if (!player) return vehicle.turret_heading;
-        Vec2 to = player->position - vehicle.position;
-        return std::atan2(to.y, to.x);
-    }
-
-    bool wants_fire(Vehicle& vehicle) override {
-        Node2D* player = vehicle.nearest_opponent();
-        if (!player) return false;
-        Vec2 to = player->position - vehicle.position;
-        real_t want = std::atan2(to.y, to.x);
-        bool lined_up = std::fabs(std::remainder(want - vehicle.shown(vehicle.turret_heading), 2 * kPi)) < 0.2f;
-        return lined_up && to.length() < fire_range_;
-    }
-
-protected:
-    bool _set(std::string_view key, const Value& value) override {
-        if (key == "seed") return seeded_ = value.get(&rng_);
-        if (key == "chase_range") return value.get(&chase_range_);
-        if (key == "fire_range") return value.get(&fire_range_);
-        return Controller::_set(key, value);
-    }
-
-private:
-    // A small deterministic generator (xorshift32).
-    uint32_t next_random() {
-        if (rng_ == 0) rng_ = 0x9e3779b9u;
-        rng_ ^= rng_ << 13;
-        rng_ ^= rng_ >> 17;
-        rng_ ^= rng_ << 5;
-        return rng_;
-    }
-
-    void choose_direction(Vehicle& vehicle) {
-        decide_time_ = 1.0 + static_cast<double>(next_random() % 1500) / 1000.0;  // 1 to 2.5 s
-        real_t current = std::round(vehicle.heading / (kPi / 2)) * (kPi / 2);
-        real_t options[4] = {0, kPi / 2, kPi, -kPi / 2};
-        // Never straight back, unless it has just hit something.
-        auto allowed = [&](real_t h) {
-            return vehicle.is_on_wall() || std::fabs(std::remainder(h - current - kPi, 2 * kPi)) > 0.1f;
-        };
-        Node2D* player = vehicle.nearest_opponent();
-        Vec2 to = player ? player->position - vehicle.position : Vec2{};
-        bool near_player = player && to.length() < chase_range_;
-        if (near_player && next_random() % 2 == 0) {
-            real_t best = -2;
-            for (real_t h : options) {
-                if (!allowed(h)) continue;
-                real_t score = direction(h).dot(to.normalized());
-                if (score > best) {
-                    best = score;
-                    target_heading_ = h;
-                }
-            }
-            return;
-        }
-        for (int tries = 0; tries < 8; ++tries) {
-            real_t h = options[next_random() % 4];
-            if (allowed(h)) {
-                target_heading_ = h;
-                return;
-            }
-        }
-    }
-
-    uint32_t rng_ = 1;
-    bool seeded_ = false;
-    real_t chase_range_ = 260;
-    real_t fire_range_ = 260;
-    real_t target_heading_ = 0;
-    double decide_time_ = 0;
 };
 
 // A participant in the match, human or bot, lasting while it has something
@@ -807,7 +664,6 @@ void register_vehicle_combat_types(NodeRegistry& registry) {
     registry.add<Enemy>("Enemy");
     registry.add<Player>("Player");
     registry.add<HumanController>("HumanController");
-    registry.add<BotController>("BotController");
 }
 
 }  // namespace pocket
