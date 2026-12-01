@@ -76,6 +76,9 @@ is; history belongs in Git.
   needs neither.
 - **Art:** code-rendered, hand-drawn, or mixed.
 - **Public or private:** private for now.
+- **Product line short name** for the 2D combined-arms domain. Ideas so
+  far: Sandtable, Muster, Theatre, Kriegsspiel; avoid names echoing
+  existing titles (Battle-, -front, -field, -zone).
 - **Game manifest format** (product line direction): a `[game]` section in
   `.scene` syntax, or a separate file.
 - **Choosing the game:** one executable per game (each its own handheld
@@ -313,6 +316,15 @@ features are the **platform**, and each game (**Town Sweep**, later
 uses and sets their parameters. Variability is introduced **a bit at a
 time**, only when a game needs it; nothing is extracted ahead of need.
 
+**Domain: 2D combined-arms games** (decided 2026-12-01). Teams of units
+(soldiers or characters, vehicles, aircraft) fight over terrain with
+roads and buildings, with scores and a win condition; seen top-down or
+side-on. Town Sweep, Command Seat and Battle victory belong to it; Leaf
+Leap may use the engine without being part of the family. The user has
+worked on games at the centre of this genre, so the commonality analysis
+comes from them (a brain dump is planned); the model below is a first
+draft until then. A short name for the product line is open.
+
 **Layers (target):**
 
 - `src/engine/`: the core; knows no game.
@@ -336,12 +348,20 @@ Game
 │   ├── Navigation (shared):     A* over tile costs, roads cheapest
 │   ├── Elevation (optional):    heightmap: slopes, line of sight
 │   └── FogOfWar (optional)
-├── Units:                       Vehicles, Turrets, Combat (health, bullets)
+├── Teams (shared):              every unit and building has a team;
+│                                damage, targeting and colours follow it
+├── Units:                       kind: Soldier | Vehicle | Aircraft;
+│   │                            Turrets, Combat (health, bullets)
 │   └── AI (alternative):        RoamRoads | MoveToOrders
-├── Rules (optional, or):        Score | Lives | Health | Waves | Economy
+├── Buildings (optional):        static; Destructible | Capturable |
+│                                ProducesUnits (optional, or)
+├── Rules (optional, or):        Score (per team) | Lives | Health |
+│                                Waves | Economy
+├── WinCondition (alternative):  WavesCleared | BaseDestroyed |
+│                                ScoreReached | TimeLimit | Survive
 └── UI:                          Hud | Banner | Radar (optional)
 Constraints: Handheld ⇒ Gamepad; PointSelect ⇒ Pointer ∨ VirtualCursor;
-             Waves ⇒ WinCondition; Hud needs ≥1 Rules feature;
+             Waves ⇒ WavesCleared; Hud needs ≥1 Rules feature;
              cross-device replay ⇒ fixed-point real_t
 ```
 
@@ -355,7 +375,24 @@ town is flat terrain where everything off-road is impassable.
 | Terrain | flat: road, building, plaza | road, grass, rough, water…; Elevation on |
 | AI | RoamRoads | MoveToOrders via Navigation |
 | Rules | Score, Lives, Health, Waves | Economy (harvest, build), bases |
+| Win | WavesCleared | BaseDestroyed |
 | Extra | — | FogOfWar, Radar |
+
+**Commonality analysis** (first pass, from the current code). Adding
+Command Seat gives two applications, enough to draw the line between
+domain and application. Anything in two minds stays in its own game
+until a second game needs it.
+
+| Domain (both games) | Town Sweep only | Command Seat only |
+|---|---|---|
+| `Vehicle` (heading, sprite columns, drives the way it faces) | `Waves` / `Wave` / `Spawn` timing | Point-and-select orders |
+| Turrets, `Bullet`, `Explosion`, health, damage | Road-roaming AI | Follow camera with limits |
+| Teams | Fixed camera setup | Navigation on and off roads |
+| Terrain with a road layer | "TOWN CLEAR" rules and banner | Radar, fog of war, economy (later) |
+| Instancing unit scenes, score, win conditions | | |
+
+Undecided: navigation (Town Sweep could roam with it) and spawning
+(Command Seat's factories produce units, close to `Spawn`).
 
 **Steps, one at a time** (each keeps the headless tests passing; pinned
 results may move only with a reason):
@@ -363,16 +400,27 @@ results may move only with a reason):
 1. Split `GameState` into feature nodes (score, lives, health, waves,
    win/lose) that the HUD finds by group, so a scene's features are the
    nodes it contains.
-2. Terrain for Town Sweep: replace `Streets` and the `Block` grid with a
-   terrain tile map and road layer; move the enemies' road-roaming onto
-   the road graph. Town Sweep should play the same.
-3. Move the top-down scene into `games/town_sweep/` with a manifest, and
-   register only the types its features need (the loader then rejects
-   anything else).
-4. Give feature types a declared parameter list, used for validation and
+2. Teams: replace the fixed player and enemy collision layers with team
+   membership (damage and targeting by team). Town Sweep is two teams and
+   should play the same.
+3. Split domain from application: `games/town_sweep/` (the top-down
+   scene, its units and a manifest; register only the types its
+   features need, so the loader rejects anything else) and
+   `src/features/` (only what the table calls shared: vehicles, turrets,
+   combat, teams). Town Sweep plays the same; the headless tests show it.
+4. Command Seat, first slice, kept small so it tests the split rather
+   than building a strategy game: a following camera, a few of the
+   player's tanks, select one and point to move (pen, touch or mouse)
+   along roads, an enemy group using the shared combat, and a win by
+   destroying an enemy building. Built only from shared features plus
+   its own; any feature it has to fork or work around shows a boundary
+   in the wrong place. This step brings terrain, roads and navigation
+   into the domain.
+5. Terrain and roads for both games: Town Sweep's `Streets` and `Block`
+   grid become terrain tiles and a road layer, and its road-roaming
+   moves onto the road graph. Town Sweep should play the same.
+6. Give feature types a declared parameter list, used for validation and
    docs.
-5. When Command Seat starts: compare the two games for real, then move
-   what both use (vehicles, combat, terrain) into `src/features/`.
 
 Open questions for this direction are listed under "Open" above.
 
