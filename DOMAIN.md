@@ -65,12 +65,20 @@ in two minds stays in its own game until a second game needs it.
 | Domain (both games) | Town Sweep only | Command Seat only |
 |---|---|---|
 | `Vehicle` (heading, sprite columns, drives the way it faces) | `Waves` / `Wave` / `Spawn` timing | Point-and-select orders |
-| Turrets, `Bullet`, `Explosion`, health, damage | Road-roaming AI | Follow camera with limits |
-| Teams | Fixed camera setup | Navigation on and off roads |
+| Turrets, `Bullet`, `Explosion`, health, damage | Road-roaming choice of destination | Follow camera with limits |
+| Teams | Fixed camera setup | Off-road movement costs |
 | Terrain with a road layer | "TOWN CLEAR" text (now a `Match` property) | Radar, fog of war, economy (later) |
 | `Match`, `Score`, `Lives`, win conditions, instancing unit scenes | | |
+| Path planning and path following (bots) | | |
 
-Undecided: navigation (Town Sweep could roam with it) and spawning
+**Path planning and path following are domain** (steered by the user,
+2026-12-01): every bot moves by planning a path and following it, so
+both live in the shared platform. What differs per game is the graph and
+costs it plans over, and how a bot chooses where to go (Town Sweep's bots
+pick road junctions; Command Seat's follow orders), not how it gets
+there. See "Navigation" below.
+
+Undecided: spawning
 (Command Seat's factories produce units, close to `Spawn`).
 
 ## HUD and on-screen text
@@ -179,6 +187,33 @@ In Town Sweep the attacking buggies and tanks become bot players in
 vehicles with no respawn, and the player's tank is a human player whose
 soldier never leaves it.
 
+## Navigation
+
+**Path planning** (finding a route) and **path following** (driving or
+walking it) are shared by every game and every bot.
+
+- **Planning:** a search such as A* over a graph built from the terrain:
+  the tile grid with movement costs per tile type, the road graph, or
+  both (roads as cheap edges). Results are a list of waypoints.
+- **Following:** a controller-side behaviour that turns waypoints into
+  the same per-tick commands a human produces (turn, drive): steer
+  towards the next waypoint, slow for corners, arrive and stop, and
+  re-plan when blocked. Because it outputs commands, a bot drives the
+  same vehicle body a human does (see "Players, soldiers and vehicles").
+- **Above it, per game:** deciding *where* to go. Town Sweep's bots pick
+  junctions and chase the player within range; Command Seat's bots go
+  where the commander orders.
+
+**Variation points:**
+
+| Variation | Options | Town Sweep | Command Seat |
+|---|---|---|---|
+| Graph | road graph / tile grid / both | road graph | tile grid with cheap roads |
+| Costs | per tile type, per unit kind (soldier vs vehicle) | roads only (off-road impassable) | per tile type and unit kind |
+| Vehicle movement | turn-then-drive (tanks) / free (soldiers) | turn-then-drive | both |
+| Avoidance | none / avoid other units / formations | avoid other units | avoid; formations later |
+| Re-planning | on block / on timer / when the goal moves | on block | on block and when the goal moves |
+
 ## Feature model (first draft)
 
 ```
@@ -191,7 +226,8 @@ Game
 ├── World
 │   ├── Terrain (shared):        tile types (passable, move cost, look)
 │   ├── Roads (shared):          road layer + road graph
-│   ├── Navigation (shared):     A* over tile costs, roads cheapest
+│   ├── Navigation (shared):     path planning (A*) over tile costs and/or
+│   │                            the road graph; path following to commands
 │   ├── Elevation (optional):    heightmap: slopes, line of sight
 │   └── FogOfWar (optional)
 ├── Teams (shared):              every unit and building has a team;
@@ -209,7 +245,8 @@ Game
 │   ├── EnterExit (optional):    requires SoldiersOnFoot
 │   ├── OccupantsOnDestroy (alternative): Die | Eject
 │   ├── DamageAttribution (shared): hits record attacker, team, cause
-│   └── AI (alternative, for Bot controllers): RoamRoads | MoveToOrders
+│   └── AI (for Bot controllers): plan and follow paths (shared);
+│                                choosing goals (alternative): RoamRoads | MoveToOrders
 ├── Buildings (optional):        static; Destructible | Capturable |
 │                                ProducesUnits (optional, or)
 ├── Events (shared):             unit_destroyed(victim, attacker, cause)

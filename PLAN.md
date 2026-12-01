@@ -372,7 +372,8 @@ results may move only with a reason):
    along roads, an enemy group using the shared combat, and a win by
    destroying an enemy building. Built only from shared features plus
    its own; any feature it has to fork or work around shows a boundary
-   in the wrong place. This step brings terrain, roads and navigation
+   in the wrong place. This step brings terrain, roads and path planning
+   and following (domain features per DOMAIN.md, "Navigation")
    into the domain.
 6. Terrain and roads for both games: Town Sweep's `Streets` and `Block`
    grid become terrain tiles and a road layer, and its road-roaming
