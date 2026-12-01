@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -10,6 +11,9 @@
 #include "engine/physics/physics_space_2d.h"
 
 namespace pocket {
+
+class NodeRegistry;
+struct SceneError;
 
 // Owns the root node and runs the main loop's two clocks, as in Godot:
 //
@@ -77,6 +81,33 @@ public:
     std::vector<Node*> get_nodes_in_group(std::string_view group) const;
 
     void quit() { quitting_ = true; }
+
+    // --- Scenes ---
+    // Where "res://" paths point (the folder the game's scenes and assets
+    // are in), and the node types scene files may use. Set both before
+    // loading scenes.
+    std::string res_root = ".";
+    const NodeRegistry* registry = nullptr;
+
+    // "res://x" -> res_root + "/x"; other paths are returned as they are.
+    std::string resolve_path(std::string_view path) const;
+
+    // Builds a new copy of a scene file's nodes (Godot's
+    // load(path).instantiate()); the caller adds it to the tree. Files are
+    // read once and cached. Returns nullptr and fills `error` on failure.
+    std::unique_ptr<Node> instantiate(std::string_view path, SceneError* error);
+
+    // The current scene: a child of the root, replaced by these calls.
+    Node* get_current_scene() const { return current_scene_; }
+    // Loads a scene file and makes it the current scene right away.
+    // Returns false (keeping the old scene) and fills `error` on failure.
+    bool change_scene_now(std::string_view path, SceneError* error);
+    // As above, but at the end of the current frame, so it is safe from
+    // inside callbacks (Godot's change_scene_to_file). Failures are
+    // printed and the old scene stays.
+    void change_scene_to_file(std::string_view path);
+    // Loads the current scene's file again, from the start.
+    void reload_current_scene() { change_scene_to_file(current_scene_path_); }
     bool is_quitting() const { return quitting_; }
 
 private:
@@ -86,11 +117,20 @@ private:
     void queue_delete(Node* node);
     void unqueue_delete(Node* node);
     void flush_deletes();
+    void apply_pending_scene();
     void draw_collision_shapes(Canvas& canvas, const Transform2D& world) const;
 
     // Declared before root_ so it outlives the nodes that unregister.
     PhysicsSpace2D physics_space_;
     std::unique_ptr<Node> root_;
+    Node* current_scene_ = nullptr;
+    std::string current_scene_path_;
+    std::string pending_scene_path_;
+    struct CachedFile {
+        std::string path;
+        std::string text;
+    };
+    std::vector<CachedFile> file_cache_;
     Input input_;
     Camera2D* current_camera_ = nullptr;
     std::vector<Node*> delete_queue_;

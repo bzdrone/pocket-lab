@@ -290,6 +290,7 @@ protected:
 
     void _physics_process(double delta) override {
         const real_t dt = static_cast<real_t>(delta);
+        if (const GameState* state = find_game_state(get_tree()); state && !state->is_playing()) return;
         safe_time_ = std::max(0.0, safe_time_ - delta);
         cooldown_ = std::max(0.0, cooldown_ - delta);
         SceneTree* tree = get_tree();
@@ -344,12 +345,15 @@ private:
 // towards the player; otherwise at random. Its turret turns towards the
 // player and fires when lined up and within fire_range. It collides with
 // walls and other enemies but passes through the player; a child Area2D
-// named "Hitbox" damages the player on contact. Destroyed, it scores,
-// explodes, and comes back where it started after a few seconds.
+// named "Hitbox" damages the player on contact. It is in the "enemies"
+// group (waves wait for that group to empty). Destroyed, it scores and
+// explodes; then it's removed, or with respawn_seconds set, comes back
+// where it started after that long.
 //
-// Properties (besides Vehicle's): seed (repeatable choices), chase_range,
+// Properties (besides Vehicle's): seed (repeatable choices; derived from
+// the start position if not given), chase_range,
 // fire_range, reload, turret_turn_speed, score, shell_damage,
-// contact_damage.
+// contact_damage, respawn_seconds.
 class Enemy : public Vehicle {
 public:
     Enemy() : Vehicle("Enemy") {
@@ -365,9 +369,13 @@ public:
         start_flash();
         if (health > 0) return;
         dead_ = true;
-        respawn_time_ = kRespawnSeconds;
         if (GameState* state = find_game_state(get_tree())) state->score += score_;
         get_parent()->add_child<Explosion>(position, 24.0f);
+        if (respawn_seconds_ <= 0) {
+            queue_free();
+            return;
+        }
+        respawn_time_ = respawn_seconds_;
         visible = false;
         set_active(false);
     }
@@ -375,6 +383,13 @@ public:
 protected:
     void _ready() override {
         Vehicle::_ready();
+        add_to_group("enemies");
+        if (!seeded_) {
+            // No seed given: derive one from where it starts, so units from
+            // the same scene file still choose differently.
+            rng_ = static_cast<uint32_t>(position.x * 73.0f) * 2654435761u ^
+                   static_cast<uint32_t>(position.y * 31.0f) * 40503u;
+        }
         target_heading_ = heading;
         start_position_ = position;
         start_heading_ = heading;
@@ -388,7 +403,7 @@ protected:
     }
 
     bool _set(std::string_view key, const Value& value) override {
-        if (key == "seed") return value.get(&rng_);
+        if (key == "seed") return seeded_ = value.get(&rng_);
         if (key == "chase_range") return value.get(&chase_range_);
         if (key == "fire_range") return value.get(&fire_range_);
         if (key == "reload") return value.get(&reload_);
@@ -396,11 +411,13 @@ protected:
         if (key == "score") return value.get(&score_);
         if (key == "shell_damage") return value.get(&shell_damage_);
         if (key == "contact_damage") return value.get(&contact_damage_);
+        if (key == "respawn_seconds") return value.get(&respawn_seconds_);
         return Vehicle::_set(key, value);
     }
 
     void _physics_process(double delta) override {
         const real_t dt = static_cast<real_t>(delta);
+        if (const GameState* state = find_game_state(get_tree()); state && !state->is_playing()) return;
         if (dead_) {
             respawn_time_ -= delta;
             if (respawn_time_ <= 0) respawn();
@@ -428,8 +445,6 @@ protected:
     }
 
 private:
-    static constexpr double kRespawnSeconds = 4;
-
     void respawn() {
         dead_ = false;
         position = start_position_;
@@ -499,6 +514,7 @@ private:
     }
 
     uint32_t rng_ = 1;
+    bool seeded_ = false;
     real_t chase_range_ = 260;
     real_t fire_range_ = 260;
     double reload_ = 2;
@@ -511,6 +527,7 @@ private:
     double cooldown_ = 0;
     bool dead_ = false;
     double respawn_time_ = 0;
+    double respawn_seconds_ = 0;
     Vec2 start_position_{};
     real_t start_heading_ = 0;
 };

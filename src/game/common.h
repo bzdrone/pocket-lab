@@ -4,6 +4,7 @@
 // files in register_game_types().
 
 #include <string>
+#include <vector>
 
 #include "engine/canvas.h"
 #include "engine/physics/area_2d.h"
@@ -37,11 +38,29 @@ private:
     Vec2 gravity_{};
 };
 
-// Score and lives. Joins the "game_state" group, so pickups, players and
-// the HUD can find it. Properties: lives.
+// Score, lives, waves and whether the game is still on. Joins the
+// "game_state" group, so pickups, players, waves and the HUD can find it.
+// Once the game is won or lost, the action stops (players and enemies
+// check is_playing()), and after a moment R, Enter or a tap starts the
+// scene again. Properties: lives.
 class GameState : public Node {
 public:
+    enum class Phase { Playing, Won, Lost };
+
     GameState() : Node("GameState") {}
+
+    Phase phase = Phase::Playing;
+    bool is_playing() const { return phase == Phase::Playing; }
+    void win() { end(Phase::Won); }
+
+    // Waves, for the HUD (0 waves: the scene has none).
+    int wave = 0;
+    int wave_count = 0;
+
+    // A large message across the screen for `seconds` (negative: until
+    // the scene restarts).
+    void announce(std::string text, double seconds);
+    const std::string& banner() const { return banner_; }
 
     int score = 0;
     int lives = 3;
@@ -51,12 +70,21 @@ public:
     int health = 0;
     int max_health = 0;
 
-    // Takes a life; on the last one, starts the game again.
+    // Takes a life; losing the last one loses the game.
     void lose_life();
 
 protected:
     void _ready() override { add_to_group("game_state"); }
+    void _physics_process(double delta) override;
     bool _set(std::string_view key, const Value& value) override;
+
+private:
+    void end(Phase result);
+
+    std::string banner_;
+    double banner_time_ = 0;
+    double ended_time_ = 0;
+    bool pointer_was_down_ = true;
 };
 
 // The scene's GameState, or nullptr if it has none.
@@ -128,6 +156,53 @@ protected:
 
 private:
     std::string hint_;
+};
+
+// Waves of enemies, as Wave children each holding Spawn children. A wave
+// starts once the one before is cleared (no node in the "enemies" group
+// is left), after `gap` seconds; clearing the last wave wins the game.
+// Properties: first_delay, gap (seconds).
+class Waves : public Node {
+public:
+    Waves() : Node("Waves") {}
+
+protected:
+    void _ready() override;
+    void _physics_process(double delta) override;
+    bool _set(std::string_view key, const Value& value) override;
+
+private:
+    void start_wave(int index);
+
+    std::vector<Node*> waves_;
+    int current_ = -1;
+    double timer_ = 0;
+    double first_delay_ = 1.5;
+    double gap_ = 2;
+    double wave_time_ = 0;
+    bool spawning_ = false;
+};
+
+// One wave: its Spawn children. Has no properties of its own.
+class Wave : public Node {
+public:
+    Wave() : Node("Wave") { add_to_group("wave"); }
+};
+
+// Where and when a wave brings in a unit: `scene` (a unit scene file) is
+// instanced at this node's position after `delay` seconds from the
+// wave's start, facing `heading_degrees`. A warning marker shows there
+// first. Properties: scene, delay, heading_degrees.
+class Spawn : public Node2D {
+public:
+    Spawn() : Node2D("Spawn") { add_to_group("spawn"); }
+
+    std::string scene;
+    double delay = 0;
+    real_t heading_degrees = 0;
+
+protected:
+    bool _set(std::string_view key, const Value& value) override;
 };
 
 // F1 toggles the collision-shape view in every scene.

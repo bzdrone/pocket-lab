@@ -7,6 +7,11 @@
 #include "engine/canvas.h"
 #include "engine/physics/collision_object_2d.h"
 #include "engine/physics/collision_shape_2d.h"
+#include "engine/scene_file.h"
+
+#include <cstdio>
+#include <fstream>
+#include <iterator>
 
 namespace pocket {
 
@@ -70,6 +75,7 @@ int SceneTree::advance(double elapsed) {
 
     root_->propagate_process(elapsed);
     flush_deletes();
+    apply_pending_scene();
     ++frame_;
     return steps;
 }
@@ -154,6 +160,56 @@ void SceneTree::queue_delete(Node* node) { delete_queue_.push_back(node); }
 void SceneTree::unqueue_delete(Node* node) {
     delete_queue_.erase(std::remove(delete_queue_.begin(), delete_queue_.end(), node),
                         delete_queue_.end());
+}
+
+std::string SceneTree::resolve_path(std::string_view path) const {
+    if (path.rfind("res://", 0) == 0) return res_root + "/" + std::string(path.substr(6));
+    return std::string(path);
+}
+
+std::unique_ptr<Node> SceneTree::instantiate(std::string_view path, SceneError* error) {
+    std::string file = resolve_path(path);
+    if (!registry) {
+        if (error) *error = {file, 0, "no node registry set on the scene tree"};
+        return nullptr;
+    }
+    const std::string* text = nullptr;
+    for (const auto& cached : file_cache_) {
+        if (cached.path == file) text = &cached.text;
+    }
+    if (!text) {
+        std::ifstream in(file, std::ios::binary);
+        if (!in) {
+            if (error) *error = {file, 0, "cannot open the file"};
+            return nullptr;
+        }
+        file_cache_.push_back({file, std::string((std::istreambuf_iterator<char>(in)),
+                                                 std::istreambuf_iterator<char>())});
+        text = &file_cache_.back().text;
+    }
+    return load_scene(*text, *registry, file, error);
+}
+
+bool SceneTree::change_scene_now(std::string_view path, SceneError* error) {
+    std::unique_ptr<Node> scene = instantiate(path, error);
+    if (!scene) return false;
+    if (current_scene_) {
+        std::unique_ptr<Node> old = root_->remove_child(current_scene_);
+        // `old` is destroyed here, with everything in it.
+    }
+    current_scene_path_ = std::string(path);
+    current_scene_ = root_->add_child(std::move(scene));
+    return true;
+}
+
+void SceneTree::change_scene_to_file(std::string_view path) { pending_scene_path_ = std::string(path); }
+
+void SceneTree::apply_pending_scene() {
+    if (pending_scene_path_.empty()) return;
+    std::string path = std::move(pending_scene_path_);
+    pending_scene_path_.clear();
+    SceneError error;
+    if (!change_scene_now(path, &error)) std::fprintf(stderr, "%s\n", error.to_string().c_str());
 }
 
 void SceneTree::flush_deletes() {

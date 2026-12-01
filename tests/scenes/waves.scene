@@ -1,0 +1,54 @@
+; Test scene for waves and winning: buggies arrive in a corridor only a
+; little wider than they are, so they stay on the firing line of a player
+; tank just past its end, holding fire (run with --fire). Its bullets
+; reach the whole corridor. Two waves of one buggy each; clearing both
+; wins.
+
+[scene format=1]
+
+[node name="WavesTest" type="Level"]
+
+[node name="GameState" type="GameState" parent="."]
+
+[node name="North" type="Block" parent="."]
+position = Vector2(150, 208)
+size = Vector2(300, 16)
+
+[node name="South" type="Block" parent="."]
+position = Vector2(150, 272)
+size = Vector2(300, 16)
+
+[node name="West" type="Block" parent="."]
+position = Vector2(-8, 240)
+size = Vector2(16, 64)
+
+[node name="Waves" type="Waves" parent="."]
+first_delay = 0.5
+gap = 0.5
+
+[node name="Wave1" type="Wave" parent="Waves"]
+
+[node name="Spawn1" type="Spawn" parent="Waves/Wave1"]
+scene = "res://scenes/units/buggy.scene"
+position = Vector2(60, 240)
+heading_degrees = 0
+
+[node name="Wave2" type="Wave" parent="Waves"]
+
+[node name="Spawn1" type="Spawn" parent="Waves/Wave2"]
+scene = "res://scenes/units/buggy.scene"
+position = Vector2(60, 240)
+heading_degrees = 0
+
+[node name="Player" type="Tank" parent="."]
+position = Vector2(340, 240)
+heading_degrees = 180
+max_health = 100
+reload = 0.34
+
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Player"]
+shape = Circle(18)
+
+[node name="HudLayer" type="CanvasLayer" parent="."]
+
+[node name="Hud" type="Hud" parent="HudLayer"]

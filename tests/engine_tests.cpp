@@ -680,6 +680,58 @@ modulate = Color8(255, 255, 255, 128)
     check_scene_error("[node name=\"S\" type=\"Sprite2D\"]\nhframes = 0", 2, "hframes");
 }
 
+// --- Instancing and changing scenes ---------------------------------------
+
+void write_file(const char* path, const char* text) {
+    FILE* f = std::fopen(path, "wb");
+    if (!f) return;
+    std::fputs(text, f);
+    std::fclose(f);
+}
+
+void test_instancing_and_changing_scenes() {
+    // Written beside the test binary (CTest runs it in the build folder).
+    write_file("test_unit.scene", "[node name=\"Unit\" type=\"Node2D\"]\nposition = Vector2(5, 6)\n");
+    write_file("test_level.scene", "[node name=\"Level\" type=\"Node\"]\n[node name=\"A\" type=\"Node2D\" parent=\".\"]\n");
+
+    NodeRegistry registry;
+    register_engine_types(registry);
+    SceneTree tree;
+    tree.registry = &registry;
+    tree.res_root = ".";
+    CHECK(tree.resolve_path("res://x/y.png") == "./x/y.png");
+    CHECK(tree.resolve_path("other.png") == "other.png");
+
+    // Each instance is a fresh copy.
+    SceneError error;
+    auto a = tree.instantiate("res://test_unit.scene", &error);
+    auto b = tree.instantiate("res://test_unit.scene", &error);
+    CHECK(a && b && a.get() != b.get());
+    if (a) CHECK(near(a->as_node2d()->position.y, 6));
+    CHECK(tree.instantiate("res://missing.scene", &error) == nullptr);
+    CHECK(error.message.find("cannot open") != std::string::npos);
+
+    // change_scene_now replaces the current scene; reload is deferred to
+    // the end of the frame and starts it fresh.
+    CHECK(tree.change_scene_now("res://test_level.scene", &error));
+    Node* first = tree.get_current_scene();
+    CHECK(first && first->get_name() == "Level" && first->is_inside_tree());
+    first->add_child<Node>("Extra");
+    CHECK(first->get_child_count() == 2);
+    tree.reload_current_scene();
+    CHECK(tree.get_current_scene() == first);  // not yet
+    tree.advance(1.0 / 60.0);
+    Node* second = tree.get_current_scene();
+    CHECK(second && second->get_child_count() == 1);
+    CHECK(tree.get_root()->get_child_count() == 1);  // the old scene is gone
+
+    // A failed change keeps the old scene.
+    CHECK(!tree.change_scene_now("res://missing.scene", &error));
+    CHECK(tree.get_current_scene() == second);
+    std::remove("test_unit.scene");
+    std::remove("test_level.scene");
+}
+
 void test_headless_run() {
     Log log;  // outlives the tree, which logs exits when destroyed
     SceneTree tree;
@@ -718,6 +770,7 @@ int main() {
     test_scene_errors();
     test_sprite_frames();
     test_sprite_from_scene();
+    test_instancing_and_changing_scenes();
     if (g_failures == 0) {
         std::printf("all engine tests passed\n");
         return 0;

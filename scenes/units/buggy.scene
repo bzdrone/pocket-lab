@@ -1,0 +1,34 @@
+; Buggy, instanced by waves (see scenes/topdown.scene). Sprites
+; from the Town sweep sheet; see assets/sprites/README.md.
+
+[scene format=1]
+
+[node name="Buggy" type="Enemy"]
+speed = 100
+max_health = 2
+score = 100
+fire_range = 240
+reload = 1.4
+turret_turn_speed = 5
+
+[node name="CollisionShape2D" type="CollisionShape2D" parent="."]
+shape = Circle(12)
+
+[node name="Hull" type="Sprite2D" parent="."]
+texture = "res://assets/sprites/town-sweep-units-48.png"
+hframes = 16
+vframes = 7
+frame = 64
+
+[node name="Turret" type="Sprite2D" parent="."]
+texture = "res://assets/sprites/town-sweep-units-48.png"
+hframes = 16
+vframes = 7
+frame = 80
+
+[node name="Hitbox" type="Area2D" parent="."]
+collision_layer = 0
+collision_mask = 2
+
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Hitbox"]
+shape = Circle(11)

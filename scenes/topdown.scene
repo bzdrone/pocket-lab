@@ -135,141 +135,93 @@ hframes = 16
 vframes = 7
 frame = 16
 
-; Enemies: tanks use sheet rows 2 (hull) and 3 (turret), buggies rows 4
-; (body) and 5 (gun). They drive the roads, aim their turrets at the
-; player and fire; contact also hurts. Health, score and fire settings
-; follow Town sweep's.
-[node name="EnemyTank1" type="Enemy" parent="."]
-position = Vector2(200, 32)
+; Enemies arrive in waves, from the left, right and top roads. A wave
+; starts once the last one is cleared; clearing the last wins. Each
+; Spawn instances a unit scene after `delay` seconds from its wave's
+; start, with a warning marker first.
+[node name="Waves" type="Waves" parent="."]
+first_delay = 1.5
+gap = 2
+
+[node name="Wave1" type="Wave" parent="Waves"]
+
+[node name="Spawn1" type="Spawn" parent="Waves/Wave1"]
+scene = "res://scenes/units/buggy.scene"
+position = Vector2(40, 170)
 heading_degrees = 0
-speed = 80
-seed = 11
-max_health = 4
-score = 250
-fire_range = 300
-reload = 2.1
-turret_turn_speed = 2.2
+delay = 0.0
 
-[node name="CollisionShape2D" type="CollisionShape2D" parent="EnemyTank1"]
-shape = Circle(18)
-
-[node name="Hull" type="Sprite2D" parent="EnemyTank1"]
-texture = "res://assets/sprites/town-sweep-units-48.png"
-hframes = 16
-vframes = 7
-frame = 32
-
-[node name="Turret" type="Sprite2D" parent="EnemyTank1"]
-texture = "res://assets/sprites/town-sweep-units-48.png"
-hframes = 16
-vframes = 7
-frame = 48
-
-[node name="Hitbox" type="Area2D" parent="EnemyTank1"]
-collision_layer = 0
-collision_mask = 2
-
-[node name="CollisionShape2D" type="CollisionShape2D" parent="EnemyTank1/Hitbox"]
-shape = Circle(16)
-
-[node name="EnemyTank2" type="Enemy" parent="."]
+[node name="Spawn2" type="Spawn" parent="Waves/Wave1"]
+scene = "res://scenes/units/buggy.scene"
 position = Vector2(680, 310)
-heading_degrees = 90
-speed = 80
-seed = 23
-max_health = 4
-score = 250
-fire_range = 300
-reload = 2.1
-turret_turn_speed = 2.2
-
-[node name="CollisionShape2D" type="CollisionShape2D" parent="EnemyTank2"]
-shape = Circle(18)
-
-[node name="Hull" type="Sprite2D" parent="EnemyTank2"]
-texture = "res://assets/sprites/town-sweep-units-48.png"
-hframes = 16
-vframes = 7
-frame = 32
-
-[node name="Turret" type="Sprite2D" parent="EnemyTank2"]
-texture = "res://assets/sprites/town-sweep-units-48.png"
-hframes = 16
-vframes = 7
-frame = 48
-
-[node name="Hitbox" type="Area2D" parent="EnemyTank2"]
-collision_layer = 0
-collision_mask = 2
-
-[node name="CollisionShape2D" type="CollisionShape2D" parent="EnemyTank2/Hitbox"]
-shape = Circle(16)
-
-[node name="Buggy1" type="Enemy" parent="."]
-position = Vector2(520, 170)
 heading_degrees = 180
-speed = 100
-seed = 37
-max_health = 2
-score = 100
-fire_range = 240
-reload = 1.4
-turret_turn_speed = 5
+delay = 1.5
 
-[node name="CollisionShape2D" type="CollisionShape2D" parent="Buggy1"]
-shape = Circle(12)
+[node name="Wave2" type="Wave" parent="Waves"]
 
-[node name="Hull" type="Sprite2D" parent="Buggy1"]
-texture = "res://assets/sprites/town-sweep-units-48.png"
-hframes = 16
-vframes = 7
-frame = 64
+[node name="Spawn1" type="Spawn" parent="Waves/Wave2"]
+scene = "res://scenes/units/buggy.scene"
+position = Vector2(200, 32)
+heading_degrees = 90
+delay = 0.0
 
-[node name="Turret" type="Sprite2D" parent="Buggy1"]
-texture = "res://assets/sprites/town-sweep-units-48.png"
-hframes = 16
-vframes = 7
-frame = 80
+[node name="Spawn2" type="Spawn" parent="Waves/Wave2"]
+scene = "res://scenes/units/enemy_tank.scene"
+position = Vector2(520, 32)
+heading_degrees = 90
+delay = 1.0
 
-[node name="Hitbox" type="Area2D" parent="Buggy1"]
-collision_layer = 0
-collision_mask = 2
+[node name="Spawn3" type="Spawn" parent="Waves/Wave2"]
+scene = "res://scenes/units/buggy.scene"
+position = Vector2(360, 32)
+heading_degrees = 90
+delay = 2.0
 
-[node name="CollisionShape2D" type="CollisionShape2D" parent="Buggy1/Hitbox"]
-shape = Circle(11)
+[node name="Wave3" type="Wave" parent="Waves"]
 
-[node name="Buggy2" type="Enemy" parent="."]
+[node name="Spawn1" type="Spawn" parent="Waves/Wave3"]
+scene = "res://scenes/units/enemy_tank.scene"
 position = Vector2(40, 310)
-heading_degrees = -90
-speed = 100
-seed = 53
-max_health = 2
-score = 100
-fire_range = 240
-reload = 1.4
-turret_turn_speed = 5
+heading_degrees = 0
+delay = 0.0
 
-[node name="CollisionShape2D" type="CollisionShape2D" parent="Buggy2"]
-shape = Circle(12)
+[node name="Spawn2" type="Spawn" parent="Waves/Wave3"]
+scene = "res://scenes/units/buggy.scene"
+position = Vector2(680, 170)
+heading_degrees = 180
+delay = 1.0
 
-[node name="Hull" type="Sprite2D" parent="Buggy2"]
-texture = "res://assets/sprites/town-sweep-units-48.png"
-hframes = 16
-vframes = 7
-frame = 64
+[node name="Spawn3" type="Spawn" parent="Waves/Wave3"]
+scene = "res://scenes/units/buggy.scene"
+position = Vector2(680, 32)
+heading_degrees = 90
+delay = 2.0
 
-[node name="Turret" type="Sprite2D" parent="Buggy2"]
-texture = "res://assets/sprites/town-sweep-units-48.png"
-hframes = 16
-vframes = 7
-frame = 80
+[node name="Wave4" type="Wave" parent="Waves"]
 
-[node name="Hitbox" type="Area2D" parent="Buggy2"]
-collision_layer = 0
-collision_mask = 2
+[node name="Spawn1" type="Spawn" parent="Waves/Wave4"]
+scene = "res://scenes/units/enemy_tank.scene"
+position = Vector2(200, 32)
+heading_degrees = 90
+delay = 0.0
 
-[node name="CollisionShape2D" type="CollisionShape2D" parent="Buggy2/Hitbox"]
-shape = Circle(11)
+[node name="Spawn2" type="Spawn" parent="Waves/Wave4"]
+scene = "res://scenes/units/enemy_tank.scene"
+position = Vector2(680, 170)
+heading_degrees = 180
+delay = 1.5
+
+[node name="Spawn3" type="Spawn" parent="Waves/Wave4"]
+scene = "res://scenes/units/buggy.scene"
+position = Vector2(40, 310)
+heading_degrees = 0
+delay = 3.0
+
+[node name="Spawn4" type="Spawn" parent="Waves/Wave4"]
+scene = "res://scenes/units/buggy.scene"
+position = Vector2(520, 32)
+heading_degrees = 90
+delay = 4.0
 
 [node name="HudLayer" type="CanvasLayer" parent="."]
 

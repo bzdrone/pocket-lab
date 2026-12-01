@@ -4,12 +4,13 @@
 //       open a window (SDL3 builds) on scenes/NAME.scene, next to the
 //       executable; "side" by default. NAME may also be a path to a
 //       .scene file.
-//   pocket_lab [--scene NAME] --screenshot FILE [--frames N]
+//   pocket_lab [--scene NAME] --screenshot FILE [--frames N] [--fire]
 //       open the window, save frame N (default 60) to FILE as a PNG, quit
+//       (--fire holds fire from the start)
 //   pocket_lab --headless [--scene NAME] [--frames N] [--fire]
-//       run without a window, with scripted input (walk right, jump;
-//       with --fire, also hold fire throughout); prints the player's
-//       position and the game state at the end
+//       run without a window, with scripted input: walk or drive right
+//       and jump, or with --fire, only hold fire throughout; prints the
+//       player's position and the game state at the end
 
 #include <cstdio>
 #include <cstdlib>
@@ -54,13 +55,16 @@ Node2D* find_player(SceneTree& tree) {
 
 int run_headless(SceneTree& tree, uint64_t frames, bool fire) {
     HeadlessPlatform platform(frames);
-    if (fire) platform.script_input(0, "fire", 1);
-    platform.script_input(0, "move_right", 1);
-    platform.script_input(0, "move_up", 1);
-    platform.script_input(30, "jump", 1);
-    platform.script_input(31, "jump", 0);
-    platform.script_input(90, "move_right", 0);
-    platform.script_input(90, "move_up", 0);
+    if (fire) {
+        platform.script_input(0, "fire", 1);
+    } else {
+        platform.script_input(0, "move_right", 1);
+        platform.script_input(0, "move_up", 1);
+        platform.script_input(30, "jump", 1);
+        platform.script_input(31, "jump", 0);
+        platform.script_input(90, "move_right", 0);
+        platform.script_input(90, "move_up", 0);
+    }
 
     run(platform, tree);
 
@@ -74,6 +78,11 @@ int run_headless(SceneTree& tree, uint64_t frames, bool fire) {
     if (const GameState* state = find_game_state(&tree)) {
         std::printf("; score %d, lives %d", state->score, state->lives);
         if (state->max_health > 0) std::printf(", health %d", state->health);
+        if (state->wave_count > 0) std::printf(", wave %d/%d", state->wave, state->wave_count);
+        const char* phase = state->phase == GameState::Phase::Won    ? "won"
+                            : state->phase == GameState::Phase::Lost ? "lost"
+                                                                     : "playing";
+        std::printf(", %s", phase);
     }
     std::printf("\n");
     return 0;
@@ -110,15 +119,15 @@ int main(int argc, char** argv) {
 
     NodeRegistry registry;
     register_game_types(registry);
+    SceneTree tree;
+    tree.registry = &registry;
+    tree.res_root = exe_dir(argv[0]);
+    tree.get_root()->add_child<DebugToggles>();
     SceneError error;
-    auto scene = load_scene_file(scene_path(scene_name, argv[0]), registry, &error);
-    if (!scene) {
+    if (!tree.change_scene_now(scene_path(scene_name, argv[0]), &error)) {
         std::fprintf(stderr, "%s\n", error.to_string().c_str());
         return 2;
     }
-    SceneTree tree;
-    tree.get_root()->add_child<DebugToggles>();
-    tree.get_root()->add_child(std::move(scene));
 
     if (headless) return run_headless(tree, frames, fire);
 
@@ -126,6 +135,8 @@ int main(int argc, char** argv) {
     Sdl3Platform platform;
     if (!platform.init("Pocket Lab", exe_dir(argv[0]))) return 1;
     if (!screenshot.empty()) platform.request_screenshot(screenshot, frames_given ? frames : 60);
+    // Held from the start; real key events can still change it.
+    if (fire) tree.input().press("fire");
     run(platform, tree);
 #endif
     return 0;

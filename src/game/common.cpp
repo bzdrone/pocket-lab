@@ -5,6 +5,7 @@
 #include <cstdio>
 
 #include "engine/scene_tree.h"
+#include "engine/scene_file.h"
 #include "engine/value.h"
 
 namespace pocket {
@@ -19,11 +20,41 @@ bool Level::_set(std::string_view key, const Value& value) {
 }
 
 void GameState::lose_life() {
+    if (!is_playing()) return;
     if (lives > 1) {
         --lives;
-    } else {
-        score = 0;
-        lives = starting_lives;
+        return;
+    }
+    lives = 0;
+    end(Phase::Lost);
+}
+
+void GameState::end(Phase result) {
+    if (!is_playing()) return;
+    phase = result;
+    ended_time_ = 0;
+    announce(result == Phase::Won ? "TOWN CLEAR" : "GAME OVER", -1);
+}
+
+void GameState::announce(std::string text, double seconds) {
+    banner_ = std::move(text);
+    banner_time_ = seconds;
+}
+
+void GameState::_physics_process(double delta) {
+    if (banner_time_ > 0) {
+        banner_time_ -= delta;
+        if (banner_time_ <= 0) banner_.clear();
+    }
+    const Input& input = get_tree()->input();
+    bool pointer_down = input.pointer().down;
+    bool tapped = pointer_down && !pointer_was_down_;
+    pointer_was_down_ = pointer_down;
+    if (is_playing()) return;
+    ended_time_ += delta;
+    // A moment's pause first, so a held key or a last shot doesn't skip it.
+    if (ended_time_ > 1.0 && (input.is_action_just_pressed("restart") || tapped)) {
+        get_tree()->reload_current_scene();
     }
 }
 
@@ -146,7 +177,28 @@ void Hud::_draw(Canvas& canvas) {
     char line[64];
     std::snprintf(line, sizeof line, "SCORE %04d  LIVES %d", state ? state->score : 0,
                   state ? state->lives : 0);
-    real_t width = get_tree()->viewport_size.x;
+    Vec2 screen = get_tree()->viewport_size;
+    real_t width = screen.x;
+    auto centred = [&](std::string_view text, real_t y, int scale, Color color) {
+        real_t w = 8 * static_cast<real_t>(scale) * static_cast<real_t>(text.size());
+        canvas.draw_text({(width - w) / 2, y}, text, color, scale);
+    };
+    if (state && !state->banner().empty()) {
+        canvas.fill_rect({0, screen.y / 2 - 44}, {width, 88}, Color{10, 12, 20, 170});
+        bool ended = !state->is_playing();
+        centred(state->banner(), screen.y / 2 - (ended ? 36 : 16), 4, Color{255, 230, 150, 255});
+        if (ended) {
+            std::snprintf(line, sizeof line, "SCORE %d", state->score);
+            centred(line, screen.y / 2 + 2, 2, Color{220, 230, 240, 255});
+            centred("R OR TAP TO PLAY AGAIN", screen.y / 2 + 22, 2, Color{150, 160, 180, 255});
+        }
+        std::snprintf(line, sizeof line, "SCORE %04d  LIVES %d", state->score, state->lives);
+    }
+    if (state && state->wave_count > 0) {
+        char wave[32];
+        std::snprintf(wave, sizeof wave, "WAVE %d/%d", state->wave, state->wave_count);
+        canvas.draw_text({500, 4}, wave, Color{180, 190, 210, 255}, 2);
+    }
     canvas.fill_rect({0, 0}, {width, 24}, Color{10, 12, 20, 160});
     canvas.draw_text({8, 4}, line, Color{255, 230, 150, 255}, 2);
     if (state && state->max_health > 0) {
@@ -157,8 +209,122 @@ void Hud::_draw(Canvas& canvas) {
         canvas.fill_rect({340, 7}, {140, 10}, Color{40, 44, 56, 255});
         canvas.fill_rect({340, 7}, {140 * fraction, 10}, fill);
     }
-    canvas.draw_text({width - 8 - 16 * static_cast<real_t>(hint_.size()), 4}, hint_,
-                     Color{130, 140, 160, 255}, 2);
+    canvas.draw_text({width - 8 - 8 * static_cast<real_t>(hint_.size()), 8}, hint_,
+                     Color{130, 140, 160, 255});
+}
+
+// --- Waves ---------------------------------------------------------------
+
+namespace {
+
+// Blinks where a unit is about to arrive, then brings it in.
+class SpawnMarker : public Node2D {
+public:
+    SpawnMarker(Vec2 at, std::string scene, real_t heading_degrees)
+        : Node2D("SpawnMarker"), scene_(std::move(scene)), heading_degrees_(heading_degrees) {
+        position = at;
+        add_to_group("enemies");  // the wave isn't clear while one is coming
+    }
+
+    static constexpr double kWarning = 0.9;
+
+protected:
+    void _physics_process(double delta) override {
+        age_ += delta;
+        if (age_ < kWarning || is_queued_for_deletion()) return;
+        SceneError error;
+        std::unique_ptr<Node> unit = get_tree()->instantiate(scene_, &error);
+        if (!unit) {
+            std::fprintf(stderr, "%s\n", error.to_string().c_str());
+        } else {
+            unit->set("position", Value::of(position));
+            unit->set("heading_degrees", Value::of(heading_degrees_));
+            get_parent()->add_child(std::move(unit));
+        }
+        queue_free();
+    }
+
+    void _draw(Canvas& canvas) override {
+        bool on = static_cast<int>(age_ * 8) % 2 == 0;
+        real_t r = 10 + 14 * static_cast<real_t>(age_ / kWarning);
+        canvas.stroke_circle({}, r, Color{255, 120, 80, static_cast<uint8_t>(on ? 230 : 90)});
+        canvas.stroke_circle({}, r * 0.6f, Color{255, 200, 120, static_cast<uint8_t>(on ? 160 : 60)});
+    }
+
+private:
+    std::string scene_;
+    real_t heading_degrees_;
+    double age_ = 0;
+};
+
+}  // namespace
+
+bool Spawn::_set(std::string_view key, const Value& value) {
+    if (key == "scene") return value.get(&scene);
+    if (key == "delay") return value.get(&delay);
+    if (key == "heading_degrees") return value.get(&heading_degrees);
+    return Node2D::_set(key, value);
+}
+
+bool Waves::_set(std::string_view key, const Value& value) {
+    if (key == "first_delay") return value.get(&first_delay_);
+    if (key == "gap") return value.get(&gap_);
+    return Node::_set(key, value);
+}
+
+void Waves::_ready() {
+    for (int i = 0; i < get_child_count(); ++i) {
+        if (get_child(i)->is_in_group("wave")) waves_.push_back(get_child(i));
+    }
+    timer_ = first_delay_;
+    if (GameState* state = find_game_state(get_tree())) state->wave_count = static_cast<int>(waves_.size());
+}
+
+void Waves::start_wave(int index) {
+    current_ = index;
+    wave_time_ = 0;
+    spawning_ = true;
+    if (GameState* state = find_game_state(get_tree())) {
+        state->wave = index + 1;
+        char text[32];
+        std::snprintf(text, sizeof text, "WAVE %d", index + 1);
+        state->announce(text, 1.5);
+    }
+}
+
+void Waves::_physics_process(double delta) {
+    GameState* state = find_game_state(get_tree());
+    if (state && !state->is_playing()) return;
+    if (spawning_) {
+        // Bring in this wave's units as their delays come up.
+        double before = wave_time_;
+        wave_time_ += delta;
+        bool more = false;
+        Node* wave = waves_[static_cast<size_t>(current_)];
+        for (int i = 0; i < wave->get_child_count(); ++i) {
+            Node* child = wave->get_child(i);
+            if (!child->is_in_group("spawn")) continue;
+            auto* spawn = static_cast<Spawn*>(child);
+            if (spawn->delay >= before && spawn->delay < wave_time_) {
+                get_parent()->add_child<SpawnMarker>(spawn->position, spawn->scene, spawn->heading_degrees);
+            }
+            if (spawn->delay >= wave_time_) more = true;
+        }
+        spawning_ = more;
+        return;
+    }
+    // Between waves: wait for the field to clear, then the gap.
+    if (!get_tree()->get_nodes_in_group("enemies").empty()) {
+        timer_ = current_ < 0 ? timer_ : gap_;
+        if (current_ >= 0) return;
+    }
+    timer_ -= delta;
+    if (timer_ > 0) return;
+    if (current_ + 1 < static_cast<int>(waves_.size())) {
+        start_wave(current_ + 1);
+    } else if (state && current_ >= 0) {
+        state->win();
+    }
 }
 
 void DebugToggles::_physics_process(double delta) {

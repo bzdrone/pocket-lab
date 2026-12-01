@@ -47,6 +47,7 @@ protected:
     }
 
     void _physics_process(double delta) override {
+        if (const GameState* state = find_game_state(get_tree()); state && !state->is_playing()) return;
         const Input& input = get_tree()->input();
         const real_t dt = static_cast<real_t>(delta);
         bool was_on_floor = is_on_floor();

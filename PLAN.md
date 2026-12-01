@@ -270,12 +270,41 @@ score 250, reload 2.1 s; the player reloads in 0.34 s.
 - **Known:** a diagonal sprite reaches a little past its round collider,
   so it can look like it overlaps a block corner.
 
+## Waves and winning (built)
+
+- **Engine:** `SceneTree::instantiate(path)` builds a fresh copy of a
+  scene file (Godot's `load(path).instantiate()`; files read once and
+  cached), `change_scene_now`, deferred `change_scene_to_file` and
+  `reload_current_scene`, and `resolve_path` for `res://`. The tree holds
+  the registry and `res_root`; `main` loads the first scene through it.
+- **Unit scenes:** `scenes/units/enemy_tank.scene` and `buggy.scene`.
+  The four fixed enemies became four waves of 2–4 units entering from
+  the left, right and top roads.
+- **`Waves` / `Wave` / `Spawn`** (scene-file types): a wave starts once
+  the previous one is cleared (the `enemies` group is empty) plus
+  `gap`; each `Spawn` shows a blinking marker, then instances its unit
+  scene at its position and heading after its `delay`. The HUD shows
+  "WAVE n/m" and a banner as each starts.
+- **Win and lose:** `GameState` has a phase. Clearing the last wave wins
+  ("TOWN CLEAR"); losing the last life loses ("GAME OVER") instead of
+  silently resetting. Players and enemies stop; after a second, R,
+  Enter or a tap reloads the scene. The side scene gets game over too.
+- **Enemies** no longer respawn by default (`respawn_seconds`); seeds
+  default to one derived from the start position.
+- **Checked:** `tests/scenes/waves.scene` (a corridor in the player's
+  line of fire) wins headless with score 200; the real scene, with a
+  player that only sits and fires, ends lost; both pinned in CTest.
+  Engine tests cover instancing, scene changes and deferred reloads.
+  Screenshots show the wave banner, the arrival marker and the win
+  screen. `--fire` also works with `--screenshot`. Not yet played by
+  hand, and the restart path is only covered by the engine reload test.
+
 ## Next
 
-1. Play the top-down scene by hand and tune it (speeds, ranges, health,
-   reload and damage are scene-file properties). Then: waves and a win
-   condition, items from the sheet, a tile map, camera smoothing, or
-   the first netcode experiment.
+1. Play the waves by hand and tune them (wave contents, delays and gaps
+   are in `scenes/topdown.scene`; unit settings in `scenes/units/`).
+   Then: items from the sheet, a tile map, camera smoothing, or the
+   first netcode experiment.
 2. Handheld build (waiting until the user is home with the device): an
    ARM cross-compile preset, and SDL3 on the RG34XXSP (KMSDRM), checked
    against the facts above.

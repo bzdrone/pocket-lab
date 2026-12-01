@@ -31,6 +31,19 @@ struct Value {
     Color color{};
     Shape2D shape{};
 
+    static Value of(double n) {
+        Value v;
+        v.type = Type::Number;
+        v.number = n;
+        return v;
+    }
+    static Value of(Vec2 vec) {
+        Value v;
+        v.type = Type::Vector2;
+        v.vector = vec;
+        return v;
+    }
+
     // Each get() succeeds only for a matching type, leaving `out`
     // untouched otherwise. Integers must be whole numbers.
     bool get(bool* out) const;
