@@ -76,6 +76,11 @@ is; history belongs in Git.
   needs neither.
 - **Art:** code-rendered, hand-drawn, or mixed.
 - **Public or private:** private for now.
+- **Game manifest format** (product line direction): a `[game]` section in
+  `.scene` syntax, or a separate file.
+- **Choosing the game:** one executable per game (each its own handheld
+  port, with `pocket_lab` kept as the lab that registers everything), or
+  one executable choosing the game at runtime.
 
 ## To check (from memory, not yet verified)
 
@@ -298,6 +303,78 @@ score 250, reload 2.1 s; the player reloads in 0.34 s.
   Screenshots show the wave banner, the arrival marker and the win
   screen. `--fire` also works with `--screenshot`. Not yet played by
   hand, and the restart path is only covered by the engine reload test.
+
+## Product line direction (decided 2026-12-01, to be taken slowly)
+
+Pocket Lab is heading towards a small software product line (product line
+engineering, PLE): the engine and shared game
+features are the **platform**, and each game (**Town Sweep**, later
+**Command Seat**) is an **application** that declares the features it
+uses and sets their parameters. Variability is introduced **a bit at a
+time**, only when a game needs it; nothing is extracted ahead of need.
+
+**Layers (target):**
+
+- `src/engine/`: the core; knows no game.
+- `src/features/`: shared game features, each with its own tests and a
+  declared list of parameters (name, type, default, range).
+- `games/<name>/`: an application: a manifest naming its features and
+  game-wide settings, plus its scenes, units, assets and a little glue.
+
+**Feature model (first draft):**
+
+```
+Game
+├── View (alternative):          SideOn | TopDown
+├── Camera (alternative):        Fixed | Follow
+├── Platform (build time):       Native | Web | Handheld
+├── Input (or):                  Keyboard | Gamepad | Touch | Pen
+├── Control (alternative):       DirectDrive | PointSelect (orders)
+├── World
+│   ├── Terrain (shared):        tile types (passable, move cost, look)
+│   ├── Roads (shared):          road layer + road graph
+│   ├── Navigation (shared):     A* over tile costs, roads cheapest
+│   ├── Elevation (optional):    heightmap: slopes, line of sight
+│   └── FogOfWar (optional)
+├── Units:                       Vehicles, Turrets, Combat (health, bullets)
+│   └── AI (alternative):        RoamRoads | MoveToOrders
+├── Rules (optional, or):        Score | Lives | Health | Waves | Economy
+└── UI:                          Hud | Banner | Radar (optional)
+Constraints: Handheld ⇒ Gamepad; PointSelect ⇒ Pointer ∨ VirtualCursor;
+             Waves ⇒ WinCondition; Hud needs ≥1 Rules feature;
+             cross-device replay ⇒ fixed-point real_t
+```
+
+**The two games:** both are top-down, with terrain crossed by roads; the
+town is flat terrain where everything off-road is impassable.
+
+| | Town Sweep | Command Seat |
+|---|---|---|
+| Camera | Fixed | Follow |
+| Control | DirectDrive | PointSelect |
+| Terrain | flat: road, building, plaza | road, grass, rough, water…; Elevation on |
+| AI | RoamRoads | MoveToOrders via Navigation |
+| Rules | Score, Lives, Health, Waves | Economy (harvest, build), bases |
+| Extra | — | FogOfWar, Radar |
+
+**Steps, one at a time** (each keeps the headless tests passing; pinned
+results may move only with a reason):
+
+1. Split `GameState` into feature nodes (score, lives, health, waves,
+   win/lose) that the HUD finds by group, so a scene's features are the
+   nodes it contains.
+2. Terrain for Town Sweep: replace `Streets` and the `Block` grid with a
+   terrain tile map and road layer; move the enemies' road-roaming onto
+   the road graph. Town Sweep should play the same.
+3. Move the top-down scene into `games/town_sweep/` with a manifest, and
+   register only the types its features need (the loader then rejects
+   anything else).
+4. Give feature types a declared parameter list, used for validation and
+   docs.
+5. When Command Seat starts: compare the two games for real, then move
+   what both use (vehicles, combat, terrain) into `src/features/`.
+
+Open questions for this direction are listed under "Open" above.
 
 ## Next
 
