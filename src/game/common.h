@@ -38,57 +38,95 @@ private:
     Vec2 gravity_{};
 };
 
-// Score, lives, waves and whether the game is still on. Joins the
-// "game_state" group, so pickups, players, waves and the HUD can find it.
-// Once the game is won or lost, the action stops (players and enemies
-// check is_playing()), and after a moment R, Enter or a tap starts the
-// scene again. Properties: lives.
-class GameState : public Node {
+// The scene's game rules are separate feature nodes, so a scene has the
+// features it contains: Match (playing, won or lost), Score, Lives and
+// PlayerHealth. Each joins its own group and is found with the find_
+// functions below; a scene without one simply lacks that feature. Waves
+// (further down) is another.
+
+// Whether the game is still on, how it ended, and the banner across the
+// screen. Once won or lost, the action stops (players, enemies and waves
+// check match_playing()), and after a moment R, Enter or a tap starts the
+// scene again. Properties: win_text, lose_text.
+class Match : public Node {
 public:
     enum class Phase { Playing, Won, Lost };
 
-    GameState() : Node("GameState") {}
+    Match() : Node("Match") { add_to_group("match"); }
 
     Phase phase = Phase::Playing;
     bool is_playing() const { return phase == Phase::Playing; }
     void win() { end(Phase::Won); }
-
-    // Waves, for the HUD (0 waves: the scene has none).
-    int wave = 0;
-    int wave_count = 0;
+    void lose() { end(Phase::Lost); }
 
     // A large message across the screen for `seconds` (negative: until
     // the scene restarts).
     void announce(std::string text, double seconds);
     const std::string& banner() const { return banner_; }
 
-    int score = 0;
-    int lives = 3;
-    int starting_lives = 3;
-    // The player's health, for the HUD; max_health 0 means the player has
-    // no health (the HUD then shows none).
-    int health = 0;
-    int max_health = 0;
-
-    // Takes a life; losing the last one loses the game.
-    void lose_life();
-
 protected:
-    void _ready() override { add_to_group("game_state"); }
     void _physics_process(double delta) override;
     bool _set(std::string_view key, const Value& value) override;
 
 private:
     void end(Phase result);
 
+    std::string win_text_ = "YOU WIN";
+    std::string lose_text_ = "GAME OVER";
     std::string banner_;
     double banner_time_ = 0;
     double ended_time_ = 0;
     bool pointer_was_down_ = true;
 };
 
-// The scene's GameState, or nullptr if it has none.
-GameState* find_game_state(SceneTree* tree);
+// The scene's score. No properties.
+class Score : public Node {
+public:
+    Score() : Node("Score") { add_to_group("score"); }
+
+    int score = 0;
+    void add(int points) { score += points; }
+};
+
+// The player's lives. Losing the last one loses the match (if the scene
+// has one). Properties: lives.
+class Lives : public Node {
+public:
+    Lives() : Node("Lives") { add_to_group("lives"); }
+
+    int lives = 3;
+
+    // Takes a life, unless the match is already over.
+    void lose_life();
+
+protected:
+    bool _set(std::string_view key, const Value& value) override;
+};
+
+// The player's health, kept up to date by the player for the HUD's bar.
+// No properties: the player sets max_health.
+class PlayerHealth : public Node {
+public:
+    PlayerHealth() : Node("PlayerHealth") { add_to_group("player_health"); }
+
+    int health = 0;
+    int max_health = 0;
+};
+
+class Waves;
+
+// The scene's feature nodes, or nullptr where the scene has none.
+Match* find_match(SceneTree* tree);
+Score* find_score(SceneTree* tree);
+Lives* find_lives(SceneTree* tree);
+PlayerHealth* find_player_health(SceneTree* tree);
+Waves* find_waves(SceneTree* tree);
+
+// True unless the scene has a Match that has ended.
+bool match_playing(SceneTree* tree);
+
+// Adds to the scene's score, if it keeps one.
+void add_score(SceneTree* tree, int points);
 
 // A solid (or one-way) rectangle that draws itself; it makes its own
 // collision shape to match. Properties: size, color, one_way.
@@ -144,8 +182,8 @@ private:
     bool jump_ = false;
 };
 
-// Score, lives and a key hint, from the scene's GameState. Put it under
-// a CanvasLayer. Properties: hint.
+// Score, lives, health, waves, the banner and a key hint, from whichever
+// feature nodes the scene has. Put it under a CanvasLayer. Properties: hint.
 class Hud : public Node {
 public:
     Hud() : Node("Hud") {}
@@ -164,7 +202,12 @@ private:
 // Properties: first_delay, gap (seconds).
 class Waves : public Node {
 public:
-    Waves() : Node("Waves") {}
+    Waves() : Node("Waves") { add_to_group("waves"); }
+
+    // For the HUD: the current wave (1-based; 0 before the first) and
+    // how many there are.
+    int wave = 0;
+    int wave_count() const { return static_cast<int>(waves_.size()); }
 
 protected:
     void _ready() override;

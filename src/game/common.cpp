@@ -19,29 +19,19 @@ bool Level::_set(std::string_view key, const Value& value) {
     return Node::_set(key, value);
 }
 
-void GameState::lose_life() {
-    if (!is_playing()) return;
-    if (lives > 1) {
-        --lives;
-        return;
-    }
-    lives = 0;
-    end(Phase::Lost);
-}
-
-void GameState::end(Phase result) {
+void Match::end(Phase result) {
     if (!is_playing()) return;
     phase = result;
     ended_time_ = 0;
-    announce(result == Phase::Won ? "TOWN CLEAR" : "GAME OVER", -1);
+    announce(result == Phase::Won ? win_text_ : lose_text_, -1);
 }
 
-void GameState::announce(std::string text, double seconds) {
+void Match::announce(std::string text, double seconds) {
     banner_ = std::move(text);
     banner_time_ = seconds;
 }
 
-void GameState::_physics_process(double delta) {
+void Match::_physics_process(double delta) {
     if (banner_time_ > 0) {
         banner_time_ -= delta;
         if (banner_time_ <= 0) banner_.clear();
@@ -58,19 +48,51 @@ void GameState::_physics_process(double delta) {
     }
 }
 
-bool GameState::_set(std::string_view key, const Value& value) {
-    if (key == "lives") {
-        if (!value.get(&lives)) return false;
-        starting_lives = lives;
-        return true;
-    }
+bool Match::_set(std::string_view key, const Value& value) {
+    if (key == "win_text") return value.get(&win_text_);
+    if (key == "lose_text") return value.get(&lose_text_);
     return Node::_set(key, value);
 }
 
-GameState* find_game_state(SceneTree* tree) {
+void Lives::lose_life() {
+    Match* match = find_match(get_tree());
+    if (match && !match->is_playing()) return;
+    if (lives > 1) {
+        --lives;
+        return;
+    }
+    lives = 0;
+    if (match) match->lose();
+}
+
+bool Lives::_set(std::string_view key, const Value& value) {
+    if (key == "lives") return value.get(&lives);
+    return Node::_set(key, value);
+}
+
+namespace {
+Node* first_in_group(SceneTree* tree, const char* group) {
     if (!tree) return nullptr;
-    auto nodes = tree->get_nodes_in_group("game_state");
-    return nodes.empty() ? nullptr : static_cast<GameState*>(nodes.front());
+    auto nodes = tree->get_nodes_in_group(group);
+    return nodes.empty() ? nullptr : nodes.front();
+}
+}  // namespace
+
+Match* find_match(SceneTree* tree) { return static_cast<Match*>(first_in_group(tree, "match")); }
+Score* find_score(SceneTree* tree) { return static_cast<Score*>(first_in_group(tree, "score")); }
+Lives* find_lives(SceneTree* tree) { return static_cast<Lives*>(first_in_group(tree, "lives")); }
+PlayerHealth* find_player_health(SceneTree* tree) {
+    return static_cast<PlayerHealth*>(first_in_group(tree, "player_health"));
+}
+Waves* find_waves(SceneTree* tree) { return static_cast<Waves*>(first_in_group(tree, "waves")); }
+
+bool match_playing(SceneTree* tree) {
+    const Match* match = find_match(tree);
+    return !match || match->is_playing();
+}
+
+void add_score(SceneTree* tree, int points) {
+    if (Score* score = find_score(tree)) score->add(points);
 }
 
 Block::Block() : StaticBody2D("Block") {
@@ -119,7 +141,7 @@ bool Pickup::_set(std::string_view key, const Value& value) {
 void Pickup::_ready() {
     body_entered.connect([this](Node2D* body) {
         if (!body->is_in_group("players") || is_queued_for_deletion()) return;
-        if (GameState* state = find_game_state(get_tree())) state->score += value_;
+        add_score(get_tree(), value_);
         collected.emit(value_);
         queue_free();
     });
@@ -173,37 +195,42 @@ bool Hud::_set(std::string_view key, const Value& value) {
 }
 
 void Hud::_draw(Canvas& canvas) {
-    const GameState* state = find_game_state(get_tree());
+    SceneTree* tree = get_tree();
+    const Match* match = find_match(tree);
+    const Score* score = find_score(tree);
+    const Lives* lives = find_lives(tree);
+    const PlayerHealth* health = find_player_health(tree);
+    const Waves* waves = find_waves(tree);
+    int points = score ? score->score : 0;
     char line[64];
-    std::snprintf(line, sizeof line, "SCORE %04d  LIVES %d", state ? state->score : 0,
-                  state ? state->lives : 0);
-    Vec2 screen = get_tree()->viewport_size;
+    std::snprintf(line, sizeof line, "SCORE %04d  LIVES %d", points, lives ? lives->lives : 0);
+    Vec2 screen = tree->viewport_size;
     real_t width = screen.x;
     auto centred = [&](std::string_view text, real_t y, int scale, Color color) {
         real_t w = 8 * static_cast<real_t>(scale) * static_cast<real_t>(text.size());
         canvas.draw_text({(width - w) / 2, y}, text, color, scale);
     };
-    if (state && !state->banner().empty()) {
+    if (match && !match->banner().empty()) {
         canvas.fill_rect({0, screen.y / 2 - 44}, {width, 88}, Color{10, 12, 20, 170});
-        bool ended = !state->is_playing();
-        centred(state->banner(), screen.y / 2 - (ended ? 36 : 16), 4, Color{255, 230, 150, 255});
+        bool ended = !match->is_playing();
+        centred(match->banner(), screen.y / 2 - (ended ? 36 : 16), 4, Color{255, 230, 150, 255});
         if (ended) {
-            std::snprintf(line, sizeof line, "SCORE %d", state->score);
-            centred(line, screen.y / 2 + 2, 2, Color{220, 230, 240, 255});
+            char total[32];
+            std::snprintf(total, sizeof total, "SCORE %d", points);
+            centred(total, screen.y / 2 + 2, 2, Color{220, 230, 240, 255});
             centred("R OR TAP TO PLAY AGAIN", screen.y / 2 + 22, 2, Color{150, 160, 180, 255});
         }
-        std::snprintf(line, sizeof line, "SCORE %04d  LIVES %d", state->score, state->lives);
     }
-    if (state && state->wave_count > 0) {
+    if (waves && waves->wave_count() > 0) {
         char wave[32];
-        std::snprintf(wave, sizeof wave, "WAVE %d/%d", state->wave, state->wave_count);
+        std::snprintf(wave, sizeof wave, "WAVE %d/%d", waves->wave, waves->wave_count());
         canvas.draw_text({500, 4}, wave, Color{180, 190, 210, 255}, 2);
     }
     canvas.fill_rect({0, 0}, {width, 24}, Color{10, 12, 20, 160});
     canvas.draw_text({8, 4}, line, Color{255, 230, 150, 255}, 2);
-    if (state && state->max_health > 0) {
+    if (health && health->max_health > 0) {
         // Health bar after the score and lives.
-        real_t fraction = std::clamp(static_cast<real_t>(state->health) / static_cast<real_t>(state->max_health),
+        real_t fraction = std::clamp(static_cast<real_t>(health->health) / static_cast<real_t>(health->max_health),
                                      0.0f, 1.0f);
         Color fill = fraction > 0.35f ? Color{120, 220, 140, 255} : Color{255, 91, 74, 255};
         canvas.fill_rect({340, 7}, {140, 10}, Color{40, 44, 56, 255});
@@ -277,32 +304,31 @@ void Waves::_ready() {
         if (get_child(i)->is_in_group("wave")) waves_.push_back(get_child(i));
     }
     timer_ = first_delay_;
-    if (GameState* state = find_game_state(get_tree())) state->wave_count = static_cast<int>(waves_.size());
 }
 
 void Waves::start_wave(int index) {
     current_ = index;
     wave_time_ = 0;
     spawning_ = true;
-    if (GameState* state = find_game_state(get_tree())) {
-        state->wave = index + 1;
+    wave = index + 1;
+    if (Match* match = find_match(get_tree())) {
         char text[32];
         std::snprintf(text, sizeof text, "WAVE %d", index + 1);
-        state->announce(text, 1.5);
+        match->announce(text, 1.5);
     }
 }
 
 void Waves::_physics_process(double delta) {
-    GameState* state = find_game_state(get_tree());
-    if (state && !state->is_playing()) return;
+    Match* match = find_match(get_tree());
+    if (match && !match->is_playing()) return;
     if (spawning_) {
         // Bring in this wave's units as their delays come up.
         double before = wave_time_;
         wave_time_ += delta;
         bool more = false;
-        Node* wave = waves_[static_cast<size_t>(current_)];
-        for (int i = 0; i < wave->get_child_count(); ++i) {
-            Node* child = wave->get_child(i);
+        Node* this_wave = waves_[static_cast<size_t>(current_)];
+        for (int i = 0; i < this_wave->get_child_count(); ++i) {
+            Node* child = this_wave->get_child(i);
             if (!child->is_in_group("spawn")) continue;
             auto* spawn = static_cast<Spawn*>(child);
             if (spawn->delay >= before && spawn->delay < wave_time_) {
@@ -322,8 +348,8 @@ void Waves::_physics_process(double delta) {
     if (timer_ > 0) return;
     if (current_ + 1 < static_cast<int>(waves_.size())) {
         start_wave(current_ + 1);
-    } else if (state && current_ >= 0) {
-        state->win();
+    } else if (match && current_ >= 0) {
+        match->win();
     }
 }
 

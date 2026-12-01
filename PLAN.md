@@ -202,12 +202,18 @@ executable by CMake.
   0-1 as in Godot) and shape (`Rectangle`, `Circle`; Godot would use
   shape sub-resources).
 - **`NodeRegistry`**: type names to factories, with no reflection. The
-  engine registers its own types; the game registers `Level`,
-  `GameState`, `Block`, `Pickup`, `TouchControls`, `Hud`, `Runner`,
+  engine registers its own types; the game registers `Level`, `Match`,
+  `Score`, `Lives`, `PlayerHealth`, `Block`, `Pickup`, `TouchControls`,
+  `Hud`, `Runner`,
   `Patroller`, `Backdrop`, `Tank`, `Streets`, `PenTrail`,
   `InputReadout`.
-- **Game state** is a `GameState` node in the `game_state` group,
-  found by pickups, players and the HUD (no pointers passed around).
+- **Game rules are feature nodes** (split 2026-12-01, product line
+  step 1): `Match` (playing, won or lost; the banner; restart; its
+  `win_text` and `lose_text` are properties), `Score`, `Lives` and
+  `PlayerHealth`, plus `Waves`. Each joins its own group and is found
+  with `find_match()` and the like (no pointers passed around); a scene
+  has the features it contains, and the HUD and the headless summary
+  show only those.
   `Level` roots can set the scene's gravity.
 - **Not yet:** signal connections in the file (scripts connect in
   `_ready`), nested scene instances, sub-resources, saving scenes.
@@ -293,8 +299,9 @@ score 250, reload 2.1 s; the player reloads in 0.34 s.
   `gap`; each `Spawn` shows a blinking marker, then instances its unit
   scene at its position and heading after its `delay`. The HUD shows
   "WAVE n/m" and a banner as each starts.
-- **Win and lose:** `GameState` has a phase. Clearing the last wave wins
-  ("TOWN CLEAR"); losing the last life loses ("GAME OVER") instead of
+- **Win and lose:** `Match` has a phase. Clearing the last wave wins
+  ("TOWN CLEAR", set by the top-down scene); losing the last life loses
+  ("GAME OVER") instead of
   silently resetting. Players and enemies stop; after a second, R,
   Enter or a tap reloads the scene. The side scene gets game over too.
 - **Enemies** no longer respawn by default (`respawn_seconds`); seeds
@@ -397,9 +404,9 @@ Undecided: navigation (Town Sweep could roam with it) and spawning
 **Steps, one at a time** (each keeps the headless tests passing; pinned
 results may move only with a reason):
 
-1. Split `GameState` into feature nodes (score, lives, health, waves,
-   win/lose) that the HUD finds by group, so a scene's features are the
-   nodes it contains.
+1. **Done (2026-12-01):** `GameState` split into `Match`, `Score`,
+   `Lives` and `PlayerHealth` (see "Scene files"). The headless results
+   of all five runs are unchanged; screenshots show the HUD as before.
 2. Teams: replace the fixed player and enemy collision layers with team
    membership (damage and targeting by team). Town Sweep is two teams and
    should play the same.

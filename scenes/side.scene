@@ -12,7 +12,11 @@
 ; doubling distances and accelerations together keeps the same timing.
 gravity = Vector2(0, 1960)
 
-[node name="GameState" type="GameState" parent="."]
+[node name="Match" type="Match" parent="."]
+
+[node name="Score" type="Score" parent="."]
+
+[node name="Lives" type="Lives" parent="."]
 lives = 3
 
 [node name="Backdrop" type="Backdrop" parent="."]

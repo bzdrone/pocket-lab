@@ -75,14 +75,22 @@ int run_headless(SceneTree& tree, uint64_t frames, bool fire) {
         std::printf(": player at (%.2f, %.2f)", static_cast<double>(player->position.x),
                     static_cast<double>(player->position.y));
     }
-    if (const GameState* state = find_game_state(&tree)) {
-        std::printf("; score %d, lives %d", state->score, state->lives);
-        if (state->max_health > 0) std::printf(", health %d", state->health);
-        if (state->wave_count > 0) std::printf(", wave %d/%d", state->wave, state->wave_count);
-        const char* phase = state->phase == GameState::Phase::Won    ? "won"
-                            : state->phase == GameState::Phase::Lost ? "lost"
+    // The game rules, from whichever feature nodes the scene has.
+    const Match* match = find_match(&tree);
+    const Score* score = find_score(&tree);
+    const Lives* lives = find_lives(&tree);
+    if (match || score || lives) {
+        std::printf("; score %d, lives %d", score ? score->score : 0, lives ? lives->lives : 0);
+        const PlayerHealth* health = find_player_health(&tree);
+        if (health && health->max_health > 0) std::printf(", health %d", health->health);
+        const Waves* waves = find_waves(&tree);
+        if (waves && waves->wave_count() > 0) std::printf(", wave %d/%d", waves->wave, waves->wave_count());
+        if (match) {
+            const char* phase = match->phase == Match::Phase::Won    ? "won"
+                                : match->phase == Match::Phase::Lost ? "lost"
                                                                      : "playing";
-        std::printf(", %s", phase);
+            std::printf(", %s", phase);
+        }
     }
     std::printf("\n");
     return 0;

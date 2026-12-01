@@ -263,7 +263,7 @@ public:
         start_flash();
         safe_time_ = kHitSafe;
         if (health <= 0) {
-            if (GameState* state = find_game_state(get_tree())) state->lose_life();
+            if (Lives* lives = find_lives(get_tree())) lives->lose_life();
             get_parent()->add_child<Explosion>(position, 24.0f);
             position = start_position_;
             heading = start_heading_;
@@ -290,7 +290,7 @@ protected:
 
     void _physics_process(double delta) override {
         const real_t dt = static_cast<real_t>(delta);
-        if (const GameState* state = find_game_state(get_tree()); state && !state->is_playing()) return;
+        if (!match_playing(get_tree())) return;
         safe_time_ = std::max(0.0, safe_time_ - delta);
         cooldown_ = std::max(0.0, cooldown_ - delta);
         SceneTree* tree = get_tree();
@@ -326,9 +326,9 @@ protected:
 
 private:
     void report_health() {
-        if (GameState* state = find_game_state(get_tree())) {
-            state->health = health;
-            state->max_health = max_health;
+        if (PlayerHealth* readout = find_player_health(get_tree())) {
+            readout->health = health;
+            readout->max_health = max_health;
         }
     }
 
@@ -369,7 +369,7 @@ public:
         start_flash();
         if (health > 0) return;
         dead_ = true;
-        if (GameState* state = find_game_state(get_tree())) state->score += score_;
+        add_score(get_tree(), score_);
         get_parent()->add_child<Explosion>(position, 24.0f);
         if (respawn_seconds_ <= 0) {
             queue_free();
@@ -417,7 +417,7 @@ protected:
 
     void _physics_process(double delta) override {
         const real_t dt = static_cast<real_t>(delta);
-        if (const GameState* state = find_game_state(get_tree()); state && !state->is_playing()) return;
+        if (!match_playing(get_tree())) return;
         if (dead_) {
             respawn_time_ -= delta;
             if (respawn_time_ <= 0) respawn();

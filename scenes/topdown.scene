@@ -8,7 +8,15 @@
 
 [node name="TopDown" type="Level"]
 
-[node name="GameState" type="GameState" parent="."]
+[node name="Match" type="Match" parent="."]
+win_text = "TOWN CLEAR"
+
+[node name="Score" type="Score" parent="."]
+
+[node name="Lives" type="Lives" parent="."]
+lives = 3
+
+[node name="PlayerHealth" type="PlayerHealth" parent="."]
 
 [node name="Streets" type="Streets" parent="."]
 
