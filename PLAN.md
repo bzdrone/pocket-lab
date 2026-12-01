@@ -325,12 +325,11 @@ time**, only when a game needs it; nothing is extracted ahead of need.
 
 **Domain: 2D combined-arms games** (decided 2026-12-01). Teams of units
 (soldiers or characters, vehicles, aircraft) fight over terrain with
-roads and buildings, with scores and a win condition; seen top-down or
-side-on. Town Sweep, Command Seat and Battle victory belong to it; Leaf
-Leap may use the engine without being part of the family. The user has
-worked on games at the centre of this genre, so the commonality analysis
-comes from them (a brain dump is planned); the model below is a first
-draft until then. A short name for the product line is open.
+roads and buildings, with scores and a win condition. The **domain
+analysis** (scope, commonality and variability of Town Sweep and Command
+Seat, the HUD and on-screen text kinds, events, and the feature model) is
+in [DOMAIN.md](DOMAIN.md), a draft until the user's own analysis. A
+short name for the product line is open.
 
 **Layers (target):**
 
@@ -340,67 +339,6 @@ draft until then. A short name for the product line is open.
 - `games/<name>/`: an application: a manifest naming its features and
   game-wide settings, plus its scenes, units, assets and a little glue.
 
-**Feature model (first draft):**
-
-```
-Game
-├── View (alternative):          SideOn | TopDown
-├── Camera (alternative):        Fixed | Follow
-├── Platform (build time):       Native | Web | Handheld
-├── Input (or):                  Keyboard | Gamepad | Touch | Pen
-├── Control (alternative):       DirectDrive | PointSelect (orders)
-├── World
-│   ├── Terrain (shared):        tile types (passable, move cost, look)
-│   ├── Roads (shared):          road layer + road graph
-│   ├── Navigation (shared):     A* over tile costs, roads cheapest
-│   ├── Elevation (optional):    heightmap: slopes, line of sight
-│   └── FogOfWar (optional)
-├── Teams (shared):              every unit and building has a team;
-│                                damage, targeting and colours follow it
-├── Units:                       kind: Soldier | Vehicle | Aircraft;
-│   │                            Turrets, Combat (health, bullets)
-│   └── AI (alternative):        RoamRoads | MoveToOrders
-├── Buildings (optional):        static; Destructible | Capturable |
-│                                ProducesUnits (optional, or)
-├── Rules (optional, or):        Score (per team) | Lives | Health |
-│                                Waves | Economy
-├── WinCondition (alternative):  WavesCleared | BaseDestroyed |
-│                                ScoreReached | TimeLimit | Survive
-└── UI:                          Hud | Banner | Radar (optional)
-Constraints: Handheld ⇒ Gamepad; PointSelect ⇒ Pointer ∨ VirtualCursor;
-             Waves ⇒ WavesCleared; Hud needs ≥1 Rules feature;
-             cross-device replay ⇒ fixed-point real_t
-```
-
-**The two games:** both are top-down, with terrain crossed by roads; the
-town is flat terrain where everything off-road is impassable.
-
-| | Town Sweep | Command Seat |
-|---|---|---|
-| Camera | Fixed | Follow |
-| Control | DirectDrive | PointSelect |
-| Terrain | flat: road, building, plaza | road, grass, rough, water…; Elevation on |
-| AI | RoamRoads | MoveToOrders via Navigation |
-| Rules | Score, Lives, Health, Waves | Economy (harvest, build), bases |
-| Win | WavesCleared | BaseDestroyed |
-| Extra | — | FogOfWar, Radar |
-
-**Commonality analysis** (first pass, from the current code). Adding
-Command Seat gives two applications, enough to draw the line between
-domain and application. Anything in two minds stays in its own game
-until a second game needs it.
-
-| Domain (both games) | Town Sweep only | Command Seat only |
-|---|---|---|
-| `Vehicle` (heading, sprite columns, drives the way it faces) | `Waves` / `Wave` / `Spawn` timing | Point-and-select orders |
-| Turrets, `Bullet`, `Explosion`, health, damage | Road-roaming AI | Follow camera with limits |
-| Teams | Fixed camera setup | Navigation on and off roads |
-| Terrain with a road layer | "TOWN CLEAR" rules and banner | Radar, fog of war, economy (later) |
-| Instancing unit scenes, score, win conditions | | |
-
-Undecided: navigation (Town Sweep could roam with it) and spawning
-(Command Seat's factories produce units, close to `Spawn`).
-
 **Steps, one at a time** (each keeps the headless tests passing; pinned
 results may move only with a reason):
 
@@ -408,8 +346,11 @@ results may move only with a reason):
    `Lives` and `PlayerHealth` (see "Scene files"). The headless results
    of all five runs are unchanged; screenshots show the HUD as before.
 2. Teams: replace the fixed player and enemy collision layers with team
-   membership (damage and targeting by team). Town Sweep is two teams and
-   should play the same.
+   membership (damage and targeting by team). With it, damage
+   attribution (each hit records attacker, team and cause) and a
+   `unit_destroyed` event, which Score and Waves listen to instead of
+   `Enemy` adding its own score (see DOMAIN.md). Town Sweep is two teams
+   and should play the same.
 3. Split domain from application: `games/town_sweep/` (the top-down
    scene, its units and a manifest; register only the types its
    features need, so the loader rejects anything else) and
