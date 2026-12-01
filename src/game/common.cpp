@@ -263,12 +263,12 @@ void Hud::_draw(Canvas& canvas) {
             centred("R OR TAP TO PLAY AGAIN", screen.y / 2 + 22, 2, Color{150, 160, 180, 255});
         }
     }
+    canvas.fill_rect({0, 0}, {width, 24}, Color{10, 12, 20, 160});
     // The game's own status (Town Sweep: the wave), right of the health bar.
     for (const HudStatus* status : find_hud_status(tree)) {
         std::string text = status->hud_text();
         if (!text.empty()) canvas.draw_text({500, 4}, text, Color{180, 190, 210, 255}, 2);
     }
-    canvas.fill_rect({0, 0}, {width, 24}, Color{10, 12, 20, 160});
     canvas.draw_text({8, 4}, line, Color{255, 230, 150, 255}, 2);
     if (health && health->max_health > 0) {
         // Health bar after the score and lives.
