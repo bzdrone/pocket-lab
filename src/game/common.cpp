@@ -5,16 +5,62 @@
 #include <cstdio>
 
 #include "engine/scene_tree.h"
+#include "engine/value.h"
 
 namespace pocket {
 
-Block::Block(std::string name, Vec2 center, Vec2 size, Color color, bool one_way)
-    : StaticBody2D(std::move(name)), size_(size), color_(color), one_way_(one_way) {
-    position = center;
+void Level::_enter_tree() {
+    if (has_gravity_) get_tree()->physics_space().default_gravity = gravity_;
+}
+
+bool Level::_set(std::string_view key, const Value& value) {
+    if (key == "gravity") return has_gravity_ = value.get(&gravity_);
+    return Node::_set(key, value);
+}
+
+void GameState::lose_life() {
+    if (lives > 1) {
+        --lives;
+    } else {
+        score = 0;
+        lives = starting_lives;
+    }
+}
+
+bool GameState::_set(std::string_view key, const Value& value) {
+    if (key == "lives") {
+        if (!value.get(&lives)) return false;
+        starting_lives = lives;
+        return true;
+    }
+    return Node::_set(key, value);
+}
+
+GameState* find_game_state(SceneTree* tree) {
+    if (!tree) return nullptr;
+    auto nodes = tree->get_nodes_in_group("game_state");
+    return nodes.empty() ? nullptr : static_cast<GameState*>(nodes.front());
+}
+
+Block::Block() : StaticBody2D("Block") {
     collision_layer = kLayerWorld;
     collision_mask = 0;  // static: looks for nothing
-    auto* shape = add_child<CollisionShape2D>(Shape2D::rectangle(size));
-    shape->one_way_collision = one_way;
+    shape_ = add_child<CollisionShape2D>(Shape2D::rectangle(size_));
+}
+
+bool Block::_set(std::string_view key, const Value& value) {
+    if (key == "size") {
+        if (!value.get(&size_)) return false;
+        shape_->shape = Shape2D::rectangle(size_);
+        return true;
+    }
+    if (key == "color") return value.get(&color_);
+    if (key == "one_way") {
+        if (!value.get(&one_way_)) return false;
+        shape_->one_way_collision = one_way_;
+        return true;
+    }
+    return StaticBody2D::_set(key, value);
 }
 
 void Block::_draw(Canvas& canvas) {
@@ -28,18 +74,21 @@ void Block::_draw(Canvas& canvas) {
     if (one_way_) canvas.fill_rect({-half.x, half.y - 2}, {size_.x, 2}, Color{20, 24, 34, 255});
 }
 
-Pickup::Pickup(Vec2 center, GameState* state, int value)
-    : Area2D("Pickup"), state_(state), value_(value) {
-    position = center;
+Pickup::Pickup() : Area2D("Pickup") {
     collision_layer = kLayerPickup;
     collision_mask = kLayerPlayer;
     add_child<CollisionShape2D>(Shape2D::circle(10));
 }
 
+bool Pickup::_set(std::string_view key, const Value& value) {
+    if (key == "value") return value.get(&value_);
+    return Area2D::_set(key, value);
+}
+
 void Pickup::_ready() {
     body_entered.connect([this](Node2D* body) {
         if (!body->is_in_group("players") || is_queued_for_deletion()) return;
-        if (state_) state_->score += value_;
+        if (GameState* state = find_game_state(get_tree())) state->score += value_;
         collected.emit(value_);
         queue_free();
     });
@@ -77,8 +126,7 @@ void TouchControls::_physics_process(double delta) {
 }
 
 void TouchControls::_draw(Canvas& canvas) {
-    // Only shown while touching; drawn in screen space (put it under a
-    // CanvasLayer).
+    // Only shown while touching.
     if (!jump_ && !left_ && !right_) return;
     Vec2 screen = get_tree()->viewport_size;
     real_t zone = screen.y / 3;
@@ -88,12 +136,16 @@ void TouchControls::_draw(Canvas& canvas) {
     if (right_) canvas.fill_rect({screen.x / 2, zone}, {screen.x / 2, screen.y - zone}, active);
 }
 
-Hud::Hud(const GameState* state, std::string hint)
-    : Node("Hud"), state_(state), hint_(std::move(hint)) {}
+bool Hud::_set(std::string_view key, const Value& value) {
+    if (key == "hint") return value.get(&hint_);
+    return Node::_set(key, value);
+}
 
 void Hud::_draw(Canvas& canvas) {
+    const GameState* state = find_game_state(get_tree());
     char line[64];
-    std::snprintf(line, sizeof line, "SCORE %04d  LIVES %d", state_->score, state_->lives);
+    std::snprintf(line, sizeof line, "SCORE %04d  LIVES %d", state ? state->score : 0,
+                  state ? state->lives : 0);
     real_t width = get_tree()->viewport_size.x;
     canvas.fill_rect({0, 0}, {width, 24}, Color{10, 12, 20, 160});
     canvas.draw_text({8, 4}, line, Color{255, 230, 150, 255}, 2);

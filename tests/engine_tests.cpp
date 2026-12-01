@@ -15,6 +15,8 @@
 #include "engine/physics/collision_shape_2d.h"
 #include "engine/physics/shape_2d.h"
 #include "engine/platform_headless.h"
+#include "engine/scene_file.h"
+#include "engine/value.h"
 #include "engine/scene_tree.h"
 #include "engine/signal.h"
 
@@ -467,6 +469,127 @@ void test_camera_and_layers() {
     CHECK(canvas.rect_positions.size() == 3 && near(canvas.rect_positions[1].x, 262));
 }
 
+// --- Scene files ---------------------------------------------------------
+
+void test_parse_values() {
+    Value v;
+    std::string err;
+    CHECK(parse_value("true", &v, &err) && v.type == Value::Type::Bool && v.boolean);
+    CHECK(parse_value(" -12.5 ", &v, &err) && v.type == Value::Type::Number && near(v.number, -12.5));
+    CHECK(parse_value("1e3", &v, &err) && near(v.number, 1000));
+    CHECK(parse_value("\"a \\\"b\\\"; c\"", &v, &err) && v.string == "a \"b\"; c");
+    CHECK(parse_value("Vector2(3, -4.5)", &v, &err) && near(v.vector.x, 3) && near(v.vector.y, -4.5));
+    CHECK(parse_value("Color8(10, 20, 30)", &v, &err) && v.color.r == 10 && v.color.b == 30 &&
+          v.color.a == 255);
+    CHECK(parse_value("Color(1, 0.5, 0, 0)", &v, &err) && v.color.r == 255 && v.color.g == 128 &&
+          v.color.a == 0);
+    CHECK(parse_value("Rectangle(20, 28)", &v, &err) && v.type == Value::Type::Shape &&
+          near(v.shape.size.y, 28));
+    CHECK(parse_value("Circle(14)", &v, &err) && v.shape.type == Shape2D::Type::Circle);
+
+    CHECK(!parse_value("Vector2(1)", &v, &err) && err.find("2 numbers") != std::string::npos);
+    CHECK(!parse_value("Color8(300, 0, 0)", &v, &err));
+    CHECK(!parse_value("Circle(-1)", &v, &err));
+    CHECK(!parse_value("Banana(1)", &v, &err) && err.find("Banana") != std::string::npos);
+    CHECK(!parse_value("\"unterminated", &v, &err));
+    CHECK(!parse_value("12abc", &v, &err));
+    CHECK(!parse_value("", &v, &err));
+
+    // Typed reads only accept matching values.
+    int i = 0;
+    uint32_t u = 0;
+    parse_value("2.5", &v, &err);
+    CHECK(!v.get(&i));
+    parse_value("-1", &v, &err);
+    CHECK(v.get(&i) && i == -1 && !v.get(&u));
+    std::string s;
+    CHECK(!v.get(&s));
+}
+
+void test_load_scene() {
+    NodeRegistry registry;
+    register_engine_types(registry);
+    const char* text = R"(
+; a comment
+[scene format=1]
+
+[node name="Main" type="Node2D"]
+position = Vector2(5, 6)
+
+[node name="Body" type="CharacterBody2D" parent="."]
+position = Vector2(100, 50)
+motion_mode = "floating"
+collision_layer = 2
+collision_mask = 5
+
+[node name="Shape" type="CollisionShape2D" parent="Body"]
+shape = Circle(7)
+
+[node name="Camera" type="Camera2D" parent="Body"]
+limit_right = 900   ; trailing comment
+
+[node name="Hud" type="CanvasLayer" parent="."]
+layer = 3
+)";
+    SceneError error;
+    auto scene = load_scene(text, registry, "test", &error);
+    CHECK(scene != nullptr);
+    if (!scene) {
+        std::printf("  %s\n", error.to_string().c_str());
+        return;
+    }
+    CHECK(scene->get_name() == "Main");
+    CHECK(scene->get_child_count() == 2);
+    auto* body = static_cast<CharacterBody2D*>(scene->get_node("Body"));
+    CHECK(body && near(body->position.x, 100));
+    CHECK(body && body->motion_mode == CharacterBody2D::MotionMode::Floating);
+    CHECK(body && body->collision_layer == 2 && body->collision_mask == 5);
+    auto* shape = static_cast<CollisionShape2D*>(scene->get_node("Body/Shape"));
+    CHECK(shape && shape->shape.type == Shape2D::Type::Circle && near(shape->shape.radius, 7));
+    auto* camera = static_cast<Camera2D*>(scene->get_node("Body/Camera"));
+    CHECK(camera && near(camera->limit_right, 900));
+    auto* hud = scene->get_node("Hud");
+    CHECK(hud && hud->as_canvas_layer() && hud->as_canvas_layer()->layer == 3);
+
+    // In a tree, the shape joins the body and the camera becomes current.
+    SceneTree tree;
+    tree.get_root()->add_child(std::move(scene));
+    CHECK(body->get_shapes().size() == 1);
+    CHECK(camera->is_current());
+}
+
+void check_scene_error(const char* text, int line, const char* fragment) {
+    NodeRegistry registry;
+    register_engine_types(registry);
+    SceneError error;
+    auto scene = load_scene(text, registry, "bad", &error);
+    CHECK(scene == nullptr);
+    bool ok = error.line == line && error.message.find(fragment) != std::string::npos;
+    if (!ok) std::printf("  got: %s\n", error.to_string().c_str());
+    CHECK(ok);
+}
+
+void test_scene_errors() {
+    check_scene_error("[node name=\"A\" type=\"Nope\"]", 1, "unknown node type 'Nope'");
+    check_scene_error("[node name=\"A\" type=\"Node2D\"]\nsize = Vector2(1, 2)", 2,
+                      "has no property 'size'");
+    check_scene_error("[node name=\"A\" type=\"Node2D\"]\nposition = 3", 2, "has no property 'position'");
+    check_scene_error("[node name=\"A\" type=\"Node2D\"]\nposition = Vector2(1, x)", 2, "position:");
+    check_scene_error("[node name=\"A\" type=\"Node\"]\n[node name=\"B\" type=\"Node\" parent=\"C\"]", 2,
+                      "parent 'C' not found");
+    check_scene_error("[node name=\"A\" type=\"Node\"]\n[node name=\"B\" type=\"Node\"]", 2,
+                      "only the first node is the root");
+    check_scene_error("position = Vector2(1, 2)", 1, "property before any [node]");
+    check_scene_error("[thing]", 1, "unknown section");
+    check_scene_error("[scene format=2]", 1, "unsupported scene format");
+    check_scene_error("; nothing here\n", 0, "no nodes");
+
+    SceneError error;
+    NodeRegistry registry;
+    CHECK(load_scene_file("/nonexistent/x.scene", registry, &error) == nullptr);
+    CHECK(error.message.find("cannot open") != std::string::npos);
+}
+
 void test_headless_run() {
     Log log;  // outlives the tree, which logs exits when destroyed
     SceneTree tree;
@@ -500,6 +623,9 @@ int main() {
     test_layers_and_masks();
     test_area_signals();
     test_camera_and_layers();
+    test_parse_values();
+    test_load_scene();
+    test_scene_errors();
     if (g_failures == 0) {
         std::printf("all engine tests passed\n");
         return 0;

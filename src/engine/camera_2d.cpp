@@ -3,6 +3,7 @@
 #include <cmath>
 
 #include "engine/scene_tree.h"
+#include "engine/value.h"
 
 namespace pocket {
 
@@ -23,6 +24,21 @@ Vec2 Camera2D::get_screen_origin(Vec2 viewport_size) const {
     if (origin.y + viewport_size.y > limit_bottom) origin.y = limit_bottom - viewport_size.y;
     if (origin.y < limit_top) origin.y = limit_top;
     return {std::round(origin.x), std::round(origin.y)};
+}
+
+bool Camera2D::_set(std::string_view key, const Value& value) {
+    if (key == "enabled") return value.get(&enabled);
+    if (key == "limit_left") return value.get(&limit_left);
+    if (key == "limit_top") return value.get(&limit_top);
+    if (key == "limit_right") return value.get(&limit_right);
+    if (key == "limit_bottom") return value.get(&limit_bottom);
+    return Node2D::_set(key, value);
+}
+
+bool CanvasLayer::_set(std::string_view key, const Value& value) {
+    if (key == "layer") return value.get(&layer);
+    if (key == "offset") return value.get(&offset);
+    return Node::_set(key, value);
 }
 
 }  // namespace pocket

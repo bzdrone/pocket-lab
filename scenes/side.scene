@@ -1,0 +1,104 @@
+; Side-on test scene: a yard twice the screen's width. The shed and
+; garage roofs are jump-through; the fence is too tall to jump from the
+; ground, so the way past it is off the garage roof. A patroller on the
+; garage roof costs a life.
+;
+; Collision layers (bit values): 1 world, 2 player, 4 enemy, 8 pickup.
+
+[scene format=1]
+
+[node name="Side" type="Level"]
+; Twice Godot's default: the scene was tuned at half this scale, and
+; doubling distances and accelerations together keeps the same timing.
+gravity = Vector2(0, 1960)
+
+[node name="GameState" type="GameState" parent="."]
+lives = 3
+
+[node name="Backdrop" type="Backdrop" parent="."]
+
+[node name="Ground" type="Block" parent="."]
+position = Vector2(720, 460)
+size = Vector2(1440, 40)
+color = Color8(70, 90, 60)
+
+[node name="LeftWall" type="Block" parent="."]
+position = Vector2(-16, 240)
+size = Vector2(32, 480)
+color = Color8(40, 44, 60)
+
+[node name="RightWall" type="Block" parent="."]
+position = Vector2(1456, 240)
+size = Vector2(32, 480)
+color = Color8(40, 44, 60)
+
+[node name="ShedRoof" type="Block" parent="."]
+position = Vector2(400, 344)
+size = Vector2(220, 12)
+color = Color8(60, 130, 130)
+one_way = true
+
+[node name="GarageRoof" type="Block" parent="."]
+position = Vector2(800, 256)
+size = Vector2(280, 12)
+color = Color8(60, 130, 130)
+one_way = true
+
+[node name="Fence" type="Block" parent="."]
+position = Vector2(1120, 350)
+size = Vector2(16, 180)
+color = Color8(170, 90, 50)
+
+[node name="Pickup1" type="Pickup" parent="."]
+position = Vector2(360, 310)
+
+[node name="Pickup2" type="Pickup" parent="."]
+position = Vector2(600, 410)
+
+[node name="Pickup3" type="Pickup" parent="."]
+position = Vector2(840, 220)
+
+[node name="LeafPile" type="Pickup" parent="."]
+position = Vector2(1320, 380)
+value = 50
+
+; Before the player, so touch sets the actions before it reads them; in
+; a CanvasLayer, so its touch zones draw in screen space.
+[node name="Touch" type="CanvasLayer" parent="."]
+
+[node name="TouchControls" type="TouchControls" parent="Touch"]
+
+[node name="Patroller" type="Patroller" parent="."]
+position = Vector2(720, 220)
+min_x = 690
+max_x = 910
+speed = 60
+
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Patroller"]
+shape = Rectangle(28, 20)
+
+[node name="Hitbox" type="Area2D" parent="Patroller"]
+collision_layer = 0
+collision_mask = 2
+
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Patroller/Hitbox"]
+shape = Rectangle(24, 16)
+
+[node name="Player" type="Runner" parent="."]
+position = Vector2(80, 400)
+speed = 240
+jump_speed = 760
+
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Player"]
+shape = Rectangle(20, 28)
+
+[node name="Camera2D" type="Camera2D" parent="Player"]
+limit_left = 0
+limit_top = 0
+limit_right = 1440
+limit_bottom = 480
+
+[node name="HudLayer" type="CanvasLayer" parent="."]
+
+[node name="Hud" type="Hud" parent="HudLayer"]
+hint = "F1 SHAPES"

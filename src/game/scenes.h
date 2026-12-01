@@ -1,18 +1,19 @@
 #pragma once
 
-#include <memory>
-#include <string_view>
-
-#include "engine/node.h"
+// The game's node types, registered by name for scene files. Layouts live
+// in scenes/*.scene; behaviour lives in these C++ classes, the way a
+// Godot script is attached to a node.
 
 namespace pocket {
 
-// The test scenes. Each has one node in the "players" group.
-std::unique_ptr<Node> make_side_scene();     // side-on platformer
-std::unique_ptr<Node> make_topdown_scene();  // top-down driving
-std::unique_ptr<Node> make_input_scene();    // pen, touch and mouse readout
+class NodeRegistry;
 
-// By name ("side", "topdown", "input"); nullptr if unknown.
-std::unique_ptr<Node> make_scene(std::string_view name);
+void register_common_types(NodeRegistry& registry);   // common.h
+void register_side_types(NodeRegistry& registry);     // Runner, Patroller, Backdrop
+void register_topdown_types(NodeRegistry& registry);  // Tank, Streets
+void register_input_types(NodeRegistry& registry);    // PenTrail, InputReadout
+
+// The engine's types plus all of the above.
+void register_game_types(NodeRegistry& registry);
 
 }  // namespace pocket

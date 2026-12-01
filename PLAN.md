@@ -178,6 +178,36 @@ work and feel good to the user on the Chromebook.
 Later, as the games need them: a tile map, a navigation graph, sprites,
 camera zoom and smoothing, a spatial grid for the physics space.
 
+## Scene files (built)
+
+Decided 2026-11-30: scenes are text files inspired by Godot's `.tscn`
+(see README.md for the syntax), in `scenes/`, copied next to the
+executable by CMake.
+
+- **Loader** (`src/engine/scene_file.h`): `[scene format=1]`, then
+  `[node name= type= parent=]` sections in tree order; the first node
+  is the root, `parent` is a path from it. Properties go through each
+  node's `_set()` (Godot's `Object._set`); classes handle their own and
+  pass the rest to their base. Errors name the file and line.
+- **`Value`**: a slim stand-in for Godot's Variant: bool, number,
+  string, `Vector2`, colour (`Color8` 0-255 as in GDScript, `Color`
+  0-1 as in Godot) and shape (`Rectangle`, `Circle`; Godot would use
+  shape sub-resources).
+- **`NodeRegistry`**: type names to factories, with no reflection. The
+  engine registers its own types; the game registers `Level`,
+  `GameState`, `Block`, `Pickup`, `TouchControls`, `Hud`, `Runner`,
+  `Patroller`, `Backdrop`, `Tank`, `Streets`, `PenTrail`,
+  `InputReadout`.
+- **Game state** is a `GameState` node in the `game_state` group,
+  found by pickups, players and the HUD (no pointers passed around).
+  `Level` roots can set the scene's gravity.
+- **Not yet:** signal connections in the file (scripts connect in
+  `_ready`), nested scene instances, sub-resources, saving scenes.
+- **Checked:** the headless runs of `side` and `topdown` end at exactly
+  the positions the C++-built scenes did, and CTest now fails if they
+  move. Tests cover every value type, typed reads, loading a tree with
+  properties, and each error message with its line.
+
 ## Next
 
 1. Pick what to build next (for example a tile map, sprites, camera

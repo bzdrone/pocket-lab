@@ -6,6 +6,7 @@
 #include "engine/physics/collision_shape_2d.h"
 #include "engine/physics/physics_space_2d.h"
 #include "engine/scene_tree.h"
+#include "engine/value.h"
 
 namespace pocket {
 
@@ -13,6 +14,21 @@ namespace {
 constexpr real_t kMinMotion = 1e-4f;
 constexpr int kMaxPushes = 4;  // overlaps resolved per step (corners)
 }  // namespace
+
+bool CharacterBody2D::_set(std::string_view key, const Value& value) {
+    if (key == "motion_mode") {
+        std::string mode;
+        if (!value.get(&mode)) return false;
+        if (mode == "grounded") motion_mode = MotionMode::Grounded;
+        else if (mode == "floating") motion_mode = MotionMode::Floating;
+        else return false;
+        return true;
+    }
+    if (key == "up_direction") return value.get(&up_direction);
+    if (key == "floor_max_angle") return value.get(&floor_max_angle);
+    if (key == "max_slides") return value.get(&max_slides);
+    return CollisionObject2D::_set(key, value);
+}
 
 Vec2 CharacterBody2D::get_gravity() const {
     SceneTree* tree = get_tree();

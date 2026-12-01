@@ -33,6 +33,10 @@ public:
 
     CollisionObject2D* as_collision_object() override { return this; }
 
+protected:
+    // collision_layer, collision_mask (bit values, as in Godot's files).
+    bool _set(std::string_view key, const Value& value) override;
+
 private:
     friend class CollisionShape2D;
     std::vector<CollisionShape2D*> shapes_;

@@ -16,6 +16,7 @@ class CanvasLayer;
 class CollisionObject2D;
 class Node2D;
 class SceneTree;
+struct Value;
 
 // The base of everything in a scene, as in Godot. A node has a name, a
 // parent, owned children and groups, and receives lifecycle callbacks
@@ -69,6 +70,12 @@ public:
     void remove_from_group(std::string_view group);
     bool is_in_group(std::string_view group) const;
 
+    // --- Properties ---
+    // Sets a property by name, as scene files do (Godot's Object.set()).
+    // Returns false if this node has no such property or the value has
+    // the wrong type.
+    bool set(std::string_view key, const Value& value) { return _set(key, value); }
+
     // --- Tree membership and freeing ---
     bool is_inside_tree() const { return tree_ != nullptr; }
     SceneTree* get_tree() const { return tree_; }
@@ -89,6 +96,9 @@ protected:
     virtual void _process(double delta) { (void)delta; }
     virtual void _draw(Canvas& canvas) { (void)canvas; }
     virtual void _exit_tree() {}
+    // Handles one property; subclasses handle theirs, then pass anything
+    // else on to their base class's _set().
+    virtual bool _set(std::string_view key, const Value& value);
 
 private:
     friend class SceneTree;

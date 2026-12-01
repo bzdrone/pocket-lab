@@ -1,5 +1,6 @@
-// The input test scene: shows what pointer input reaches the game on a
-// device. A pen, the mouse or a finger draws a trail whose dot size
+// Node types for the input scene (scenes/input.scene), plus the game's
+// type registration. The scene shows what pointer input reaches the game
+// on a device. A pen, the mouse or a finger draws a trail whose dot size
 // follows pressure and whose colour follows tilt; the eraser end clears
 // it. A readout shows the pointer's kind, position, pressure, tilt and
 // eraser state.
@@ -8,7 +9,7 @@
 #include <cstdio>
 #include <vector>
 
-#include "engine/camera_2d.h"
+#include "engine/scene_file.h"
 #include "engine/scene_tree.h"
 #include "game/common.h"
 #include "game/scenes.h"
@@ -91,18 +92,27 @@ protected:
 
 }  // namespace
 
-std::unique_ptr<Node> make_input_scene() {
-    auto scene = std::make_unique<Node>("Input");
-    scene->add_child<PenTrail>();
-    scene->add_child<CanvasLayer>()->add_child<InputReadout>();
-    return scene;
+void register_input_types(NodeRegistry& registry) {
+    registry.add<PenTrail>("PenTrail");
+    registry.add<InputReadout>("InputReadout");
 }
 
-std::unique_ptr<Node> make_scene(std::string_view name) {
-    if (name == "side") return make_side_scene();
-    if (name == "topdown") return make_topdown_scene();
-    if (name == "input") return make_input_scene();
-    return nullptr;
+void register_common_types(NodeRegistry& registry) {
+    registry.add<Level>("Level");
+    registry.add<GameState>("GameState");
+    registry.add<Block>("Block");
+    registry.add<Pickup>("Pickup");
+    registry.add<TouchControls>("TouchControls");
+    registry.add<Hud>("Hud");
+    registry.add<DebugToggles>("DebugToggles");
+}
+
+void register_game_types(NodeRegistry& registry) {
+    register_engine_types(registry);
+    register_common_types(registry);
+    register_side_types(registry);
+    register_topdown_types(registry);
+    register_input_types(registry);
 }
 
 }  // namespace pocket

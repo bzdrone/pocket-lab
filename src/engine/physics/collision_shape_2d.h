@@ -22,6 +22,8 @@ public:
     CollisionObject2D* get_owner_object() const { return owner_; }
 
 protected:
+    // shape (Rectangle(w, h) or Circle(r)), disabled, one_way_collision.
+    bool _set(std::string_view key, const Value& value) override;
     void _enter_tree() override;
     void _exit_tree() override;
 

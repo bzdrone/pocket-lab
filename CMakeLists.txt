@@ -27,7 +27,9 @@ add_library(pocket_engine STATIC
     src/engine/node2d.cpp
     src/engine/platform.cpp
     src/engine/platform_headless.cpp
+    src/engine/scene_file.cpp
     src/engine/scene_tree.cpp
+    src/engine/value.cpp
     src/engine/physics/character_body_2d.cpp
     src/engine/physics/collision_object_2d.cpp
     src/engine/physics/physics_space_2d.cpp
@@ -44,6 +46,13 @@ add_executable(pocket_lab
     src/game/side_scene.cpp
     src/game/topdown_scene.cpp)
 target_link_libraries(pocket_lab PRIVATE pocket_engine)
+
+# Scene files go next to the executable, as they will in a packaged build.
+add_custom_target(pocket_scenes ALL
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+        ${CMAKE_SOURCE_DIR}/scenes ${CMAKE_BINARY_DIR}/scenes
+    COMMENT "Copying scenes")
+add_dependencies(pocket_lab pocket_scenes)
 
 if(POCKET_WITH_SDL3)
     # SDL 3.4.2, the version Emscripten's SDL3 port uses. Built statically
@@ -75,6 +84,12 @@ enable_testing()
 add_executable(engine_tests tests/engine_tests.cpp)
 target_link_libraries(engine_tests PRIVATE pocket_engine)
 add_test(NAME engine_tests COMMAND engine_tests)
+# The headless runs end at known positions; a change means the scenes or
+# the physics behave differently.
 add_test(NAME headless_side COMMAND pocket_lab --headless --scene side --frames 120)
+set_tests_properties(headless_side PROPERTIES
+    PASS_REGULAR_EXPRESSION "player at \\(440\\.00, 324\\.00\\)")
 add_test(NAME headless_topdown COMMAND pocket_lab --headless --scene topdown --frames 120)
+set_tests_properties(headless_topdown PROPERTIES
+    PASS_REGULAR_EXPRESSION "player at \\(354\\.56, 466\\.00\\)")
 add_test(NAME headless_input COMMAND pocket_lab --headless --scene input --frames 10)

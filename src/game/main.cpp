@@ -1,7 +1,9 @@
 // Pocket Lab.
 //
-//   pocket_lab [--scene side|topdown|input]
-//       open a window (SDL3 builds); the side scene by default
+//   pocket_lab [--scene NAME]
+//       open a window (SDL3 builds) on scenes/NAME.scene, next to the
+//       executable; "side" by default. NAME may also be a path to a
+//       .scene file.
 //   pocket_lab --headless [--scene NAME] [--frames N]
 //       run without a window, with scripted input (walk right, jump);
 //       prints the player's state at the end
@@ -13,6 +15,7 @@
 
 #include "engine/node2d.h"
 #include "engine/platform_headless.h"
+#include "engine/scene_file.h"
 #include "engine/scene_tree.h"
 #include "game/common.h"
 #include "game/scenes.h"
@@ -24,6 +27,17 @@
 using namespace pocket;
 
 namespace {
+
+// A bare name means scenes/NAME.scene beside the executable.
+std::string scene_path(const std::string& name, const char* argv0) {
+    bool is_path = name.find('/') != std::string::npos ||
+                   (name.size() > 6 && name.compare(name.size() - 6, 6, ".scene") == 0);
+    if (is_path) return name;
+    std::string exe(argv0);
+    size_t slash = exe.rfind('/');
+    std::string dir = slash == std::string::npos ? "." : exe.substr(0, slash);
+    return dir + "/scenes/" + name + ".scene";
+}
 
 Node2D* find_player(SceneTree& tree) {
     auto players = tree.get_nodes_in_group("players");
@@ -66,15 +80,17 @@ int main(int argc, char** argv) {
         } else if (std::strcmp(argv[i], "--scene") == 0 && i + 1 < argc) {
             scene_name = argv[++i];
         } else {
-            std::fprintf(stderr, "usage: %s [--scene side|topdown|input] [--headless [--frames N]]\n",
-                         argv[0]);
+            std::fprintf(stderr, "usage: %s [--scene NAME|PATH] [--headless [--frames N]]\n", argv[0]);
             return 2;
         }
     }
 
-    auto scene = make_scene(scene_name);
+    NodeRegistry registry;
+    register_game_types(registry);
+    SceneError error;
+    auto scene = load_scene_file(scene_path(scene_name, argv[0]), registry, &error);
     if (!scene) {
-        std::fprintf(stderr, "unknown scene '%s' (side, topdown, input)\n", scene_name.c_str());
+        std::fprintf(stderr, "%s\n", error.to_string().c_str());
         return 2;
     }
     SceneTree tree;

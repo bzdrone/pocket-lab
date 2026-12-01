@@ -1,10 +1,10 @@
 #pragma once
 
-// Pieces shared by the test scenes.
+// Node types shared by the scenes. Each is registered by name for scene
+// files in register_game_types().
 
 #include <string>
 
-#include "engine/camera_2d.h"
 #include "engine/canvas.h"
 #include "engine/physics/area_2d.h"
 #include "engine/physics/collision_object_2d.h"
@@ -13,37 +13,73 @@
 
 namespace pocket {
 
-// Collision layers (bit values).
+class SceneTree;
+
+// Collision layers (bit values; scene files write the numbers):
+// 1 world, 2 player, 4 enemy, 8 pickup.
 constexpr uint32_t kLayerWorld = 1u << 0;
 constexpr uint32_t kLayerPlayer = 1u << 1;
 constexpr uint32_t kLayerEnemy = 1u << 2;
 constexpr uint32_t kLayerPickup = 1u << 3;
 
-// Score and lives, shared by a scene's nodes and its HUD.
-struct GameState {
-    int score = 0;
-    int lives = 3;
+// A scene's root. Properties: gravity (applied to the physics space when
+// the scene enters the tree; otherwise Godot's default stays).
+class Level : public Node {
+public:
+    Level() : Node("Level") {}
+
+protected:
+    void _enter_tree() override;
+    bool _set(std::string_view key, const Value& value) override;
+
+private:
+    bool has_gravity_ = false;
+    Vec2 gravity_{};
 };
 
-// A solid (or one-way) rectangle that draws itself.
+// Score and lives. Joins the "game_state" group, so pickups, players and
+// the HUD can find it. Properties: lives.
+class GameState : public Node {
+public:
+    GameState() : Node("GameState") {}
+
+    int score = 0;
+    int lives = 3;
+    int starting_lives = 3;
+
+    // Takes a life; on the last one, starts the game again.
+    void lose_life();
+
+protected:
+    void _ready() override { add_to_group("game_state"); }
+    bool _set(std::string_view key, const Value& value) override;
+};
+
+// The scene's GameState, or nullptr if it has none.
+GameState* find_game_state(SceneTree* tree);
+
+// A solid (or one-way) rectangle that draws itself; it makes its own
+// collision shape to match. Properties: size, color, one_way.
 class Block : public StaticBody2D {
 public:
-    Block(std::string name, Vec2 center, Vec2 size, Color color, bool one_way = false);
+    Block();
 
 protected:
     void _draw(Canvas& canvas) override;
+    bool _set(std::string_view key, const Value& value) override;
 
 private:
-    Vec2 size_;
-    Color color_;
-    bool one_way_;
+    CollisionShape2D* shape_;
+    Vec2 size_{32, 32};
+    Color color_{120, 120, 120, 255};
+    bool one_way_ = false;
 };
 
 // A collectable: adds `value` to the score when a player touches it,
-// then frees itself.
+// then frees itself. Makes its own circle shape. Properties: value.
 class Pickup : public Area2D {
 public:
-    Pickup(Vec2 center, GameState* state, int value = 10);
+    Pickup();
 
     Signal<int> collected;
 
@@ -51,16 +87,17 @@ protected:
     void _ready() override;
     void _process(double delta) override;
     void _draw(Canvas& canvas) override;
+    bool _set(std::string_view key, const Value& value) override;
 
 private:
-    GameState* state_;
-    int value_;
+    int value_ = 10;
     double time_ = 0;
 };
 
 // Touch the top third of the screen to jump; hold the left or right half
 // below it to move. Put it before the player in the tree, so the actions
-// are set before the player reads them in the same tick.
+// are set before the player reads them in the same tick, and under a
+// CanvasLayer so its zones draw in screen space.
 class TouchControls : public Node {
 public:
     TouchControls() : Node("TouchControls") {}
@@ -75,17 +112,17 @@ private:
     bool jump_ = false;
 };
 
-// Score, lives and a key hint, drawn in screen space. Add it under a
-// CanvasLayer.
+// Score, lives and a key hint, from the scene's GameState. Put it under
+// a CanvasLayer. Properties: hint.
 class Hud : public Node {
 public:
-    Hud(const GameState* state, std::string hint);
+    Hud() : Node("Hud") {}
 
 protected:
     void _draw(Canvas& canvas) override;
+    bool _set(std::string_view key, const Value& value) override;
 
 private:
-    const GameState* state_;
     std::string hint_;
 };
 

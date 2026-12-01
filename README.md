@@ -43,6 +43,23 @@ a headless-only build with no download.
 
 Use `native-release` for an optimised build.
 
+### Scene files
+
+Scenes are text files in `scenes/`, in a format inspired by Godot's
+`.tscn`: `[node name= type= parent=]` sections in tree order, each with
+`key = value` properties. `--scene NAME` loads `scenes/NAME.scene` from
+next to the executable (CMake copies the folder there on every build);
+a path to any `.scene` file works too. Values are numbers, `true`/
+`false`, `"strings"`, `Vector2(x, y)`, `Color8(r, g, b[, a])` (0-255),
+`Color(r, g, b[, a])` (0-1), and shapes `Rectangle(w, h)` and
+`Circle(r)`. A mistake stops loading with the file and line, for
+example `scenes/side.scene:23: Block 'Ground' has no property 'colour'
+that takes Color8(70, 90, 60)`.
+
+Layout and settings live in the scene file; behaviour lives in C++ node
+types registered by name (`Runner`, `Patroller`, `Tank`, `Block`,
+`Pickup`, ...), the way a Godot script is attached to a node.
+
 ### Test scenes
 
 The window shows the 720×480 game screen, letterboxed to fit if the
@@ -77,7 +94,8 @@ SDL chooses X11 on the Chromebook by default. To try Wayland:
 | `src/engine/` | The Godot-inspired engine: nodes, scene tree, signals, input, drawing, camera, platform interface |
 | `src/engine/physics/` | Collision shapes, static and character bodies, areas, the physics space |
 | `src/platform/sdl3/` | The SDL3 platform: window, input, drawing |
-| `src/game/` | The test scenes (`side`, `topdown`, `input`) and their shared pieces |
+| `src/game/` | The game's node types and their registration |
+| `scenes/` | Scene files: `side`, `topdown`, `input` |
 | `tests/` | Engine tests |
 
 ## Status
@@ -86,5 +104,5 @@ Early engine work. The game runs on a small engine of its own, written
 in C++ and inspired by Godot,
 on SDL3. It has a scene tree, signals, input, drawing in local
 coordinates, cameras and screen-space layers, and a light physics layer
-that serves side-on and top-down games alike. No game yet: three test
-scenes. See [PLAN.md](PLAN.md).
+that serves side-on and top-down games alike, with scenes loaded from
+text files. No game yet: three test scenes. See [PLAN.md](PLAN.md).

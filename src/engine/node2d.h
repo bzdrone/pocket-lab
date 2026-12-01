@@ -25,6 +25,10 @@ public:
     Vec2 get_global_position() const { return get_global_transform().origin; }
 
     Node2D* as_node2d() override { return this; }
+
+protected:
+    // position, rotation (radians), rotation_degrees, scale, visible.
+    bool _set(std::string_view key, const Value& value) override;
 };
 
 }  // namespace pocket

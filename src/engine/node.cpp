@@ -5,6 +5,7 @@
 #include "engine/canvas.h"
 #include "engine/node2d.h"
 #include "engine/scene_tree.h"
+#include "engine/value.h"
 
 namespace pocket {
 
@@ -103,6 +104,12 @@ void Node::queue_free() {
     if (!tree_ || queued_for_deletion_ || parent_ == nullptr) return;
     queued_for_deletion_ = true;
     tree_->queue_delete(this);
+}
+
+bool Node::_set(std::string_view key, const Value& value) {
+    (void)key;
+    (void)value;
+    return false;
 }
 
 std::vector<Node*> Node::child_snapshot() const {

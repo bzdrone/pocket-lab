@@ -28,6 +28,10 @@ public:
     Vec2 get_screen_origin(Vec2 viewport_size) const;
 
     Camera2D* as_camera2d() override { return this; }
+
+protected:
+    // enabled, limit_left, limit_top, limit_right, limit_bottom.
+    bool _set(std::string_view key, const Value& value) override;
 };
 
 // Draws its children in screen space, over the world and unaffected by
@@ -40,6 +44,10 @@ public:
     Vec2 offset{};
 
     CanvasLayer* as_canvas_layer() override { return this; }
+
+protected:
+    // layer, offset.
+    bool _set(std::string_view key, const Value& value) override;
 };
 
 }  // namespace pocket

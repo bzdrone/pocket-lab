@@ -1,0 +1,13 @@
+; Input test scene: draw with a pen, the mouse or a finger to see what a
+; device passes through. No camera, so world coordinates are screen
+; pixels.
+
+[scene format=1]
+
+[node name="Input" type="Node"]
+
+[node name="PenTrail" type="PenTrail" parent="."]
+
+[node name="ReadoutLayer" type="CanvasLayer" parent="."]
+
+[node name="InputReadout" type="InputReadout" parent="ReadoutLayer"]

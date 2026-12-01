@@ -27,6 +27,10 @@ public:
 
     Kind kind() const override { return Kind::Area; }
 
+protected:
+    // monitoring.
+    bool _set(std::string_view key, const Value& value) override;
+
 private:
     friend class PhysicsSpace2D;
     std::vector<CollisionObject2D*> bodies_;

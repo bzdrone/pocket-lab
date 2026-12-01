@@ -20,6 +20,9 @@ the publication review.
 - Build with the CMake presets (see README.md). Run
   `ctest --preset native-debug` after engine changes; debug builds use
   sanitizers, so treat their reports as failures.
+- Scene layouts and settings go in `scenes/*.scene`, behaviour in C++
+  node types registered by name. A new property needs a `_set()` case
+  that passes unknown keys on to the base class.
 - Device code stays behind the `Platform` interface: only the SDL3
   platform implementation calls SDL; the rest of `src/engine/` and
   `src/game/` never do.

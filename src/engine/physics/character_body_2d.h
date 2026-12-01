@@ -51,6 +51,11 @@ public:
 
     Kind kind() const override { return Kind::Character; }
 
+protected:
+    // motion_mode ("grounded" or "floating"), up_direction,
+    // floor_max_angle (radians), max_slides.
+    bool _set(std::string_view key, const Value& value) override;
+
 private:
     void record(Vec2 normal, CollisionObject2D* collider);
 
