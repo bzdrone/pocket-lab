@@ -1,4 +1,4 @@
-# Domain analysis: 2D combined-arms games
+# Domain analysis: real-time 2D games
 
 **Status: draft.** This is Pocket Lab's domain analysis, in product line
 engineering (PLE) terms: the scope of the family of games, what they
@@ -13,7 +13,8 @@ commercial games the user has worked on (their designs, numbers, code or
 internal practices); the games here are original.
 
 Decisions and the order of work stay in [PLAN.md](PLAN.md) ("Product
-line direction").
+line direction"). The [kit driver list](docs/KIT-DRIVERS.md) maps games
+and reference projects to candidate kit features and game-owned policy.
 
 ## Terms
 
@@ -41,19 +42,57 @@ vehicle commands, and Town Sweep decides where its bots drive.
 
 ## Scope
 
-**In:** small 2D games where teams of units (soldiers or characters,
-vehicles, aircraft) fight over terrain with roads and buildings, with
-scores and a win condition; seen top-down or side-on; played on the
-handheld, the Chromebook and the web.
+**In:** small real-time 2D games in two families, targeting the
+handheld, Chromebook and web:
 
-**Members:** Town Sweep (top-down, fixed camera, waves), Command Seat
-(top-down, following camera, orders and economy), Battle victory
-(side-scrolling battlefield).
+- **Combined arms:** units fight over terrain; vehicle movement, teams,
+  and battlefield objectives matter. Members: Town Sweep (fixed camera,
+  waves), Command Seat (following camera, orders and economy), and
+  Battle Victory (side-scrolling battlefield).
+- **Roguelike-style dungeon games:** an adventurer explores a dungeon,
+  encounters monsters, and acquires and uses items over a run. Rogue 5.4
+  is the behavioural reference.
+  A Pocket Lab adaptation would use the same real-time simulation as
+  the other games; it would port mechanics, not Rogue's turn scheduler.
+  No such game is implemented here.
 
-**Out:** Leaf Leap (a platformer; it may use the engine, but not the
-domain features). Anything 3D.
+**Out:** turn-based simulation, Leaf Leap (a platformer outside these two
+families), and 3D games.
 
-## Commonality and variability: the two first games
+## Commonality and variability across families
+
+| Concern | Combined-arms examples | Roguelike example |
+|---|---|---|
+| Simulation | Real-time, fixed simulation ticks | Same clock; movement and attacks don't wait for a player turn |
+| Space | Continuous movement on authored terrain, sometimes along roads | Tile occupancy is an option on authored or generated levels; it does not imply turn-based play |
+| Actors | Players, bots, mobile vehicles, and fixed turret vehicles | Adventurer and monsters can be on opposing teams without a player record per monster |
+| Combat | Aim and fire; projectiles can resolve on later ticks | Melee, ranged attacks and throws; action timing is tuned for real-time play |
+| Equipment | Fixed guns, slots, independent mounts, or temporary rewards | Carry an item, wield one, or throw one from the pack; wielding can be blocked |
+| Progress | Match goals, waves, lives or respawns | Dungeon depth and run goals; death can end the run |
+
+Teams are common to combat in both families. Other candidates for
+sharing include action intent, equipment definition versus instance
+state, combat results, and acquiring items or rewards. The families
+use the same simulation clock but need not share movement, dungeon
+generation, or battlefield rules.
+
+## Teams and stationary vehicles
+
+- **Teams describe combat affiliation.** A solo adventurer and the
+  monsters can belong to opposing teams just as player and bot units do
+  in Town Sweep. An actor can have a team without a persistent player
+  record, vehicle occupant, or team score. A team isn't a requirement
+  for scenery or items. The kit uses affiliation for targeting and hit
+  attribution; each game chooses policies such as friendly fire and
+  whether to show team scores or colours.
+- **A standalone turret is a stationary vehicle.** Its base does not
+  translate or follow routes. Its weapon can still aim and fire. It
+  uses the same vehicle combat rules for teams, health, targeting,
+  weapons and damage as a mobile vehicle, without needing a driver or
+  movement controller. A **turret mount** is different: it is the
+  aiming part on a vehicle, mobile or stationary, not a separate unit.
+
+## Commonality and variability: the first two combined-arms games
 
 | | Town Sweep | Command Seat |
 |---|---|---|
@@ -106,6 +145,20 @@ resolving to a new object.
 Undecided: spawning
 (Command Seat's factories produce units, close to `Spawn`).
 
+## Weapons and pickups
+
+[Weapons: product-line domain requirements](docs/WEAPONS.md) records the
+common firing contract, variation points and binding times, and the
+reference games that motivate them. Equipping a different weapon,
+selecting one already carried, and temporarily modifying a weapon are
+separate operations. The kit executes the selected behaviour; the game
+chooses when equipment or rewards are granted. A shot keeps the weapon
+and source it had when fired, even if the unit switches before impact.
+
+Town Sweep currently has one gun per vehicle and no ammo inventory.
+The first pickup could exercise either a timed modifier or temporary
+equipping. The choice is open; neither requires inventory slots.
+
 ## HUD and on-screen text
 
 What games in the genre show, by kind:
@@ -155,45 +208,38 @@ waves"); each application chooses which kinds it shows and its layout
 icon), victim, sometimes modifiers (assist, vehicle kill, team kill);
 names in team colours; a few short-lived lines in a corner. It needs:
 
-- **Damage attribution:** every hit records its attacker, team and cause.
-  Today a `Bullet` does not record its shooter.
-- **A domain event** `unit_destroyed(victim, attacker, cause)` that any
-  feature listens to: the kill feed adds a line; Score awards points by
-  the application's rules (today `Enemy` adds its own score); Waves sees
-  its enemies go (today it polls the `enemies` group); later, end-screen
-  statistics count kills per team.
+- **Damage attribution:** vehicle hits record attacker, team and cause.
+  Weapon definition identity at fire time is a proposed extension.
+- **A domain event** `unit_destroyed(victim, attacker, cause)` already
+  drives Score and Town Sweep's wave tracking. A future feed can add a
+  line from the same event; end-screen statistics can count it per team.
 
 ## Players, soldiers and vehicles
 
-Steered by the user (2026-12-01): a **player** is separate from what it
-controls, and humans and NPCs follow the same rules.
+This participant model is for combined arms. The first-pass analysis of
+[vehicle-enabled shooters](docs/VEHICLES-AND-SEATS.md) covers seats,
+control assignments, and multiplayer. Network play is a design target,
+not part of the current Pocket Lab build.
 
-- **Player:** a participant that lasts the whole match: team, name,
-  score and statistics, and a controller. Every combatant is a player,
-  including NPCs; an NPC is simply a player with a bot controller.
-- **Controller** (one per player): **human** (local input; later a
-  remote human over the network) or **bot** (AI). Any player can be
-  switched to a bot, for example to fill a team or replace a human who
-  leaves.
-- **What the player controls:** at any moment, exactly one of
-  - a **soldier** (on foot),
-  - a **vehicle**, with the player's soldier inside it, or
-  - **nothing**, while dead (waiting to respawn, or out).
-- **Vehicles have seats** (driver, gunner, passenger). A vehicle may be
-  empty. The player in the driver's seat steers it; a gunner aims its
-  turret.
-- **Same rules for everyone:** bots enter vehicles, die and respawn the
-  way humans do, so the rules are written once.
+- **Player:** a match participant with identity, team and statistics,
+  separate from the body they control. A bot may be a participant; an
+  autonomous turret or dungeon monster need not have a player record.
+- **Controller:** a source of command intent (local human, remote human,
+  or bot). All use the same gameplay rules; in a network session the
+  server, not the controller, decides the outcome.
+- **Control context:** on foot, a vehicle assignment, or none (such as
+  waiting to respawn). A vehicle assignment can be implicit in a
+  vehicle-only game or granted by a seat. Multiple participants can
+  control different parts of one vehicle at the same time.
+- **Seat:** grants particular controls: drive, aim and fire a mount,
+  both, or neither. The gunner seat in a stationary turret works like
+  the one in a tank: the seat grants control and the mount keeps its
+  weapon state. Empty seats do not need fake occupants for automation.
 
-**Why it helps:**
-
-- Humans and bots produce the same thing, *commands per physics tick*
-  (move, aim, fire, enter or exit), so a bot, a local human and later a
-  remote human are interchangeable. This is also what netcode prediction,
-  traces and replay work on.
-- Body code (soldier, vehicle) holds no input or AI logic; controller
-  code holds no physics. Today `Tank` mixes player input with the
-  vehicle, and `Enemy` mixes AI with the vehicle.
+Body code applies commands; controller code supplies intent. Town
+Sweep already separates those roles, but each vehicle currently has one
+controller and no enterable seats. Multiplayer should use the same
+command semantics rather than a parallel set of combat rules.
 
 **Variation points (games differ here):**
 
@@ -201,7 +247,7 @@ controls, and humans and NPCs follow the same rules.
 |---|---|---|---|
 | Soldiers on foot | yes / no (vehicle-only) | no: the soldier is implicit in the tank | yes |
 | Enter and exit vehicles | yes / no | no | yes |
-| Seats per vehicle | driver only / driver + gunner / + passengers | driver only | to decide |
+| Seats per vehicle | combined seat / separate driver and gunner / passengers | implicit drive and fire, no seat transitions | to decide |
 | Vehicle destroyed with occupants | occupants die / eject | die | to decide |
 | Respawn | lives / timer / team tickets / none | lives (player); none (wave enemies) | to decide |
 | Spawn location | fixed start / spawn points / base or vehicle | fixed start | base |
@@ -216,8 +262,9 @@ soldier never leaves it.
 
 ## Navigation
 
-**Path planning** (finding a route) and **path following** (driving or
-walking it) are shared by every game and every bot.
+For the combined-arms games, **path planning** (finding a route) and
+**path following** (driving or walking it) are candidate shared features.
+A roguelike can use tile-based planning without continuous steering.
 
 - **Planning:** a search such as A* over a graph built from the terrain:
   the tile grid with movement costs per tile type, the road graph, or
@@ -246,8 +293,34 @@ walking it) are shared by every game and every bot.
 
 ## Feature model (first draft)
 
+The two families below describe scope, not runtime manifest switches.
+Real-time fixed ticks are common to both. A tile step is a movement
+choice, not a simulation clock.
+
 ```
-Game
+Pocket Lab game
+├── Simulation (shared):         RealTimeFixedTick
+├── Session (per game):          Standalone | Multiplayer (or; multiplayer planned)
+├── Movement (per game):         Continuous | TileStep
+├── Combat (optional):
+│   ├── Teams (shared for combat): affiliation for targeting and attribution
+│   └── Equipment:              see docs/WEAPONS.md
+├── CombinedArms (family)
+│   └── Battlefield features:   see detail below
+└── Roguelike (family)
+    ├── Dungeon:                 tiles, occupancy, levels or floors
+    ├── Layout source:           Authored | Generated (or both)
+    ├── Loot (optional):         Carry | Wield | Use | Throw (or)
+    └── Run rules:                progression, death and completion
+```
+
+### Combined-arms detail
+
+Features marked shared here are shared candidates within combined arms,
+not requirements imposed on roguelikes.
+
+```
+Combined-arms game
 ├── View (alternative):          SideOn | TopDown
 ├── Camera (alternative):        Fixed | Follow
 ├── Platform (build time):       Native | Web | Handheld
@@ -260,20 +333,24 @@ Game
 │   │                            the road graph; path following to commands
 │   ├── Elevation (optional):    heightmap: slopes, line of sight
 │   └── FogOfWar (optional)
-├── Teams (shared):              every unit and building has a team;
-│                                damage, targeting and colours follow it
 ├── Players (shared):            team, score, stats, one controller
-│   ├── Controller (alternative per player): Human (local; later remote) | Bot
-│   ├── Controls (one at a time): Soldier | Vehicle (soldier inside) | none
+│   ├── Controller (alternative per player): Human (local or remote) | Bot
+│   ├── Control context:         OnFoot | VehicleAssignment (implicit or seat) | None
 │   ├── Respawn (alternative):    Lives | Timer | Tickets | None
 │   ├── SpawnLocation (or):       FixedStart | SpawnPoints | Base
 │   └── Orders (optional):        commander gives orders to bot players
 ├── Units:                       kind: Soldier | Vehicle | Aircraft;
-│   │                            Turrets, Combat (health, bullets)
+│   │                            Combat (health, damage)
+│   ├── Vehicles:                mobility: Mobile | Stationary (e.g. turret)
 │   ├── SoldiersOnFoot (optional)
-│   ├── Seats (shared):          Driver | Gunner | Passenger (or)
-│   ├── EnterExit (optional):    requires SoldiersOnFoot
+│   ├── Seats (optional):        Driver | Gunner | Combined | Passenger (or)
+│   ├── EnterExit (optional):    requires Seats and SoldiersOnFoot
 │   ├── OccupantsOnDestroy (alternative): Die | Eject
+│   ├── Weapons (optional per unit; proposed):
+│   │   ├── Firing (shared when armed): intent, mount, cadence, shot effect
+│   │   ├── Arrangement (alternative per unit): Single | WeaponSlots | IndependentMounts
+│   │   └── Options (or):        RuleDrivenEquip | ManualSlotSelection |
+│   │                            TimedModifier | FiniteAmmo | MagazineReload | Heat
 │   ├── DamageAttribution (shared): hits record attacker, team, cause
 │   └── AI (for Bot controllers): plan and follow paths (shared);
 │                                choosing goals (alternative): RoamRoads | MoveToOrders
@@ -294,8 +371,9 @@ Game
     ├── Alert (optional)
     └── Radar (optional)
 Constraints: Handheld ⇒ Gamepad; PointSelect ⇒ Pointer ∨ VirtualCursor;
-             EnterExit ⇒ SoldiersOnFoot; Eject ⇒ SoldiersOnFoot;
+             EnterExit ⇒ Seats ∧ SoldiersOnFoot; Eject ⇒ SoldiersOnFoot;
              Orders ⇒ Bot controllers on the commander's team;
+             ManualSlotSelection ⇒ WeaponSlots; MagazineReload ⇒ FiniteAmmo;
              Waves ⇒ WavesCleared; KillFeed ⇒ Teams ∧ DamageAttribution;
              HUD Status needs ≥1 Rules feature;
              cross-device replay ⇒ fixed-point real_t

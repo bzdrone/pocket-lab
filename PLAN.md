@@ -82,7 +82,7 @@ is; history belongs in Git.
   needs neither.
 - **Art:** code-rendered, hand-drawn, or mixed.
 - **Public or private:** private for now.
-- **Product line short name** for the 2D combined-arms domain. Ideas so
+- **Product line short name** for the 2D game domain. Ideas so
   far: Sandtable, Muster, Theatre, Kriegsspiel; avoid names echoing
   existing titles (Battle-, -front, -field, -zone).
 - **Choosing the game:** one executable per game (each its own handheld
@@ -341,14 +341,35 @@ features are the **platform**, and each game (**Town Sweep**, later
 uses and sets their parameters. Variability is introduced **a bit at a
 time**, only when a game needs it; nothing is extracted ahead of need.
 
-**Domain: 2D combined-arms games** (decided 2026-12-01). Teams of units
-(soldiers or characters, vehicles, aircraft) fight over terrain with
-roads and buildings, with scores and a win condition. The **domain
-analysis** (scope, commonality and variability of Town Sweep and Command
-Seat, the HUD and on-screen text kinds, events, and the feature model) is
-in [DOMAIN.md](DOMAIN.md): a draft, done by the agent from public,
-genre-level knowledge and steered by the user (see its sources rule). A
-short name for the product line is open.
+**Domain: real-time 2D games.** Combined arms remains the first
+implementation track (Town Sweep, then Command Seat). Roguelike-style
+mechanics such as dungeon generation, loot and wielding are in scope,
+but a roguelike must adapt them to real-time fixed ticks. Rogue 5.4 is a
+reference, not a turn-based target. Tile-based movement is still an
+option. This scope does not schedule a roguelike build or add a dungeon-generation
+dependency. See [DOMAIN.md](DOMAIN.md) for the feature model, the
+[kit driver list](docs/KIT-DRIVERS.md) for which projects exercise it,
+and the [weapons requirements](docs/WEAPONS.md) for weapon variation
+points. A short name is open.
+
+**Shared combat concepts:** keep teams in the domain, including for a
+solo adventurer versus monsters. Team affiliation does not require a
+player record or team scoring. A standalone turret is a stationary
+vehicle: it shares vehicle combat and can aim without a driver or a
+movement controller. A rotating weapon mount on a vehicle is not a
+separate vehicle. The [vehicle-enabled shooter analysis](docs/VEHICLES-AND-SEATS.md)
+compares solo vehicles, separate driver and gunner seats, and enterable
+stationary turrets. Multiplayer is a design target: the server resolves
+seat and control changes using the same rules as standalone play. This
+analysis does not change the implementation order.
+
+### Working design principles
+
+Use [Design principles](docs/DESIGN-PRINCIPLES.md) to review system
+proposals and implementation trade-offs. Keep Pocket Lab's concrete
+choices here and in the relevant feature docs.
+
+### Platform and applications
 
 **Layers (target):** engine, kit, and game. See the
 [PLE terminology mapping](DOMAIN.md#terms).

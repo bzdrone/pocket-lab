@@ -1,0 +1,56 @@
+# Projects that shape the Pocket Lab kit
+
+This is a working list of **domain drivers**: what each project asks of
+Pocket Lab, what could belong in the common kit, and what should stay
+with the game or source project. A reference can test a design without
+being a Pocket Lab product or a dependency. A scripted previs shows a
+player-facing idea, not proof of the underlying gameplay.
+
+[DOMAIN.md](../DOMAIN.md) records scope and shared concepts;
+[PLAN.md](../PLAN.md) owns implementation order. All Pocket Lab games
+use real-time fixed ticks. Teams are common to combat; inventory, roads,
+vehicle seats and team scoring are not.
+
+## Games and candidate games
+
+| Project and evidence | Projection into the common kit | Keep in the game or owning project |
+|---|---|---|
+| **Town Sweep — current Pocket Lab consumer**. The scene and rules are in `games/town_sweep/`. The 2D previs adds bonus and weapon pickups. | Exercises teams, controller intent, vehicle movement, firing and destruction events. Pickups can test the boundary between collecting a reward and applying it; rapid fire and temporary equip test different weapon features. The ordinary gun must still work without inventory. | Wave schedule, road-roaming choices, spawn sites, pickup eligibility and rewards, score and results presentation. |
+| **Command Seat — planned Pocket Lab consumer**. The 2D previs shows driving while issuing orders, scouting, harvesting and building. | First test of move-to orders: the game chooses a goal, the kit follows it and reports arrival or failure. Also tests allied units using the same combat as the player. Finite ammo, visibility and production are later candidates, not prerequisites. | Selection interaction, lunar levels, mission goals, economy and build policy. Do not read the scripted previs as a finished order or navigation system. |
+| **Battle Victory — side-view candidate**. The 2D previs shows a gunship supporting an advancing column and attacking defended bases. | Tests teams and damage across ground, airborne and stationary units. A standalone turret is a stationary vehicle; aiming and firing must not depend on driving. Separately triggered equipment may have independent supply or heat. A second use alongside Command Seat may justify a production feature. | Lane tactics, production schedule, gunship controls and tuning, and the base-destruction mission. Side-view gravity and camera are engine concerns. |
+| **Roguelike-style dungeon game — adaptation candidate**. Its behavioural reference is Rogue 5.4. No Pocket Lab game exists yet. | Tests two hostile teams without multiplayer or vehicle assumptions. Separates pickup into a pack, wielding, and using or throwing a carried item. Attacks can use instance state and stacks without magazine reload. Tile movement, if used, still runs on fixed ticks. | Dungeon generation, item naming, run progression, loot tables, equip policy, and real-time combat pacing belong to the adaptation. Do not port the turn scheduler. |
+| **Wheels Up — exploratory comparison, not a scheduled Pocket Lab game**. The 2D previs follows a driver from car to foot to aircraft. | Tests changing the controlled body without changing the participant, team, or the equipment carried by each body. A handoff is not a weapon swap. It can help check the boundaries between possession, motion, and equipment. | Pursuit tiers, traffic rules, escape objective and flight feel. A city sandbox is not a new domain family just because this reference is listed. |
+
+The 2D previs source is **video-toolkit** ([GitHub](https://github.com/bzdrone/video-toolkit),
+`videos/` and the corresponding `lib/` directories). It owns the
+storyboards, animations and asset production, not kit gameplay.
+Pocket Lab's existing sprite sheet is a separate asset transfer with
+its source and checksum in [the asset notes](../assets/sprites/README.md).
+
+## References that test particular boundaries
+
+| Reference project | What it contributes | What it does not imply |
+|---|---|---|
+| **Arcade Shooter** ([GitHub](https://github.com/bzdrone/arcade-shooter), `gungame.ts`, `shooter.ts`) | A game rule can replace a weapon without manual selection or inventory. An in-flight shot keeps its original weapon identity; the game decides whether it advances progression. | No need to import a weapon ladder, MakeCode runtime, or Portal API. |
+| **Phaser Shooter** ([GitHub](https://github.com/bzdrone/phaser-shooter), `src/portal/weapons.js`) | Manual slot selection is distinct from equipping a replacement. Item ammo persists across swaps; reload cancellation and equip delay are policies. Contrasts with Town Sweep's single gun. | No default inventory, magazine, or Portal compatibility layer for Pocket Lab. |
+| **Multiplayer networking** (the author's netcode writing) | A future platform concern: fixed-tick commands and outcomes should be observable so prediction, traces and playback can be tested. Keep simulation state separate from presentation. | No networking requirement for every game, and no lockstep commitment. |
+| **A small side-view platformer** (separate project) | Engine and scope comparison: a small project can exercise side-view collision and overlap pickups without needing the combat kit. | Not a kit consumer; standalone platformers are outside scope, and its previs is not a source for reuse. |
+
+## How to use the list
+
+1. **Name the consumer and observable behaviour.** A test should be able
+   to tell whether the feature worked. Mark whether the evidence is a
+   playable implementation, a scripted previs, or a proposed adaptation.
+2. **Check a contrasting consumer.** For example, Town Sweep can grant a
+   temporary firing modifier, Arcade Shooter demonstrates replacing the
+   equipped weapon, and a dungeon game may grant a carried item that
+   never auto-equips. Those are separate operations. See the
+   [weapons requirements](WEAPONS.md) for the detailed contract.
+3. **Place the behaviour before extracting it.** The engine provides
+   ticks, input and collision. The kit resolves reusable operations such
+   as aiming, firing and damage. The game chooses policy and content,
+   such as who is eligible or when a reward spawns. If only one title
+   needs a rule, keep it there unless there is a clear shared boundary.
+4. **Record what was proven.** Point to a scene or focused test when a
+   game actually uses the kit feature. Keep the rest marked as a
+   candidate; the list is not a commitment to build every variant.

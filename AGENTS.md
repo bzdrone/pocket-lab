@@ -11,6 +11,7 @@ the publication review.
 ## Rules
 
 - Work in the repository root with full paths.
+- Review system designs against [docs/DESIGN-PRINCIPLES.md](docs/DESIGN-PRINCIPLES.md).
 - Keep design decisions and open questions in PLAN.md, and durable
   descriptions in README.md. Docs describe the project as it is; history
   belongs in Git.
