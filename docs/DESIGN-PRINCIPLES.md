@@ -48,8 +48,10 @@ workload before making a costly optimization.
 
 ## Minimum cognitive load
 
-- **For developers:** use consistent domain terms, visible ownership,
-  and one clear way to do common things. A maintainer should be able to
+- **For developers:** use consistent terms, visible ownership,
+  and one clear way to do common things. In code and docs for game
+  authors, say engine, kit and game rather than PLE terms (see
+  [which terms when](PLE-DOMAIN.md#terms)). A maintainer should be able to
   trace a request to its result without holding unrelated machinery in
   mind.
 - **For players and other users:** keep controls predictable, make the

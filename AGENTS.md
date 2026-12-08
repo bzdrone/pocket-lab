@@ -1,7 +1,9 @@
 # Pocket Lab — project instructions
 
-Read README.md and PLAN.md first, and DOMAIN.md (the domain analysis)
-for work on the product line.
+Read README.md and PLAN.md first. Pocket Lab is a software product line
+(engine and kit shared by a family of games); for that framing and its
+terms, read docs/PLE-DOMAIN.md, the product line engineering (PLE)
+domain analysis. "Domain" here means the PLE domain, not a DDD model.
 
 This is a **private** project, registered only in the hub's private
 layer. Keep it that way unless the user explicitly asks to make it

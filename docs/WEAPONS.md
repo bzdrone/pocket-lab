@@ -6,7 +6,7 @@ pickup must include. Pocket Lab currently has a single gun per armed
 vehicle. The reusable kit is a primary deliverable; games exercise
 different configurations of it. The scope includes combined arms and
 roguelike-style dungeon games, all running on real-time fixed ticks.
-See [DOMAIN.md](../DOMAIN.md) for the feature model and
+See the [PLE domain analysis](PLE-DOMAIN.md) for the feature model and
 [PLAN.md](../PLAN.md) for implementation decisions. The [vehicles and
 seats analysis](VEHICLES-AND-SEATS.md) covers who may control a mount,
 including in multiplayer; the weapon retains its state across handoffs.

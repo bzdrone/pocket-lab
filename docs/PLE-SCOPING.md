@@ -1,19 +1,21 @@
-# Projects that shape the Pocket Lab kit
+# Product line scoping: games and drivers
 
-This is a working list of **domain drivers**: what each project asks of
-Pocket Lab, what could belong in the common kit, and what should stay
-with the game or source project. A reference can test a design without
-being a Pocket Lab product or a dependency. A scripted previs shows a
-player-facing idea, not proof of the underlying gameplay.
+This is Pocket Lab's **product line scoping** record: the projects
+(**drivers**) that shape what belongs in the shared platform (engine and
+kit) and what stays with an individual game or source project. A
+reference can test a design without being a Pocket Lab product or a
+dependency. A scripted previs shows a player-facing idea, not proof of
+the underlying gameplay.
 
-[DOMAIN.md](../DOMAIN.md) records scope and shared concepts;
+The [PLE domain analysis](PLE-DOMAIN.md) records scope, shared concepts
+and the [terms](PLE-DOMAIN.md#terms) used here;
 [PLAN.md](../PLAN.md) owns implementation order. All Pocket Lab games
 use real-time fixed ticks. Teams are common to combat; inventory, roads,
 vehicle seats and team scoring are not.
 
 ## Games and candidate games
 
-| Project and evidence | Projection into the common kit | Keep in the game or owning project |
+| Project and evidence | Projection into the shared platform | Keep in the game or owning project |
 |---|---|---|
 | **Town Sweep — current Pocket Lab consumer**. The scene and rules are in `games/town_sweep/`. The 2D previs adds bonus and weapon pickups. | Exercises teams, controller intent, vehicle movement, firing and destruction events. Pickups can test the boundary between collecting a reward and applying it; rapid fire and temporary equip test different weapon features. The ordinary gun must still work without inventory. | Wave schedule, road-roaming choices, spawn sites, pickup eligibility and rewards, score and results presentation. |
 | **Command Seat — planned Pocket Lab consumer**. The 2D previs shows driving while issuing orders, scouting, harvesting and building. | First test of move-to orders: the game chooses a goal, the kit follows it and reports arrival or failure. Also tests allied units using the same combat as the player. Finite ammo, visibility and production are later candidates, not prerequisites. | Selection interaction, lunar levels, mission goals, economy and build policy. Do not read the scripted previs as a finished order or navigation system. |
@@ -28,6 +30,11 @@ Pocket Lab's existing sprite sheet is a separate asset transfer with
 its source and checksum in [the asset notes](../assets/sprites/README.md).
 
 ## References that test particular boundaries
+
+Use shooter-genre research
+when reviewing the kit's match modes, objectives, teams, equipment, and
+player life cycle. That research keeps the source evidence and the candidate
+feature boundaries separate from Pocket Lab's design decisions.
 
 | Reference project | What it contributes | What it does not imply |
 |---|---|---|

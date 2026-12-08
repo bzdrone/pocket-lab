@@ -1,24 +1,39 @@
-# Domain analysis: real-time 2D games
+# Product line engineering (PLE) domain: real-time 2D games
 
-**Status: draft.** This is Pocket Lab's domain analysis, in product line
-engineering (PLE) terms: the scope of the family of games, what they
-have in common, what varies, and the feature model that records it. The
-analysis is done by the agent from the current code and public, general
-knowledge of the genre; the user steers it (accepting, rejecting or
-redirecting at a high level).
+**Status: draft.** Pocket Lab is being built as a small software product
+line: a shared platform (the engine and the kit) and a family of games
+built on it. This file is the product line's **domain analysis** in
+product line engineering (PLE) terms: the scope of the family of games,
+what they have in common, what varies, and the feature model that
+records it. Start here for the framing and the terms used across the
+repository.
+
+**"Domain" in Pocket Lab means the PLE domain:** the family of games the
+platform serves. It does not mean a domain-driven design (DDD) model or
+just a subject area. A "domain analysis" elsewhere in `docs/` analyses
+one area of that family, such as weapons or vehicles.
+
+The analysis is done by the agent from the current code and public,
+general knowledge of the genre; the user steers it (accepting, rejecting
+or redirecting at a high level).
 
 **Sources rule (decided 2026-12-01):** the analysis uses only public,
 genre-level knowledge. It does not ask for, use or record specifics from
 commercial games the user has worked on (their designs, numbers, code or
 internal practices); the games here are original.
 
-Decisions and the order of work stay in [PLAN.md](PLAN.md) ("Product
-line direction"). The [kit driver list](docs/KIT-DRIVERS.md) maps games
-and reference projects to candidate kit features and game-owned policy.
+Decisions and the order of work stay in [PLAN.md](../PLAN.md) ("Product
+line direction"). [Product line scoping](PLE-SCOPING.md) maps games
+and reference projects (drivers) to candidate platform features and
+game-owned policy.
+Focused analyses of single areas: [weapons](WEAPONS.md) and
+[vehicles and seats](VEHICLES-AND-SEATS.md). System designs are
+reviewed against the [design principles](DESIGN-PRINCIPLES.md).
 
 ## Terms
 
-Use **engine**, **kit**, and **game** in everyday Pocket Lab discussions.
+Pocket Lab has everyday names and PLE names for the same parts; see
+"Which terms when" below.
 
 | Pocket Lab term | PLE term | Scope |
 |---|---|---|
@@ -39,6 +54,20 @@ vehicle commands, and Town Sweep decides where its bots drive.
   at build time (CMake), load time (scene files, manifests) or run time.
 - **Commonality and variability analysis:** sorting what is the same
   across the family from what varies. This document is that analysis.
+- **Scoping:** deciding which games are in the product line, what
+  belongs in the shared platform, and what stays in a single game. The
+  games, candidates and reference projects that inform those decisions
+  are called *drivers* (see [PLE-SCOPING.md](PLE-SCOPING.md)).
+
+**Which terms when.** Use PLE terms (domain, application, platform,
+variation point, binding time) when planning or reviewing the product
+line itself: its scope, what is shared, what varies, and when a choice
+is made. Use **engine**, **kit** and **game** when building or using it:
+code, comments, names, scene and game files, commit messages, and docs
+for someone making a game. A game's author should not need PLE
+vocabulary to use the kit. Loose use of the near-synonyms (domain for
+shared kit work, application for a game) is fine; don't rewrite one
+into the other just for consistency.
 
 ## Scope
 
@@ -147,7 +176,7 @@ Undecided: spawning
 
 ## Weapons and pickups
 
-[Weapons: product-line domain requirements](docs/WEAPONS.md) records the
+[Weapons: product-line domain requirements](WEAPONS.md) records the
 common firing contract, variation points and binding times, and the
 reference games that motivate them. Equipping a different weapon,
 selecting one already carried, and temporarily modifying a weapon are
@@ -217,7 +246,7 @@ names in team colours; a few short-lived lines in a corner. It needs:
 ## Players, soldiers and vehicles
 
 This participant model is for combined arms. The first-pass analysis of
-[vehicle-enabled shooters](docs/VEHICLES-AND-SEATS.md) covers seats,
+[vehicle-enabled shooters](VEHICLES-AND-SEATS.md) covers seats,
 control assignments, and multiplayer. Network play is a design target,
 not part of the current Pocket Lab build.
 
@@ -304,7 +333,7 @@ Pocket Lab game
 ├── Movement (per game):         Continuous | TileStep
 ├── Combat (optional):
 │   ├── Teams (shared for combat): affiliation for targeting and attribution
-│   └── Equipment:              see docs/WEAPONS.md
+│   └── Equipment:              see WEAPONS.md
 ├── CombinedArms (family)
 │   └── Battlefield features:   see detail below
 └── Roguelike (family)

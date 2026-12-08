@@ -3,8 +3,8 @@
 // player's tank and enemies), bullets and explosions.
 //
 // A Player has a controller and a body. The controller decides (from
-// input or AI); the body moves, aims and fires. See DOMAIN.md, "Players,
-// soldiers and vehicles".
+// input or AI); the body moves, aims and fires. See docs/PLE-DOMAIN.md,
+// "Players, soldiers and vehicles".
 
 #include <algorithm>
 #include <cmath>

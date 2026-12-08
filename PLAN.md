@@ -347,10 +347,11 @@ mechanics such as dungeon generation, loot and wielding are in scope,
 but a roguelike must adapt them to real-time fixed ticks. Rogue 5.4 is a
 reference, not a turn-based target. Tile-based movement is still an
 option. This scope does not schedule a roguelike build or add a dungeon-generation
-dependency. See [DOMAIN.md](DOMAIN.md) for the feature model, the
-[kit driver list](docs/KIT-DRIVERS.md) for which projects exercise it,
-and the [weapons requirements](docs/WEAPONS.md) for weapon variation
-points. A short name is open.
+dependency. See the [PLE domain analysis](docs/PLE-DOMAIN.md) for the
+feature model, [product line scoping](docs/PLE-SCOPING.md) for the
+games and reference drivers that exercise it, and the
+[weapons requirements](docs/WEAPONS.md) for weapon variation points. A
+short name is open.
 
 **Shared combat concepts:** keep teams in the domain, including for a
 solo adventurer versus monsters. Team affiliation does not require a
@@ -372,7 +373,7 @@ choices here and in the relevant feature docs.
 ### Platform and applications
 
 **Layers (target):** engine, kit, and game. See the
-[PLE terminology mapping](DOMAIN.md#terms).
+[PLE terminology mapping](docs/PLE-DOMAIN.md#terms).
 
 - `src/engine/`: the core; knows no game.
 - `src/features/`: the kit, whose shared game features each have tests and a
@@ -396,7 +397,7 @@ results may move only with a reason):
 1. **Done (2026-12-01):** `GameState` split into `Match`, `Score`,
    `Lives` and `PlayerHealth` (see "Scene files"). The headless results
    of all five runs are unchanged; screenshots show the HUD as before.
-2. **Done (2026-12-01):** players and controllers (see DOMAIN.md,
+2. **Done (2026-12-01):** players and controllers (see docs/PLE-DOMAIN.md,
    "Players, soldiers and vehicles"). A `Player` node has a `Controller`
    child (`HumanController` with the old tank input code, or
    `BotController` with the old enemy AI: road-roaming, chasing, `seed`,
@@ -455,7 +456,7 @@ results may move only with a reason):
    destroying an enemy building. Built only from shared features plus
    its own; any feature it has to fork or work around shows a boundary
    in the wrong place. This step brings terrain, roads and path planning
-   and following (domain features per DOMAIN.md, "Navigation")
+   and following (domain features per docs/PLE-DOMAIN.md, "Navigation")
    into the domain.
 6. Terrain and roads for both games: Town Sweep's `Streets` and `Block`
    grid become terrain tiles and a road layer, and its road-roaming

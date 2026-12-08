@@ -21,6 +21,26 @@ debugging tools growing alongside.
 - **Small enough for the Chromebook.** A light toolchain, at about the level of
   complexity of a small hobby game.
 
+## Product line
+
+Pocket Lab is being built as a small software product line, using
+product line engineering (PLE): a shared platform serves a family of
+real-time 2D games, and each game picks the features it needs. The
+repository uses three everyday terms:
+
+- **Engine:** lower-level services such as scenes, physics, input and
+  drawing (`src/engine/`).
+- **Kit:** shared gameplay features such as vehicle combat and teams
+  (`src/features/`).
+- **Game:** a playable title, such as Town Sweep, with its own rules,
+  scenes and tuning (`games/`).
+
+The engine and kit together form the platform. "Domain" means the PLE
+domain: the family of games the platform serves. The
+[PLE domain analysis](docs/PLE-DOMAIN.md) records the scope, terms and
+feature model; other files in `docs/` analyse single areas such as
+weapons and vehicles.
+
 ## Build and run
 
 Needs CMake (3.25 or later), Ninja and a C++20 compiler.
@@ -141,6 +161,7 @@ SDL chooses X11 on the Chromebook by default. To try Wayland:
 | `scenes/` | Lab scenes: `side` and `input` |
 | `assets/` | Images and other files scenes use (`res://assets/...`), with provenance |
 | `tests/` | Engine tests |
+| `docs/` | Product line analysis (`PLE-DOMAIN.md`), scoping (`PLE-SCOPING.md`), and design principles |
 
 ## Status
 

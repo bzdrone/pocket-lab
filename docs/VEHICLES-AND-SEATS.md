@@ -1,12 +1,14 @@
 # Vehicle-enabled shooters: vehicles, seats, and control
 
 **Status: first-pass domain analysis, not an implementation plan.**
+It analyses one area of Pocket Lab's product line; see the
+[PLE domain analysis](PLE-DOMAIN.md) for the framing and terms.
 Scope: real-time shooters where players can fight on foot and use
 vehicles or emplacements, plus vehicle-only games that reuse the same
 combat kit without boarding. **Multiplayer is a supported design target.**
 Pocket Lab does not yet implement network play or enterable seats. The
 analysis uses genre-level cases, not any commercial game's internal design.
-See [DOMAIN.md](../DOMAIN.md), [weapons requirements](WEAPONS.md), and
+See [weapons requirements](WEAPONS.md) and
 [design principles](DESIGN-PRINCIPLES.md).
 
 ## Cases the kit should account for
