@@ -304,25 +304,39 @@ void Waves::_physics_process(double delta) {
     }
 }
 
-// The road surface and the plaza fountain, for a 720×480 town.
+// The road surface and the plaza fountain, for a 720×480 town, using
+// Town Sweep's previs palette (asphalt, plaza stone and fountain basin).
 class Streets : public Node2D {
 public:
     Streets() : Node2D("Streets") {}
 
 protected:
     void _draw(Canvas& canvas) override {
-        canvas.fill_rect({0, 0}, {720, 480}, Color{70, 72, 80, 255});
-        canvas.fill_circle({440, 240}, 24, Color{90, 110, 150, 255});
-        canvas.fill_circle({440, 240}, 12, Color{150, 190, 230, 255});
+        canvas.fill_rect({0, 0}, {720, 480}, Color{71, 75, 83, 255});
+        // Tiled plaza island around the fountain, matching the 88×72 block grid.
+        canvas.fill_rect({396, 204}, {88, 72}, Color{216, 204, 178, 255});
+        canvas.stroke_rect({396, 204}, {88, 72}, Color{158, 149, 133, 255});
+        for (real_t x = 410; x < 484; x += 14) {
+            canvas.draw_line({x, 204}, {x, 276}, Color{196, 182, 153, 255});
+        }
+        for (real_t y = 218; y < 276; y += 14) {
+            canvas.draw_line({396, y}, {484, y}, Color{196, 182, 153, 255});
+        }
+        canvas.fill_circle({440, 240}, 26, Color{207, 197, 176, 255});
+        canvas.stroke_circle({440, 240}, 26, Color{165, 154, 132, 255});
+        canvas.fill_circle({440, 240}, 21, Color{95, 169, 214, 255});
+        canvas.fill_circle({437, 237}, 11, Color{143, 208, 240, 255});
+        canvas.fill_circle({440, 240}, 4, Color{232, 246, 255, 255});
     }
 };
 
-// A Town Sweep weapon powerup on the street. Only the player's tank can
-// collect it; enemies driving over it do nothing. Optional `lifetime`
-// (> 0) despawns an uncollected powerup with no effect. Give it a Sprite2D
+// A Town Sweep powerup on the street. Only the player's tank can collect
+// it; enemies driving over it do nothing. Optional `lifetime` (> 0)
+// despawns an uncollected powerup with no effect. Give it a Sprite2D
 // child named "Icon" for sheet art; without one it draws a fallback badge.
-// Properties: kind ("rapid_fire" or "triple_shot"), interval_multiplier,
-// projectile_count, spread_degrees, duration, lifetime.
+// Properties: kind ("rapid_fire", "triple_shot", or "repair"),
+// interval_multiplier, projectile_count, spread_degrees, heal_amount,
+// duration, lifetime.
 class Powerup : public Area2D {
 public:
     Powerup() : Area2D("Powerup") {
@@ -348,6 +362,8 @@ protected:
                 weapon.projectile_count = projectile_count_;
                 weapon.spread_degrees = spread_degrees_;
                 if (!vehicle->equip_temporary_weapon(weapon, duration_)) return;
+            } else if (kind_ == "repair") {
+                if (vehicle->heal(heal_amount_) <= 0) return;
             } else {
                 return;
             }
@@ -379,6 +395,13 @@ protected:
             canvas.fill_circle({5, bob}, 2.5f, Color{255, 240, 190, 255});
             return;
         }
+        if (kind_ == "repair") {
+            canvas.stroke_circle({0, bob}, 15, Color{168, 245, 200, 200});
+            canvas.fill_circle({0, bob}, 11, Color{46, 204, 113, 255});
+            canvas.fill_rect({-6, bob - 2}, {12, 4}, Color{255, 255, 255, 255});
+            canvas.fill_rect({-2, bob - 6}, {4, 12}, Color{255, 255, 255, 255});
+            return;
+        }
         canvas.stroke_circle({0, bob}, 15, Color{90, 220, 255, 160});
         canvas.fill_circle({0, bob}, 11, Color{35, 150, 210, 255});
         canvas.fill_rect({-6, bob - 2}, {12, 4}, Color{220, 250, 255, 255});
@@ -388,7 +411,7 @@ protected:
     bool _set(std::string_view key, const Value& value) override {
         if (key == "kind") {
             std::string k;
-            if (!value.get(&k) || (k != "rapid_fire" && k != "triple_shot")) return false;
+            if (!value.get(&k) || (k != "rapid_fire" && k != "triple_shot" && k != "repair")) return false;
             kind_ = std::move(k);
             return true;
         }
@@ -408,6 +431,12 @@ protected:
             real_t s = 0;
             if (!value.get(&s) || !std::isfinite(s) || s < 0.0f || s >= 360.0f) return false;
             spread_degrees_ = s;
+            return true;
+        }
+        if (key == "heal_amount") {
+            int h = 0;
+            if (!value.get(&h) || h <= 0) return false;
+            heal_amount_ = h;
             return true;
         }
         if (key == "duration") {
@@ -430,6 +459,7 @@ private:
     double interval_multiplier_ = 0.45;
     int projectile_count_ = 3;
     real_t spread_degrees_ = 18.0f;
+    int heal_amount_ = 40;
     double duration_ = 8.0;
     double lifetime_ = 0;
     double age_ = 0;

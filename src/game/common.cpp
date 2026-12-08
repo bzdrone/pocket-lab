@@ -159,7 +159,13 @@ bool Block::_set(std::string_view key, const Value& value) {
     return StaticBody2D::_set(key, value);
 }
 
+void Block::_ready() {
+    Node* s = get_node("Sprite");
+    sprite_ = (s && s->as_sprite2d()) ? s : nullptr;
+}
+
 void Block::_draw(Canvas& canvas) {
+    if (sprite_) return;
     Vec2 half = size_ / 2;
     canvas.fill_rect(-half, size_, color_);
     // A lighter top edge, and a darker one along one-way planks' undersides.

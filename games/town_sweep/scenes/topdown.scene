@@ -49,63 +49,119 @@ position = Vector2(728, 240)
 size = Vector2(16, 480)
 color = Color8(30, 32, 40)
 
-; Town blocks, 88×72, on a 160×140 grid.
+; Town blocks, 88×72, on a 160×140 grid, drawn with the pre-rendered
+; city-block sheet from video-toolkit (see assets/sprites/README.md).
 [node name="Block1" type="Block" parent="."]
 position = Vector2(120, 100)
 size = Vector2(88, 72)
-color = Color8(150, 95, 75)
+
+[node name="Sprite" type="Sprite2D" parent="Block1"]
+texture = "res://assets/sprites/town-sweep-blocks-88.png"
+hframes = 4
+vframes = 2
+frame = 2
 
 [node name="Block2" type="Block" parent="."]
 position = Vector2(280, 100)
 size = Vector2(88, 72)
-color = Color8(150, 95, 75)
+
+[node name="Sprite" type="Sprite2D" parent="Block2"]
+texture = "res://assets/sprites/town-sweep-blocks-88.png"
+hframes = 4
+vframes = 2
+frame = 0
 
 [node name="Block3" type="Block" parent="."]
 position = Vector2(440, 100)
 size = Vector2(88, 72)
-color = Color8(150, 95, 75)
+
+[node name="Sprite" type="Sprite2D" parent="Block3"]
+texture = "res://assets/sprites/town-sweep-blocks-88.png"
+hframes = 4
+vframes = 2
+frame = 3
 
 [node name="Block4" type="Block" parent="."]
 position = Vector2(600, 100)
 size = Vector2(88, 72)
-color = Color8(150, 95, 75)
+
+[node name="Sprite" type="Sprite2D" parent="Block4"]
+texture = "res://assets/sprites/town-sweep-blocks-88.png"
+hframes = 4
+vframes = 2
+frame = 1
 
 [node name="Block5" type="Block" parent="."]
 position = Vector2(120, 240)
 size = Vector2(88, 72)
-color = Color8(150, 95, 75)
+
+[node name="Sprite" type="Sprite2D" parent="Block5"]
+texture = "res://assets/sprites/town-sweep-blocks-88.png"
+hframes = 4
+vframes = 2
+frame = 6
 
 [node name="Block6" type="Block" parent="."]
 position = Vector2(280, 240)
 size = Vector2(88, 72)
-color = Color8(150, 95, 75)
+
+[node name="Sprite" type="Sprite2D" parent="Block6"]
+texture = "res://assets/sprites/town-sweep-blocks-88.png"
+hframes = 4
+vframes = 2
+frame = 1
 
 ; (440, 240) is the plaza.
 
 [node name="Block7" type="Block" parent="."]
 position = Vector2(600, 240)
 size = Vector2(88, 72)
-color = Color8(150, 95, 75)
+
+[node name="Sprite" type="Sprite2D" parent="Block7"]
+texture = "res://assets/sprites/town-sweep-blocks-88.png"
+hframes = 4
+vframes = 2
+frame = 4
 
 [node name="Block8" type="Block" parent="."]
 position = Vector2(120, 380)
 size = Vector2(88, 72)
-color = Color8(150, 95, 75)
+
+[node name="Sprite" type="Sprite2D" parent="Block8"]
+texture = "res://assets/sprites/town-sweep-blocks-88.png"
+hframes = 4
+vframes = 2
+frame = 4
 
 [node name="Block9" type="Block" parent="."]
 position = Vector2(280, 380)
 size = Vector2(88, 72)
-color = Color8(150, 95, 75)
+
+[node name="Sprite" type="Sprite2D" parent="Block9"]
+texture = "res://assets/sprites/town-sweep-blocks-88.png"
+hframes = 4
+vframes = 2
+frame = 5
 
 [node name="Block10" type="Block" parent="."]
 position = Vector2(440, 380)
 size = Vector2(88, 72)
-color = Color8(150, 95, 75)
+
+[node name="Sprite" type="Sprite2D" parent="Block10"]
+texture = "res://assets/sprites/town-sweep-blocks-88.png"
+hframes = 4
+vframes = 2
+frame = 7
 
 [node name="Block11" type="Block" parent="."]
 position = Vector2(600, 380)
 size = Vector2(88, 72)
-color = Color8(150, 95, 75)
+
+[node name="Sprite" type="Sprite2D" parent="Block11"]
+texture = "res://assets/sprites/town-sweep-blocks-88.png"
+hframes = 4
+vframes = 2
+frame = 3
 
 [node name="Pickup1" type="Pickup" parent="."]
 position = Vector2(200, 170)
@@ -174,6 +230,30 @@ texture = "res://assets/sprites/town-sweep-units-48.png"
 hframes = 16
 vframes = 7
 frame = 97
+
+; Repair powerups (row 6, col 3 on the unit sprite sheet). Left on the
+; road when the tank is already at full health.
+[node name="Repair1" type="Powerup" parent="."]
+position = Vector2(200, 448)
+kind = "repair"
+heal_amount = 40
+
+[node name="Icon" type="Sprite2D" parent="Repair1"]
+texture = "res://assets/sprites/town-sweep-units-48.png"
+hframes = 16
+vframes = 7
+frame = 99
+
+[node name="Repair2" type="Powerup" parent="."]
+position = Vector2(520, 448)
+kind = "repair"
+heal_amount = 40
+
+[node name="Icon" type="Sprite2D" parent="Repair2"]
+texture = "res://assets/sprites/town-sweep-units-48.png"
+hframes = 16
+vframes = 7
+frame = 99
 
 ; The human player and the tank body it controls.
 [node name="You" type="Player" parent="."]

@@ -334,6 +334,8 @@ void test_powerup_rejects_invalid_scene_properties() {
         "[scene format=1]\n[node name=\"P\" type=\"Powerup\"]\nprojectile_count = 0\n",
         "[scene format=1]\n[node name=\"P\" type=\"Powerup\"]\nspread_degrees = -5\n",
         "[scene format=1]\n[node name=\"P\" type=\"Powerup\"]\nspread_degrees = 360\n",
+        "[scene format=1]\n[node name=\"P\" type=\"Powerup\"]\nheal_amount = 0\n",
+        "[scene format=1]\n[node name=\"P\" type=\"Powerup\"]\nheal_amount = -10\n",
     };
     for (const char* text : bad_scenes) {
         CHECK(load_scene(text, registry, "bad", &error) == nullptr);
@@ -733,6 +735,84 @@ shape = Circle(16)
     CHECK(statuses[0]->hud_text().empty());
 }
 
+void test_repair_powerup_heals_clamps_and_skips_full_health() {
+    NodeRegistry registry = make_registry();
+    SceneTree tree;
+    Node* root = load_into(tree, registry, R"(
+[scene format=1]
+[node name="Root" type="Level"]
+[node name="Events" type="Events" parent="."]
+[node name="Match" type="Match" parent="."]
+[node name="PlayerHealth" type="PlayerHealth" parent="."]
+
+[node name="You" type="Player" parent="."]
+team = 0
+[node name="Tank" type="Tank" parent="You"]
+position = Vector2(100, 100)
+max_health = 100
+[node name="S" type="CollisionShape2D" parent="You/Tank"]
+shape = Circle(18)
+
+[node name="Repair" type="Powerup" parent="."]
+position = Vector2(100, 100)
+kind = "repair"
+heal_amount = 40
+
+[node name="Rammer" type="Player" parent="."]
+team = 1
+[node name="Body" type="Enemy" parent="Rammer"]
+position = Vector2(300, 100)
+max_health = 4
+contact_damage = 60
+[node name="S" type="CollisionShape2D" parent="Rammer/Body"]
+shape = Circle(14)
+[node name="Hitbox" type="Area2D" parent="Rammer/Body"]
+collision_layer = 0
+[node name="HS" type="CollisionShape2D" parent="Rammer/Body/Hitbox"]
+shape = Circle(16)
+)");
+    if (!root) return;
+
+    auto* tank = as_controlled_vehicle(root->get_node("You/Tank"));
+    auto* rammer = as_controlled_vehicle(root->get_node("Rammer/Body"));
+    PlayerHealth* hud_health = find_player_health(&tree);
+    CHECK(tank != nullptr && rammer != nullptr && hud_health != nullptr);
+    if (!tank || !rammer || !hud_health) return;
+
+    // At full health, driving over Repair leaves it on the street.
+    step_ticks(tree, 1);
+    CHECK(tank->get_health() == 100);
+    CHECK(hud_health->health == 100);
+    CHECK(root->get_node("Repair") != nullptr);
+
+    // Move tank away, take 60 contact damage from rammer, then return to Repair.
+    tank->position = {300, 100};
+    step_ticks(tree, 1);
+    CHECK(tank->get_health() == 40);
+    CHECK(hud_health->health == 40);
+
+    // Enemy overlapping Repair cannot collect it.
+    rammer->position = {100, 100};
+    step_ticks(tree, 1);
+    CHECK(root->get_node("Repair") != nullptr);
+
+    // Damaged tank collects Repair: heals +40 to 80 and updates PlayerHealth.
+    rammer->position = {400, 100};
+    tank->position = {100, 100};
+    step_ticks(tree, 1);
+    CHECK(root->get_node("Repair") == nullptr);
+    CHECK(tank->get_health() == 80);
+    CHECK(hud_health->health == 80);
+
+    // Direct heal clamps at max_health and rejects non-positive amounts.
+    CHECK(tank->heal(0) == 0);
+    CHECK(tank->heal(-15) == 0);
+    CHECK(tank->heal(50) == 20);
+    CHECK(tank->get_health() == 100);
+    CHECK(hud_health->health == 100);
+    CHECK(tank->heal(10) == 0);
+}
+
 }  // namespace
 
 int main() {
@@ -748,6 +828,7 @@ int main() {
     test_triple_shot_fires_symmetric_spread_and_restores();
     test_late_shot_keeps_original_weapon_id_after_expiry();
     test_rapid_fire_and_triple_shot_compose_and_clear_on_respawn();
+    test_repair_powerup_heals_clamps_and_skips_full_health();
 
     if (g_failures > 0) {
         std::printf("%d combat test failure(s)\n", g_failures);

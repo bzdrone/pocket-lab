@@ -195,11 +195,13 @@ public:
     Block();
 
 protected:
+    void _ready() override;
     void _draw(Canvas& canvas) override;
     bool _set(std::string_view key, const Value& value) override;
 
 private:
     CollisionShape2D* shape_;
+    Node* sprite_ = nullptr;
     Vec2 size_{32, 32};
     Color color_{120, 120, 120, 255};
     bool one_way_ = false;

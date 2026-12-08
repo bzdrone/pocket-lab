@@ -58,6 +58,10 @@ public:
     virtual const Node2D* nearest_opponent() const = 0;
     virtual real_t shown(real_t heading) const = 0;
 
+    virtual int get_health() const = 0;
+    virtual int get_max_health() const = 0;
+    virtual int heal(int amount) = 0;
+
     virtual const Weapon& get_weapon() const = 0;
     virtual const Weapon& get_base_weapon() const = 0;
     virtual double get_weapon_cooldown() const = 0;

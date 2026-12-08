@@ -187,6 +187,16 @@ public:
         return static_cast<real_t>(column(h, columns)) * 2 * kPi / static_cast<real_t>(columns);
     }
 
+    int get_health() const override { return health; }
+    int get_max_health() const override { return max_health; }
+
+    int heal(int amount) override {
+        if (amount <= 0 || !is_targetable() || health <= 0 || health >= max_health) return 0;
+        const int before = health;
+        health = std::min(max_health, health + amount);
+        return health - before;
+    }
+
     const Weapon& get_weapon() const override { return mount_.get_active_weapon(); }
     const Weapon& get_base_weapon() const override { return mount_.weapon; }
     double get_weapon_cooldown() const override { return mount_.cooldown; }
@@ -442,6 +452,12 @@ public:
             clear_temporary_weapon();
         }
         report_health();
+    }
+
+    int heal(int amount) override {
+        const int restored = Vehicle::heal(amount);
+        if (restored > 0) report_health();
+        return restored;
     }
 
 protected:
