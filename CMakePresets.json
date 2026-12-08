@@ -19,11 +19,29 @@
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release"
       }
+    },
+    {
+      "name": "handheld-arm64",
+      "displayName": "RG34XXSP (ARM64 Linux, Knulli's SDL2), release",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/${presetName}",
+      "toolchainFile": "${sourceDir}/cmake/toolchains/aarch64-linux.cmake",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_SKIP_RPATH": "ON",
+        "POCKET_WITH_SDL3": "OFF",
+        "POCKET_WITH_SDL2": "ON",
+        "SDL_X11": "OFF",
+        "SDL_WAYLAND": "OFF",
+        "SDL_KMSDRM": "OFF",
+        "SDL_VULKAN": "OFF"
+      }
     }
   ],
   "buildPresets": [
     { "name": "native-debug", "configurePreset": "native-debug" },
-    { "name": "native-release", "configurePreset": "native-release" }
+    { "name": "native-release", "configurePreset": "native-release" },
+    { "name": "handheld-arm64", "configurePreset": "handheld-arm64" }
   ],
   "testPresets": [
     {

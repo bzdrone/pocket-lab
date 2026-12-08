@@ -14,8 +14,8 @@ namespace pocket {
 
 class Sdl3Canvas;
 
-// The SDL3 platform: a window, keyboard, mouse, touch and pen input, and
-// 2D drawing through SDL's renderer. The game screen is a fixed 720×480,
+// The SDL3 platform: a window, keyboard, gamepad, mouse, touch and pen
+// input, and 2D drawing through SDL's renderer. The game screen is a fixed 720×480,
 // the RG34XXSP's native resolution, letterboxed to fit the window.
 class Sdl3Platform : public Platform {
 public:

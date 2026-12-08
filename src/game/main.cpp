@@ -1,11 +1,12 @@
 // Pocket Lab.
 //
 //   pocket_lab [--scene NAME]
-//       open a window (SDL3 builds) on scenes/NAME.scene, next to the
+//       open a window (SDL3 or SDL2 builds) on scenes/NAME.scene, next to the
 //       executable; "side" by default. NAME may also be a path to a
 //       .scene file.
 //   pocket_lab [--scene NAME] --screenshot FILE [--frames N] [--fire]
-//       open the window, save frame N (default 60) to FILE as a PNG, quit
+//       open the window, save frame N (default 60) to FILE as a PNG (a BMP
+//       in SDL2 builds), quit
 //       (--fire holds fire from the start)
 //   pocket_lab --headless [--scene NAME] [--frames N] [--fire]
 //       run without a window, with scripted input: walk or drive right
@@ -26,6 +27,8 @@
 
 #if POCKET_WITH_SDL3
 #include "platform/sdl3/platform_sdl3.h"
+#elif POCKET_WITH_SDL2
+#include "platform/sdl2/platform_sdl2.h"
 #endif
 
 using namespace pocket;
@@ -101,7 +104,7 @@ int run_headless(SceneTree& tree, uint64_t frames, bool fire) {
 }  // namespace
 
 int main(int argc, char** argv) {
-    bool headless = !POCKET_WITH_SDL3;
+    bool headless = !POCKET_WITH_SDL3 && !POCKET_WITH_SDL2;
     uint64_t frames = 120;
     std::string scene_name = "side";
     std::string screenshot;
@@ -141,8 +144,12 @@ int main(int argc, char** argv) {
 
     if (headless) return run_headless(tree, frames, fire);
 
+#if POCKET_WITH_SDL3 || POCKET_WITH_SDL2
 #if POCKET_WITH_SDL3
     Sdl3Platform platform;
+#else
+    Sdl2Platform platform;
+#endif
     if (!platform.init("Pocket Lab", exe_dir(argv[0]))) return 1;
     if (!screenshot.empty()) platform.request_screenshot(screenshot, frames_given ? frames : 60);
     // Held from the start; real key events can still change it.

@@ -106,6 +106,56 @@ else()
     target_compile_definitions(pocket_lab PRIVATE POCKET_WITH_SDL3=0)
 endif()
 
+# The SDL2 platform, for handheld firmwares whose own SDL2 has the
+# device's video driver (Knulli on the H700). SDL2 is built only to link
+# against: the binary loads the firmware's libSDL2-2.0.so.0 at run time.
+option(POCKET_WITH_SDL2 "Build the SDL2 platform (downloads SDL2 and stb_image)" OFF)
+if(POCKET_WITH_SDL2)
+    if(POCKET_WITH_SDL3)
+        message(FATAL_ERROR "POCKET_WITH_SDL2 and POCKET_WITH_SDL3 are exclusive; turn SDL3 off")
+    endif()
+    include(FetchContent)
+    # Let the variables below set SDL2's options (it predates policy CMP0077).
+    set(CMAKE_POLICY_DEFAULT_CMP0077 NEW)
+    set(SDL_SHARED ON)
+    set(SDL_STATIC OFF)
+    set(SDL_TEST OFF)
+    set(SDL_TESTS OFF)
+    set(SDL_TEST_LIBRARY OFF)
+    set(SDL2_DISABLE_SDL2MAIN ON)
+    set(SDL2_DISABLE_INSTALL ON)
+    set(SDL2_DISABLE_UNINSTALL ON)
+    # SDL 2.30.12, the version Knulli ships. Release signature checked
+    # (see README.md).
+    FetchContent_Declare(SDL2
+        URL https://github.com/libsdl-org/SDL/releases/download/release-2.30.12/SDL2-2.30.12.tar.gz
+        URL_HASH SHA256=ac356ea55e8b9dd0b2d1fa27da40ef7e238267ccf9324704850d5d47375b48ea
+        DOWNLOAD_EXTRACT_TIMESTAMP ON)
+    FetchContent_MakeAvailable(SDL2)
+
+    # stb_image v2.34 for PNG loading (SDL2 has no PNG loader).
+    FetchContent_Declare(pocket_stb_image
+        URL https://raw.githubusercontent.com/nothings/stb/6b5799bae8a1fe3792691ef4b72ae26434c3e799/stb_image.h
+        URL_HASH SHA256=dfc2aadda6295f67f677587773f25e5bf8c8ad427ed0db7c518525c91e72e020
+        DOWNLOAD_NO_EXTRACT ON)
+    FetchContent_MakeAvailable(pocket_stb_image)
+    add_library(pocket_stb_image STATIC src/platform/sdl2/stb_image.cpp)
+    target_include_directories(pocket_stb_image SYSTEM PUBLIC ${pocket_stb_image_SOURCE_DIR})
+    target_compile_options(pocket_stb_image PRIVATE -w)  # third-party code
+
+    add_library(pocket_platform_sdl2 STATIC src/platform/sdl2/platform_sdl2.cpp)
+    target_link_libraries(pocket_platform_sdl2 PUBLIC pocket_engine SDL2::SDL2 PRIVATE pocket_stb_image)
+    set_target_properties(SDL2 PROPERTIES SYSTEM ON)
+    target_link_libraries(pocket_lab PRIVATE pocket_platform_sdl2)
+    target_compile_definitions(pocket_lab PRIVATE POCKET_WITH_SDL2=1)
+    if(WIN32)
+        add_custom_command(TARGET pocket_lab POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:SDL2::SDL2> $<TARGET_FILE_DIR:pocket_lab>)
+    endif()
+else()
+    target_compile_definitions(pocket_lab PRIVATE POCKET_WITH_SDL2=0)
+endif()
+
 enable_testing()
 add_executable(engine_tests tests/engine_tests.cpp)
 target_link_libraries(engine_tests PRIVATE pocket_engine)

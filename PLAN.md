@@ -32,11 +32,19 @@ is; history belongs in Git.
   SDL3 port (`-sUSE_SDL=3`, no longer experimental), and SDL3's web
   backend forwards pen pressure, tilt and eraser to SDL3's pen API. Pen pressure
   also reaches the native Linux build on the Chromebook (see SDL3 spike).
+- **SDL2 on the Knulli handheld** (decided 2026-12-05). Knulli's H700
+  build has no DRM/KMS and drives the GPU through a Mali fbdev driver
+  that only its patched SDL2 supports; SDL 3.4.2 has no such backend.
+  The handheld build uses an SDL2 platform layer and the firmware's own
+  SDL2 (2.30.12), as native Knulli software and most PortMaster ports
+  do. SDL3 stays for desktop and tablet, where its pen and touch support
+  matters; the handheld needs only keys and a gamepad.
 - **Plain C++.** One modern standard (C++20), simple classes and virtual
   functions, no heavy templates or reflection, no exceptions or RTTI.
 - **Build system: CMake with Ninja and presets** (decided 2026-11-30).
-  Native presets exist; web (Emscripten) and handheld (ARM cross-compile)
-  presets come with SDL3. Debug builds use AddressSanitizer and UBSan.
+  Native presets and the handheld preset (`handheld-arm64`, ARM64
+  cross-compile) exist; a web (Emscripten) preset comes later. Debug
+  builds use AddressSanitizer and UBSan.
 - **Tests without a framework:** plain `CHECK` macros in `tests/`, run by
   CTest, plus a headless run of the game.
 - **Design size 720×480** (decided 2026-11-30), the RG34XXSP's native
@@ -60,7 +68,7 @@ is; history belongs in Git.
 ## Open
 
 - **SDL3 source per target:** Emscripten's port for the web and SDL3 built
-  from source for native and handheld, or one pinned source everywhere.
+  from source for native, or one pinned source everywhere.
 - **Floating-point results across devices** (deferred with the
   deterministic simulation): x86, ARM and WebAssembly can produce
   slightly different results. Prediction tolerates this (the server's
@@ -102,7 +110,9 @@ is; history belongs in Git.
 
 - RG34XXSP hardware: Allwinner H700, Mali-G31 (OpenGL ES), 720×480
   screen; firmwares (stock, muOS, Knulli) and PortMaster support.
-- SDL3 on the handheld (bundled with the port, KMSDRM backend).
+- On the device: that Knulli's SDL2 picks its Mali video driver and an
+  accelerated renderer for our binary, and that the built-in controls
+  have a gamepad mapping (Knulli patches SDL2's mapping code).
 
 ## Engine skeleton (in place)
 
@@ -473,9 +483,12 @@ Open questions for this direction are listed under "Open" above.
    its `units/` subdirectory).
    Then: items from the sheet, a tile map, camera smoothing, or the
    first netcode experiment.
-2. Handheld build (waiting until the user is home with the device): an
-   ARM cross-compile preset, and SDL3 on the RG34XXSP (KMSDRM), checked
-   against the facts above.
+2. Handheld build: the `handheld-arm64` preset builds the SDL2 platform
+   in WSL (Ubuntu 24.04) and `scripts/package_port.sh` packages it; not
+   yet run on the device. On the RG34XXSP: the first line of
+   `pocket_lab.log` (SDL version, Mali video driver, accelerated
+   renderer), the glibc version (the build needs 2.38), the 720×480
+   screen, and the gamepad mapping.
 3. Web build (deferred: the native build already gets the pen): install
    Emscripten (emsdk), add a `web` preset using Emscripten's SDL3 port,
    and adapt the main loop for the browser.

@@ -135,7 +135,7 @@ bool Sdl3Platform::init(const char* title, std::string res_root, int window_scal
     SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "0");
     SDL_SetHint(SDL_HINT_MOUSE_TOUCH_EVENTS, "0");
 
-    if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS)) {
+    if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS | SDL_INIT_GAMEPAD)) {
         std::fprintf(stderr, "SDL_Init failed: %s\n", SDL_GetError());
         return false;
     }
@@ -177,6 +177,33 @@ constexpr KeyAction kKeyActions[] = {
     {SDL_SCANCODE_S, "move_down"},      {SDL_SCANCODE_F1, "debug_collisions"},
 };
 
+struct ButtonAction {
+    SDL_GamepadButton button;
+    const char* action;
+};
+
+// Positional names, so the layout does not depend on the pad's labels:
+// SOUTH is the bottom face button (A on an Xbox pad, B on a Nintendo one).
+constexpr ButtonAction kButtonActions[] = {
+    {SDL_GAMEPAD_BUTTON_DPAD_LEFT, "move_left"},
+    {SDL_GAMEPAD_BUTTON_DPAD_RIGHT, "move_right"},
+    {SDL_GAMEPAD_BUTTON_DPAD_UP, "move_up"},
+    {SDL_GAMEPAD_BUTTON_DPAD_UP, "jump"},
+    {SDL_GAMEPAD_BUTTON_DPAD_DOWN, "move_down"},
+    {SDL_GAMEPAD_BUTTON_SOUTH, "jump"},
+    {SDL_GAMEPAD_BUTTON_SOUTH, "fire"},
+    {SDL_GAMEPAD_BUTTON_EAST, "fire"},
+    {SDL_GAMEPAD_BUTTON_WEST, "fire"},
+    {SDL_GAMEPAD_BUTTON_START, "restart"},
+};
+
+constexpr float kStickDeadzone = 0.35f;
+
+float stick_strength(float value, bool positive) {
+    float v = positive ? value : -value;
+    return v > kStickDeadzone ? 1.0f : 0.0f;
+}
+
 }  // namespace
 
 void Sdl3Platform::handle_event(Input& input, SDL_Event& event) {
@@ -199,6 +226,36 @@ void Sdl3Platform::handle_event(Input& input, SDL_Event& event) {
                         input.set_action_strength(k.action, event.key.down ? 1 : 0);
                     }
                 }
+            }
+            break;
+
+        case SDL_EVENT_GAMEPAD_ADDED:
+            SDL_OpenGamepad(event.gdevice.which);
+            std::printf("gamepad added: %s\n", SDL_GetGamepadNameForID(event.gdevice.which));
+            break;
+        case SDL_EVENT_GAMEPAD_REMOVED:
+            if (SDL_Gamepad* pad = SDL_GetGamepadFromID(event.gdevice.which)) SDL_CloseGamepad(pad);
+            break;
+        case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
+        case SDL_EVENT_GAMEPAD_BUTTON_UP:
+            if (event.gbutton.button == SDL_GAMEPAD_BUTTON_BACK && event.gbutton.down) {
+                quit_requested_ = true;  // Select quits
+            }
+            for (const ButtonAction& b : kButtonActions) {
+                if (b.button == event.gbutton.button) {
+                    input.set_action_strength(b.action, event.gbutton.down ? 1 : 0);
+                }
+            }
+            break;
+        case SDL_EVENT_GAMEPAD_AXIS_MOTION:
+            if (event.gaxis.axis == SDL_GAMEPAD_AXIS_LEFTX) {
+                float x = static_cast<float>(event.gaxis.value) / 32767.0f;
+                input.set_action_strength("move_left", stick_strength(x, false));
+                input.set_action_strength("move_right", stick_strength(x, true));
+            } else if (event.gaxis.axis == SDL_GAMEPAD_AXIS_LEFTY) {
+                float y = static_cast<float>(event.gaxis.value) / 32767.0f;
+                input.set_action_strength("move_up", stick_strength(y, false));
+                input.set_action_strength("move_down", stick_strength(y, true));
             }
             break;
 

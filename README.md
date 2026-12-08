@@ -64,14 +64,68 @@ a headless-only build with no download.
 
 Use `native-release` for an optimised build.
 
+### Handheld build (RG34XXSP, Knulli)
+
+The handheld build uses the SDL2 platform (`src/platform/sdl2/`), not
+SDL3: Knulli's H700 build has no DRM/KMS and drives the GPU through a
+Mali fbdev driver, which only the firmware's own patched SDL2 supports.
+SDL2 2.30.12 (the version Knulli ships) is built only to link against;
+the binary loads the firmware's `libSDL2-2.0.so.0`, and the port does
+not bundle SDL. SDL3 stays the platform for desktop and tablet, for its
+pen and touch support.
+
+Cross-compiles to ARM64 Linux, from WSL (Ubuntu) or any Debian-style
+machine. One-time setup:
+
+```sh
+sudo apt install g++-aarch64-linux-gnu cmake ninja-build
+```
+
+```sh
+cmake --preset handheld-arm64
+cmake --build --preset handheld-arm64
+scripts/package_port.sh               # writes build/port/
+```
+
+Copy `build/port/PocketLab.sh` and `build/port/pocketlab/` to
+`/userdata/roms/ports/` on the SD card (or over SSH), then update the game
+lists on the device; Pocket Lab appears under Ports. The launcher writes
+`pocketlab/pocket_lab.log`, whose first line shows the SDL version, video
+driver and renderer (with "accelerated" when the GPU draws), and lists
+gamepads, including any SDL could not map. Controls: d-pad or left stick
+moves, south button jumps and fires, east and west buttons fire, Start
+restarts, Select quits.
+
+The libstdc++ and libgcc are linked statically, so the binary needs only
+the device's C library and SDL2: glibc 2.38 or later when built on Ubuntu
+24.04 (Knulli's build uses 2.40; check with `ldd --version` on the
+device). If it fails to start with a `GLIBC_x.y not found` error, build
+in an older distribution release. No audio yet.
+
+To try the SDL2 platform on a desktop, configure with
+`-DPOCKET_WITH_SDL3=OFF -DPOCKET_WITH_SDL2=ON`. Its `--screenshot` saves
+a BMP.
+
 ### Dependency inventory
 
 | Dependency | Upstream and release | Resolved commit | Advisories |
 |---|---|---|---|
 | SDL3 | [libsdl-org/SDL, `release-3.4.2`](https://github.com/libsdl-org/SDL/releases/tag/release-3.4.2) | `683181b47cfabd293e3ea409f838915b8297a4fd` | [SDL security advisories](https://github.com/libsdl-org/SDL/security/advisories) |
+| SDL2 (handheld) | [libsdl-org/SDL, `release-2.30.12`](https://github.com/libsdl-org/SDL/releases/tag/release-2.30.12) | `8236e01a9f758d15927624925c6043f84d8a261f` | [SDL security advisories](https://github.com/libsdl-org/SDL/security/advisories) |
+| stb_image (handheld) | [nothings/stb, `stb_image.h` v2.34](https://github.com/nothings/stb/blob/6b5799bae8a1fe3792691ef4b72ae26434c3e799/stb_image.h) (no releases) | `6b5799bae8a1fe3792691ef4b72ae26434c3e799` | [Upstream advisories](https://github.com/nothings/stb/security/advisories), [GHSL-2023 reports](https://github.com/nothings/stb/issues?q=GHSL) |
 | yaml-cpp (opt-in) | [jbeder/yaml-cpp, fix after `yaml-cpp-0.9.0`](https://github.com/jbeder/yaml-cpp/commit/8b2e6ba3288de15ed7a61d5c89cde2ed47327c1e) | `8b2e6ba3288de15ed7a61d5c89cde2ed47327c1e` | [Upstream advisories](https://github.com/jbeder/yaml-cpp/security/advisories), [CVE-2026-75432](https://security-tracker.debian.org/tracker/CVE-2026-75432) |
 
-The SDL3 archive and SHA-256 pin are in [CMakeLists.txt](CMakeLists.txt).
+The SDL3 and SDL2 archives, stb_image and their SHA-256 pins are in
+[CMakeLists.txt](CMakeLists.txt). The SDL2 archive's release signature
+was verified against Sam Lantinga's key
+`1528635D8053A57F77D1E08630A59377A7763BE6` (the key Debian ships for
+libsdl2 and Arch lists for sdl2). stb has no signed releases; it is
+pinned by commit and file hash, and built with only its PNG decoder
+(`STBI_ONLY_PNG`), loading only this project's own assets.
+
+[src/platform/sdl2/SDL_render_debug_font.h](src/platform/sdl2/SDL_render_debug_font.h)
+is an unmodified copy of SDL 3.4.2's 8×8 debug font (zlib license, glyphs
+public domain), so debug text looks the same under SDL2.
 See [AGENTS.md](AGENTS.md#dependency-security) for the pinning and advisory
 review process.
 
@@ -155,6 +209,7 @@ SDL chooses X11 on the Chromebook by default. To try Wayland:
 | `src/engine/` | The Godot-inspired engine: nodes, scene tree, signals, input, drawing, camera, platform interface |
 | `src/engine/physics/` | Collision shapes, static and character bodies, areas, the physics space |
 | `src/platform/sdl3/` | The SDL3 platform: window, input, drawing |
+| `src/platform/sdl2/` | The SDL2 platform for the Knulli handheld: window, keys and gamepad, drawing |
 | `src/features/` | Vehicle combat, including players, controllers, teams, and damage attribution |
 | `src/game/` | Lab entry point, common game nodes, and side and input scene code |
 | `games/town_sweep/` | Town Sweep's streets, wave rules, scenes, and runtime configuration files |

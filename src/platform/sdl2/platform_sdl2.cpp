@@ -1,0 +1,381 @@
+#include "platform/sdl2/platform_sdl2.h"
+
+#define SDL_MAIN_HANDLED
+#include <SDL.h>
+#include <stb_image.h>
+
+#include <algorithm>
+#include <cstdio>
+#include <string>
+#include <vector>
+
+#include "engine/canvas.h"
+#include "engine/scene_tree.h"
+
+// SDL3's 8×8 debug font, so debug text looks the same as in SDL3 builds.
+#include "platform/sdl2/SDL_render_debug_font.h"
+
+namespace pocket {
+
+namespace {
+
+constexpr int kGlyphSize = 8;
+constexpr int kGlyphsPerRow = 14;
+
+// The atlas layout SDL3's SDL_RenderDebugText uses: each glyph padded by
+// a pixel on every side, so scaling never bleeds in a neighbour.
+SDL_Texture* create_font_atlas(SDL_Renderer* renderer) {
+    const int rows = SDL_DEBUG_FONT_NUM_GLYPHS / kGlyphsPerRow + 1;
+    SDL_Surface* atlas = SDL_CreateRGBSurfaceWithFormat(0, (kGlyphSize + 2) * kGlyphsPerRow,
+                                                        rows * (kGlyphSize + 2), 32, SDL_PIXELFORMAT_RGBA32);
+    if (!atlas) return nullptr;
+    SDL_memset(atlas->pixels, 0, static_cast<size_t>(atlas->h * atlas->pitch));
+    for (int glyph = 0; glyph < SDL_DEBUG_FONT_NUM_GLYPHS; ++glyph) {
+        int column = glyph % kGlyphsPerRow, row = glyph / kGlyphsPerRow;
+        auto* line = static_cast<Uint8*>(atlas->pixels) + (row * (kGlyphSize + 2) + 1) * atlas->pitch +
+                     (column * (kGlyphSize + 2) + 1) * 4;
+        const Uint8* bits = SDL_RenderDebugTextFontData + glyph * 8;
+        for (int y = 0; y < kGlyphSize; ++y, line += atlas->pitch) {
+            auto* pixel = reinterpret_cast<Uint32*>(line);
+            for (int x = 0; x < kGlyphSize; ++x) pixel[x] = (bits[y] & (1 << x)) ? 0xffffffffu : 0u;
+        }
+    }
+    SDL_Texture* texture = SDL_CreateTextureFromSurface(renderer, atlas);
+    SDL_FreeSurface(atlas);
+    if (texture) {
+        SDL_SetTextureBlendMode(texture, SDL_BLENDMODE_BLEND);
+        SDL_SetTextureScaleMode(texture, SDL_ScaleModeNearest);
+    }
+    return texture;
+}
+
+// The atlas index of a character, or -1 for a blank one (SDL3's mapping).
+int glyph_index(unsigned char c) {
+    if (c <= 32 || (c >= 127 && c <= 160)) return -1;
+    if (c < 127) return c - 33;
+    int i = c - 67;
+    return std::min(i, SDL_DEBUG_FONT_NUM_GLYPHS - 1);
+}
+
+SDL_Color to_sdl(Color c) { return SDL_Color{c.r, c.g, c.b, c.a}; }
+
+}  // namespace
+
+class Sdl2Canvas : public Canvas {
+public:
+    Sdl2Canvas(SDL_Renderer* renderer, std::string res_root)
+        : renderer_(renderer), res_root_(std::move(res_root)) {}
+
+    ~Sdl2Canvas() override {
+        for (auto& t : textures_) {
+            if (t.texture) SDL_DestroyTexture(t.texture);
+        }
+        if (font_) SDL_DestroyTexture(font_);
+    }
+
+protected:
+    void backend_fill_rect(Vec2 position, Vec2 size, Color color) override {
+        set_color(color);
+        SDL_FRect rect{position.x, position.y, size.x, size.y};
+        SDL_RenderFillRectF(renderer_, &rect);
+    }
+
+    void backend_line(Vec2 from, Vec2 to, Color color) override {
+        set_color(color);
+        SDL_RenderDrawLineF(renderer_, from.x, from.y, to.x, to.y);
+    }
+
+    void backend_fill_convex(const Vec2* points, int count, Color color) override {
+        set_color(color);
+        SDL_Color c = to_sdl(color);
+        vertices_.clear();
+        indices_.clear();
+        for (int i = 0; i < count; ++i) {
+            vertices_.push_back(SDL_Vertex{{points[i].x, points[i].y}, c, {0, 0}});
+        }
+        for (int i = 1; i + 1 < count; ++i) {  // triangle fan
+            indices_.push_back(0);
+            indices_.push_back(i);
+            indices_.push_back(i + 1);
+        }
+        SDL_RenderGeometry(renderer_, nullptr, vertices_.data(), count, indices_.data(),
+                           static_cast<int>(indices_.size()));
+    }
+
+    void backend_text(Vec2 position, std::string_view text, Color color, int scale) override {
+        if (!font_) font_ = create_font_atlas(renderer_);
+        if (!font_) return;
+        SDL_SetTextureColorMod(font_, color.r, color.g, color.b);
+        SDL_SetTextureAlphaMod(font_, color.a);
+        float size = static_cast<float>(kGlyphSize * scale);
+        float x = position.x;
+        for (char ch : text) {
+            int i = glyph_index(static_cast<unsigned char>(ch));
+            if (i >= 0) {
+                SDL_Rect src{(i % kGlyphsPerRow) * (kGlyphSize + 2) + 1, (i / kGlyphsPerRow) * (kGlyphSize + 2) + 1,
+                             kGlyphSize, kGlyphSize};
+                SDL_FRect dst{x, position.y, size, size};
+                SDL_RenderCopyF(renderer_, font_, &src, &dst);
+            }
+            x += size;
+        }
+    }
+
+    int backend_texture(std::string_view path, Vec2* size) override {
+        for (size_t i = 0; i < textures_.size(); ++i) {
+            if (textures_[i].path == path) {
+                *size = textures_[i].size;
+                return textures_[i].texture ? static_cast<int>(i) : -1;
+            }
+        }
+        std::string file(path);
+        if (file.rfind("res://", 0) == 0) file = res_root_ + "/" + file.substr(6);
+        SDL_Texture* texture = nullptr;
+        Vec2 found{};
+        int w = 0, h = 0, channels = 0;
+        if (stbi_uc* pixels = stbi_load(file.c_str(), &w, &h, &channels, 4)) {
+            if (SDL_Surface* surface =
+                    SDL_CreateRGBSurfaceWithFormatFrom(pixels, w, h, 32, w * 4, SDL_PIXELFORMAT_RGBA32)) {
+                texture = SDL_CreateTextureFromSurface(renderer_, surface);
+                SDL_FreeSurface(surface);
+            }
+            stbi_image_free(pixels);
+            found = {static_cast<real_t>(w), static_cast<real_t>(h)};
+        }
+        if (!texture) {
+            std::fprintf(stderr, "can't load texture %s: %s\n", file.c_str(),
+                         w ? SDL_GetError() : stbi_failure_reason());
+        }
+        textures_.push_back({std::string(path), texture, found});
+        *size = found;
+        return texture ? static_cast<int>(textures_.size() - 1) : -1;
+    }
+
+    void backend_draw_texture(int texture, Vec2 source, Vec2 source_size, const Vec2 corners[4],
+                              Color modulate) override {
+        const LoadedTexture& t = textures_[static_cast<size_t>(texture)];
+        SDL_Color c = to_sdl(modulate);
+        float u0 = source.x / t.size.x, v0 = source.y / t.size.y;
+        float u1 = (source.x + source_size.x) / t.size.x, v1 = (source.y + source_size.y) / t.size.y;
+        SDL_Vertex v[4] = {{{corners[0].x, corners[0].y}, c, {u0, v0}},
+                           {{corners[1].x, corners[1].y}, c, {u1, v0}},
+                           {{corners[2].x, corners[2].y}, c, {u1, v1}},
+                           {{corners[3].x, corners[3].y}, c, {u0, v1}}};
+        const int quad[6] = {0, 1, 2, 0, 2, 3};
+        SDL_RenderGeometry(renderer_, t.texture, v, 4, quad, 6);
+    }
+
+private:
+    void set_color(Color c) {
+        SDL_SetRenderDrawBlendMode(renderer_, c.a == 255 ? SDL_BLENDMODE_NONE : SDL_BLENDMODE_BLEND);
+        SDL_SetRenderDrawColor(renderer_, c.r, c.g, c.b, c.a);
+    }
+
+    struct LoadedTexture {
+        std::string path;
+        SDL_Texture* texture;  // nullptr if loading failed (reported once)
+        Vec2 size;
+    };
+
+    SDL_Renderer* renderer_;
+    std::string res_root_;
+    std::vector<LoadedTexture> textures_;
+    std::vector<SDL_Vertex> vertices_;
+    std::vector<int> indices_;
+    SDL_Texture* font_ = nullptr;
+};
+
+Sdl2Platform::Sdl2Platform() = default;
+
+Sdl2Platform::~Sdl2Platform() {
+    canvas_.reset();
+    if (renderer_) SDL_DestroyRenderer(renderer_);
+    if (window_) SDL_DestroyWindow(window_);
+    SDL_Quit();
+}
+
+bool Sdl2Platform::init(const char* title, std::string res_root, int window_scale) {
+    SDL_SetMainReady();
+    if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS | SDL_INIT_GAMECONTROLLER) != 0) {
+        std::fprintf(stderr, "SDL_Init failed: %s\n", SDL_GetError());
+        return false;
+    }
+    if (SDL_CreateWindowAndRenderer(kScreenWidth * window_scale, kScreenHeight * window_scale,
+                                    SDL_WINDOW_RESIZABLE, &window_, &renderer_) != 0) {
+        std::fprintf(stderr, "SDL_CreateWindowAndRenderer failed: %s\n", SDL_GetError());
+        return false;
+    }
+    SDL_SetWindowTitle(window_, title);
+    SDL_RenderSetLogicalSize(renderer_, kScreenWidth, kScreenHeight);
+    SDL_RenderSetVSync(renderer_, 1);
+    canvas_ = std::make_unique<Sdl2Canvas>(renderer_, std::move(res_root));
+
+    SDL_version linked;
+    SDL_GetVersion(&linked);
+    SDL_RendererInfo info{};
+    SDL_GetRendererInfo(renderer_, &info);
+    std::printf("SDL %d.%d.%d (built against %d.%d.%d), video driver: %s, renderer: %s%s\n", linked.major,
+                linked.minor, linked.patch, SDL_MAJOR_VERSION, SDL_MINOR_VERSION, SDL_PATCHLEVEL,
+                SDL_GetCurrentVideoDriver(), info.name,
+                (info.flags & SDL_RENDERER_ACCELERATED) ? " (accelerated)" : " (software)");
+    ticks_per_second_ = SDL_GetPerformanceFrequency();
+    last_ticks_ = SDL_GetPerformanceCounter();
+    return true;
+}
+
+namespace {
+
+struct KeyAction {
+    SDL_Scancode key;
+    const char* action;
+};
+
+// The same keys as the SDL3 platform.
+constexpr KeyAction kKeyActions[] = {
+    {SDL_SCANCODE_LEFT, "move_left"},   {SDL_SCANCODE_A, "move_left"},
+    {SDL_SCANCODE_RIGHT, "move_right"}, {SDL_SCANCODE_D, "move_right"},
+    {SDL_SCANCODE_UP, "move_up"},       {SDL_SCANCODE_W, "move_up"},
+    {SDL_SCANCODE_UP, "jump"},          {SDL_SCANCODE_W, "jump"},
+    {SDL_SCANCODE_SPACE, "jump"},       {SDL_SCANCODE_DOWN, "move_down"},
+    {SDL_SCANCODE_SPACE, "fire"},       {SDL_SCANCODE_Z, "fire"},
+    {SDL_SCANCODE_J, "fire"},           {SDL_SCANCODE_R, "restart"},
+    {SDL_SCANCODE_RETURN, "restart"},
+    {SDL_SCANCODE_S, "move_down"},      {SDL_SCANCODE_F1, "debug_collisions"},
+};
+
+struct ButtonAction {
+    SDL_GameControllerButton button;
+    const char* action;
+};
+
+// SDL2 names face buttons by Xbox position: A is the bottom one, B the
+// right, X the left. The same layout as the SDL3 platform.
+constexpr ButtonAction kButtonActions[] = {
+    {SDL_CONTROLLER_BUTTON_DPAD_LEFT, "move_left"},
+    {SDL_CONTROLLER_BUTTON_DPAD_RIGHT, "move_right"},
+    {SDL_CONTROLLER_BUTTON_DPAD_UP, "move_up"},
+    {SDL_CONTROLLER_BUTTON_DPAD_UP, "jump"},
+    {SDL_CONTROLLER_BUTTON_DPAD_DOWN, "move_down"},
+    {SDL_CONTROLLER_BUTTON_A, "jump"},
+    {SDL_CONTROLLER_BUTTON_A, "fire"},
+    {SDL_CONTROLLER_BUTTON_B, "fire"},
+    {SDL_CONTROLLER_BUTTON_X, "fire"},
+    {SDL_CONTROLLER_BUTTON_START, "restart"},
+};
+
+constexpr float kStickDeadzone = 0.35f;
+
+float stick_strength(float value, bool positive) {
+    float v = positive ? value : -value;
+    return v > kStickDeadzone ? 1.0f : 0.0f;
+}
+
+}  // namespace
+
+void Sdl2Platform::handle_event(Input& input, const SDL_Event& event) {
+    switch (event.type) {
+        case SDL_QUIT:
+            quit_requested_ = true;
+            break;
+
+        case SDL_KEYDOWN:
+        case SDL_KEYUP:
+            if (event.key.keysym.scancode == SDL_SCANCODE_ESCAPE && event.type == SDL_KEYDOWN) {
+                quit_requested_ = true;
+            } else if (!event.key.repeat) {
+                for (const KeyAction& k : kKeyActions) {
+                    if (k.key == event.key.keysym.scancode) {
+                        input.set_action_strength(k.action, event.type == SDL_KEYDOWN ? 1 : 0);
+                    }
+                }
+            }
+            break;
+
+        case SDL_JOYDEVICEADDED:
+            // Report pads SDL can't map, which then give no input.
+            if (!SDL_IsGameController(event.jdevice.which)) {
+                std::printf("joystick without a gamepad mapping: %s\n",
+                            SDL_JoystickNameForIndex(event.jdevice.which));
+            }
+            break;
+        case SDL_CONTROLLERDEVICEADDED:
+            if (SDL_GameControllerOpen(event.cdevice.which)) {
+                std::printf("gamepad added: %s\n", SDL_GameControllerNameForIndex(event.cdevice.which));
+            }
+            break;
+        case SDL_CONTROLLERDEVICEREMOVED:
+            if (SDL_GameController* pad = SDL_GameControllerFromInstanceID(event.cdevice.which)) {
+                SDL_GameControllerClose(pad);
+            }
+            break;
+        case SDL_CONTROLLERBUTTONDOWN:
+        case SDL_CONTROLLERBUTTONUP: {
+            bool down = event.type == SDL_CONTROLLERBUTTONDOWN;
+            if (event.cbutton.button == SDL_CONTROLLER_BUTTON_BACK && down) {
+                quit_requested_ = true;  // Select quits
+            }
+            for (const ButtonAction& b : kButtonActions) {
+                if (b.button == event.cbutton.button) input.set_action_strength(b.action, down ? 1 : 0);
+            }
+            break;
+        }
+        case SDL_CONTROLLERAXISMOTION: {
+            float value = static_cast<float>(event.caxis.value) / 32767.0f;
+            if (event.caxis.axis == SDL_CONTROLLER_AXIS_LEFTX) {
+                input.set_action_strength("move_left", stick_strength(value, false));
+                input.set_action_strength("move_right", stick_strength(value, true));
+            } else if (event.caxis.axis == SDL_CONTROLLER_AXIS_LEFTY) {
+                input.set_action_strength("move_up", stick_strength(value, false));
+                input.set_action_strength("move_down", stick_strength(value, true));
+            }
+            break;
+        }
+
+        default:
+            break;
+    }
+}
+
+bool Sdl2Platform::begin_frame(Input& input, double& elapsed) {
+    SDL_Event event;
+    while (SDL_PollEvent(&event)) handle_event(input, event);
+    if (quit_requested_) return false;
+
+    uint64_t now = SDL_GetPerformanceCounter();
+    elapsed = static_cast<double>(now - last_ticks_) / static_cast<double>(ticks_per_second_);
+    last_ticks_ = now;
+    // After a long stall, don't try to catch up more than a quarter of a second.
+    elapsed = std::min(elapsed, 0.25);
+    return true;
+}
+
+void Sdl2Platform::end_frame(SceneTree& tree) {
+    SDL_SetRenderDrawColor(renderer_, 24, 26, 38, 255);
+    SDL_RenderClear(renderer_);
+
+    tree.viewport_size = {static_cast<real_t>(kScreenWidth), static_cast<real_t>(kScreenHeight)};
+    tree.draw(*canvas_);
+
+    canvas_->set_transform({});
+    char line[64];
+    std::snprintf(line, sizeof line, "%s", SDL_GetCurrentVideoDriver());
+    canvas_->draw_text({8, kScreenHeight - 20}, line, Color{120, 130, 150, 255}, 2);
+
+    ++frames_drawn_;
+    if (!screenshot_path_.empty() && frames_drawn_ == screenshot_frame_) {
+        int w = 0, h = 0;
+        SDL_GetRendererOutputSize(renderer_, &w, &h);
+        SDL_Surface* shot = SDL_CreateRGBSurfaceWithFormat(0, w, h, 32, SDL_PIXELFORMAT_ARGB8888);
+        if (!shot || SDL_RenderReadPixels(renderer_, nullptr, SDL_PIXELFORMAT_ARGB8888, shot->pixels, shot->pitch) != 0 ||
+            SDL_SaveBMP(shot, screenshot_path_.c_str()) != 0) {
+            std::fprintf(stderr, "screenshot failed: %s\n", SDL_GetError());
+        } else {
+            std::printf("saved %s\n", screenshot_path_.c_str());
+        }
+        if (shot) SDL_FreeSurface(shot);
+        quit_requested_ = true;
+    }
+    SDL_RenderPresent(renderer_);
+}
+
+}  // namespace pocket

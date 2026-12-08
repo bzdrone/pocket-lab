@@ -34,12 +34,13 @@ the publication review.
 - To check a visual change, take a screenshot
   (`pocket_lab --scene NAME --screenshot FILE --frames N`) and look at it,
   rather than claiming it looks right.
-- Device code stays behind the `Platform` interface: only the SDL3
-  platform implementation calls SDL; the rest of `src/engine/` and
+- Device code stays behind the `Platform` interface: only the SDL
+  platform implementations (`src/platform/sdl3/`, and `src/platform/sdl2/`
+  for the Knulli handheld) call SDL; the rest of `src/engine/` and
   `src/game/` never do.
-- The platform layer is SDL3. Ask before adding dependencies or
-  installing toolchains. Open questions in PLAN.md stay
-  open until the user decides them.
+- The platform layer is SDL3, with SDL2 only for the Knulli handheld.
+  Ask before adding dependencies or installing toolchains. Open
+  questions in PLAN.md stay open until the user decides them.
 - Only use assets that are your own or clearly licensed for use.
 
 ## Dependency security
