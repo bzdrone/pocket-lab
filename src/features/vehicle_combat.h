@@ -1,5 +1,7 @@
 #pragma once
 
+#include <string>
+
 #include "engine/physics/character_body_2d.h"
 
 namespace pocket {
@@ -7,8 +9,35 @@ namespace pocket {
 class Node;
 class NodeRegistry;
 
-// Read-only vehicle state exposed to controllers. The combat module
-// applies their commands and owns movement, damage, and firing.
+// Stats for one kind of vehicle weapon. In scene files, `reload` sets
+// `shot_interval` (seconds between shots).
+struct Weapon {
+    std::string id = "cannon";
+    real_t muzzle = 30;
+    real_t shell_speed = 520;
+    double shell_life = 0.6;
+    int shell_damage = 1;
+    bool bright_shells = false;
+    double shot_interval = 1.0;
+};
+
+// A mounted weapon on a vehicle: its stats, active shot cooldown, and any
+// timed fire-rate boost.
+struct WeaponMount {
+    Weapon weapon;
+    double cooldown = 0;
+    double fire_rate_interval_multiplier = 1.0;
+    double fire_rate_remaining = 0;
+
+    bool has_fire_rate_boost() const { return fire_rate_remaining > 0; }
+    double get_shot_interval() const;
+    bool apply_fire_rate_boost(double interval_multiplier, double duration);
+    void clear_boosts();
+    void tick(double delta);
+};
+
+// Vehicle state and weapon controls exposed to controllers and game rules.
+// The combat kit applies commands and owns movement, damage, and firing.
 class ControlledVehicle : public CharacterBody2D {
 public:
     using CharacterBody2D::CharacterBody2D;
@@ -18,6 +47,14 @@ public:
 
     virtual const Node2D* nearest_opponent() const = 0;
     virtual real_t shown(real_t heading) const = 0;
+
+    virtual const Weapon& get_weapon() const = 0;
+    virtual double get_weapon_cooldown() const = 0;
+    virtual double get_shot_interval() const = 0;
+    virtual bool has_fire_rate_boost() const = 0;
+    virtual double get_fire_rate_boost_remaining() const = 0;
+    virtual bool apply_fire_rate_boost(double interval_multiplier, double duration) = 0;
+    virtual void clear_weapon_boosts() = 0;
 };
 
 struct Drive {
@@ -66,5 +103,7 @@ private:
 
 void register_vehicle_combat_types(NodeRegistry& registry);
 int combat_player_id(const Node& node);  // 0 for a node other than Player
+ControlledVehicle* as_controlled_vehicle(Node* node);
+const ControlledVehicle* as_controlled_vehicle(const Node* node);
 
 }  // namespace pocket

@@ -119,7 +119,8 @@ struct UnitDestroyed {
     int points = 0;      // what destroying it is worth
     int attacker_id = 0;
     int attacker_team = -1;
-    std::string cause;   // "shell", "ram", ...
+    std::string cause;      // "shell", "ram", ...
+    std::string weapon_id;  // weapon that fired the shot, if any
     Vec2 position{};
 };
 

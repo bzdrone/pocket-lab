@@ -59,15 +59,30 @@ vehicle commands, and Town Sweep decides where its bots drive.
   games, candidates and reference projects that inform those decisions
   are called *drivers* (see [PLE-SCOPING.md](PLE-SCOPING.md)).
 
-**Which terms when.** Use PLE terms (domain, application, platform,
-variation point, binding time) when planning or reviewing the product
-line itself: its scope, what is shared, what varies, and when a choice
-is made. Use **engine**, **kit** and **game** when building or using it:
-code, comments, names, scene and game files, commit messages, and docs
-for someone making a game. A game's author should not need PLE
-vocabulary to use the kit. Loose use of the near-synonyms (domain for
-shared kit work, application for a game) is fine; don't rewrite one
-into the other just for consistency.
+**Which terms when.** Formal PLE terms belong to **planning and slice
+design** — scoping the product line, comparing games, checking where a
+boundary goes, and deciding variation points and binding times (for
+example, analysing a powerup in `WEAPONS.md` as `Single` +
+`TimedModifier` versus `RuleDrivenEquip` or `IndependentMounts`).
+
+The switch happens at the **handoff from slice design to
+implementation**. The moment a slice is ready to plan and build, drop
+the PLE labels and switch to plain **game-dev and player terms**:
+**engine**, **kit** and **game**, plus ordinary words like weapon,
+mount, fire-rate boost, powerup, rapid fire, and triple shot. Use those
+plain terms in implementation plans, C++ types and methods, comments,
+scene and game files, commit messages, and docs for game authors. A
+game's author or player should never have to learn PLE vocabulary to
+use the kit.
+
+This boundary became explicit when moving Town Sweep's rapid-fire
+powerup from `WEAPONS.md` into its implementation plan: formal terms
+settled *what* the slice tests (modifying a gun's fire rate without
+swapping weapons or adding inventory), and then the implementation plan
+translated straight into game-dev and player language (a tank gun, a
+rapid-fire powerup on the road, a HUD countdown). Loose use of the
+near-synonyms (domain for shared kit work, application for a game) is
+still fine; don't rewrite one into the other just for consistency.
 
 ## Scope
 

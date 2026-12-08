@@ -56,13 +56,14 @@ private:
 
 class Vehicle;
 
-// One hit on a vehicle: how much, and who caused it (attacker id 0:
-// unknown), for scoring and attribution.
+// One hit on a vehicle: how much, who caused it (attacker id 0:
+// unknown), and which weapon fired it, for scoring and attribution.
 struct Hit {
     int amount = 0;
     int attacker_id = 0;
     int attacker_team = -1;
     const char* cause = "";
+    std::string weapon_id;
 };
 
 // A bullet or shell: an area that flies straight, damages the first
@@ -71,7 +72,7 @@ struct Hit {
 class Bullet : public Area2D {
 public:
     Bullet(Vec2 at, Vec2 velocity, double life, Hit hit, uint32_t targets, bool bright)
-        : Area2D("Bullet"), velocity_(velocity), life_(life), hit_(hit), bright_(bright) {
+        : Area2D("Bullet"), velocity_(velocity), life_(life), hit_(std::move(hit)), bright_(bright) {
         position = at;
         collision_layer = 0;  // nothing looks for bullets
         collision_mask = kLayerWorld | targets;
@@ -186,6 +187,18 @@ public:
         return static_cast<real_t>(column(h, columns)) * 2 * kPi / static_cast<real_t>(columns);
     }
 
+    const Weapon& get_weapon() const override { return mount_.weapon; }
+    double get_weapon_cooldown() const override { return mount_.cooldown; }
+    double get_shot_interval() const override { return mount_.get_shot_interval(); }
+    bool has_fire_rate_boost() const override { return mount_.has_fire_rate_boost(); }
+    double get_fire_rate_boost_remaining() const override { return mount_.fire_rate_remaining; }
+
+    bool apply_fire_rate_boost(double interval_multiplier, double duration) override {
+        return mount_.apply_fire_rate_boost(interval_multiplier, duration);
+    }
+
+    void clear_weapon_boosts() override { mount_.clear_boosts(); }
+
 protected:
     void _ready() override {
         add_to_group("vehicles");
@@ -208,8 +221,13 @@ protected:
         }
         if (key == "max_health") return value.get(&max_health) && max_health > 0;
         if (key == "turret_turn_speed") return value.get(&turret_turn_speed);
-        if (key == "reload") return value.get(&reload_);
-        if (key == "shell_damage") return value.get(&shell_damage_);
+        if (key == "reload") {
+            double interval = 0;
+            if (!value.get(&interval) || !std::isfinite(interval) || !(interval > 0.0)) return false;
+            mount_.weapon.shot_interval = interval;
+            return true;
+        }
+        if (key == "shell_damage") return value.get(&mount_.weapon.shell_damage) && mount_.weapon.shell_damage > 0;
         return CharacterBody2D::_set(key, value);
     }
 
@@ -221,7 +239,7 @@ protected:
         if (!tick_body(delta)) return;
         Drive d = controller_ ? controller_->drive(*this, delta) : Drive{};
         steer(d.turn, d.drive, dt);
-        cooldown_ = std::max(0.0, cooldown_ - static_cast<double>(dt));
+        mount_.tick(static_cast<double>(dt));
         if (turret_turn_speed <= 0) {
             turret_heading = heading;
         } else if (controller_) {
@@ -229,12 +247,13 @@ protected:
             real_t step = turret_turn_speed * dt;
             turret_heading = std::remainder(turret_heading + std::clamp(diff, -step, step), 2 * kPi);
         }
-        if (controller_ && cooldown_ <= 0 && controller_->wants_fire(*this)) {
+        if (controller_ && mount_.cooldown <= 0 && controller_->wants_fire(*this)) {
+            const Weapon& w = mount_.weapon;
             Vec2 dir = direction(shown(turret_heading));
-            Hit hit{shell_damage_, owner_id, team, "shell"};
-            world_of(this)->add_child<Bullet>(position + dir * muzzle_, dir * shell_speed_, shell_life_, hit,
-                                              opponent_layers(team), bright_shells_);
-            cooldown_ = reload_;
+            Hit hit{w.shell_damage, owner_id, team, "shell", w.id};
+            world_of(this)->add_child<Bullet>(position + dir * w.muzzle, dir * w.shell_speed, w.shell_life,
+                                              std::move(hit), opponent_layers(team), w.bright_shells);
+            mount_.cooldown = mount_.get_shot_interval();
         }
     }
 
@@ -293,18 +312,14 @@ protected:
         e.attacker_id = hit.attacker_id;
         e.attacker_team = hit.attacker_team;
         e.cause = hit.cause;
+        e.weapon_id = hit.weapon_id;
         e.position = position;
         events->unit_destroyed.emit(e);
     }
 
-    // The gun (set by each vehicle type; reload and shell_damage are also
-    // properties). Shells hit the vehicle's opponents.
-    real_t muzzle_ = 30;
-    real_t shell_speed_ = 520;
-    double shell_life_ = 0.6;
-    int shell_damage_ = 1;
-    bool bright_shells_ = false;
-    double reload_ = 1;
+    // The vehicle's mounted weapon (set by each vehicle type; reload and
+    // shell_damage are also scene properties). Shells hit opponents.
+    WeaponMount mount_;
 
 private:
     // Turns (-1 to 1, as a share of turn_speed) and drives (-1 to 1, as a
@@ -340,7 +355,6 @@ private:
     Sprite2D* hull_ = nullptr;
     Sprite2D* turret_ = nullptr;
     double flash_ = 0;
-    double cooldown_ = 0;
 };
 
 const Node2D* Vehicle::nearest_opponent() const {
@@ -377,12 +391,13 @@ public:
     Tank() : Vehicle("Tank") {
         set_team(0);
         max_health = 100;
-        muzzle_ = 30;
-        shell_speed_ = 520;
-        shell_life_ = 0.6;
-        shell_damage_ = 1;
-        bright_shells_ = true;
-        reload_ = 0.34;
+        mount_.weapon.id = "tank_cannon";
+        mount_.weapon.muzzle = 30;
+        mount_.weapon.shell_speed = 520;
+        mount_.weapon.shell_life = 0.6;
+        mount_.weapon.shell_damage = 1;
+        mount_.weapon.bright_shells = true;
+        mount_.weapon.shot_interval = 0.34;
     }
 
     static constexpr double kRespawnSafe = 1.5;
@@ -402,6 +417,7 @@ public:
             velocity = {};
             health = max_health;
             safe_time_ = kRespawnSafe;
+            clear_weapon_boosts();
         }
         report_health();
     }
@@ -454,12 +470,13 @@ public:
         speed = 90;
         turn_speed = 4;
         turret_turn_speed = 2.5;
-        muzzle_ = 26;
-        shell_speed_ = 260;
-        shell_life_ = 1.2;
-        shell_damage_ = 20;
-        bright_shells_ = false;
-        reload_ = 2;
+        mount_.weapon.id = "enemy_cannon";
+        mount_.weapon.muzzle = 26;
+        mount_.weapon.shell_speed = 260;
+        mount_.weapon.shell_life = 1.2;
+        mount_.weapon.shell_damage = 20;
+        mount_.weapon.bright_shells = false;
+        mount_.weapon.shot_interval = 2.0;
     }
 
     void take_damage(const Hit& hit) override {
@@ -468,6 +485,7 @@ public:
         start_flash();
         if (health > 0) return;
         dead_ = true;
+        clear_weapon_boosts();
         report_destroyed(hit, score_);
         world_of(this)->add_child<Explosion>(position, 24.0f);
         if (respawn_seconds_ <= 0) {
@@ -491,7 +509,7 @@ protected:
             static_cast<Area2D*>(object)->body_entered.connect([this](Node2D* body) {
                 if (!body->is_in_group("vehicles")) return;
                 auto* other = static_cast<Vehicle*>(body);
-                if (other->team != team) other->take_damage(Hit{contact_damage_, owner_id, team, "ram"});
+                if (other->team != team) other->take_damage(Hit{contact_damage_, owner_id, team, "ram", {}});
             });
         }
     }
@@ -531,6 +549,7 @@ private:
         heading = start_heading_;
         turret_heading = heading;
         health = max_health;
+        clear_weapon_boosts();
         visible = true;
         set_active(true);
         if (controller()) controller()->respawned(*this);
@@ -655,6 +674,33 @@ private:
 
 }  // namespace
 
+double WeaponMount::get_shot_interval() const {
+    return weapon.shot_interval * (has_fire_rate_boost() ? fire_rate_interval_multiplier : 1.0);
+}
+
+bool WeaponMount::apply_fire_rate_boost(double interval_multiplier, double duration) {
+    if (!std::isfinite(interval_multiplier) || !(interval_multiplier > 0.0 && interval_multiplier < 1.0)) {
+        return false;
+    }
+    if (!std::isfinite(duration) || !(duration > 0.0)) return false;
+    fire_rate_interval_multiplier = interval_multiplier;
+    fire_rate_remaining = duration;
+    return true;
+}
+
+void WeaponMount::clear_boosts() {
+    fire_rate_interval_multiplier = 1.0;
+    fire_rate_remaining = 0;
+}
+
+void WeaponMount::tick(double delta) {
+    cooldown = std::max(0.0, cooldown - delta);
+    if (fire_rate_remaining > 0) {
+        fire_rate_remaining = std::max(0.0, fire_rate_remaining - delta);
+        if (fire_rate_remaining <= 0) fire_rate_interval_multiplier = 1.0;
+    }
+}
+
 void BotVehicleController::possessed(const ControlledVehicle& vehicle) {
     target_heading_ = vehicle.heading;
 }
@@ -697,6 +743,14 @@ bool BotVehicleController::_set(std::string_view key, const Value& value) {
 
 int combat_player_id(const Node& node) {
     return node.is_in_group("participants") ? static_cast<const Player&>(node).id() : 0;
+}
+
+ControlledVehicle* as_controlled_vehicle(Node* node) {
+    return (node && node->is_in_group("vehicles")) ? static_cast<Vehicle*>(node) : nullptr;
+}
+
+const ControlledVehicle* as_controlled_vehicle(const Node* node) {
+    return (node && node->is_in_group("vehicles")) ? static_cast<const Vehicle*>(node) : nullptr;
 }
 
 void register_vehicle_combat_types(NodeRegistry& registry) {

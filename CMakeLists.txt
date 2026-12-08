@@ -160,6 +160,11 @@ enable_testing()
 add_executable(engine_tests tests/engine_tests.cpp)
 target_link_libraries(engine_tests PRIVATE pocket_engine)
 add_test(NAME engine_tests COMMAND engine_tests)
+add_executable(combat_tests
+    tests/combat_tests.cpp
+    games/town_sweep/town_sweep.cpp)
+target_link_libraries(combat_tests PRIVATE pocket_game_common pocket_vehicle_combat)
+add_test(NAME combat_tests COMMAND combat_tests)
 # The headless runs end at known positions; a change means the scenes or
 # the physics behave differently.
 add_test(NAME headless_side COMMAND pocket_lab --headless --scene side --frames 120)

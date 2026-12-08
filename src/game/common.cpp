@@ -264,10 +264,21 @@ void Hud::_draw(Canvas& canvas) {
         }
     }
     canvas.fill_rect({0, 0}, {width, 24}, Color{10, 12, 20, 160});
-    // The game's own status (Town Sweep: the wave), right of the health bar.
+    // The game's own status (Town Sweep: the wave on the top bar, plus any
+    // extra active readouts like a powerup timer stacked below it).
+    int status_index = 0;
     for (const HudStatus* status : find_hud_status(tree)) {
         std::string text = status->hud_text();
-        if (!text.empty()) canvas.draw_text({500, 4}, text, Color{180, 190, 210, 255}, 2);
+        if (text.empty()) continue;
+        if (status_index == 0) {
+            canvas.draw_text({500, 4}, text, Color{180, 190, 210, 255}, 2);
+        } else {
+            real_t y = 28 + static_cast<real_t>(status_index - 1) * 24;
+            real_t pill_w = 16 + 16 * static_cast<real_t>(text.size());
+            canvas.fill_rect({8, y}, {pill_w, 22}, Color{10, 12, 20, 175});
+            canvas.draw_text({16, y + 3}, text, Color{120, 235, 255, 255}, 2);
+        }
+        ++status_index;
     }
     canvas.draw_text({8, 4}, line, Color{255, 230, 150, 255}, 2);
     if (health && health->max_health > 0) {

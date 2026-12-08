@@ -6,8 +6,11 @@
 #include <utility>
 #include <vector>
 
+#include "engine/physics/area_2d.h"
+#include "engine/physics/collision_shape_2d.h"
 #include "engine/scene_file.h"
 #include "engine/scene_tree.h"
+#include "engine/sprite_2d.h"
 #include "engine/value.h"
 #include "features/vehicle_combat.h"
 #include "game/common.h"
@@ -314,6 +317,125 @@ protected:
     }
 };
 
+// A Town Sweep weapon powerup on the street. Only the player's tank can
+// collect it; enemies driving over it do nothing. Optional `lifetime`
+// (> 0) despawns an uncollected powerup with no effect. Give it a Sprite2D
+// child named "Icon" for sheet art; without one it draws a fallback badge.
+// Properties: kind ("rapid_fire"), interval_multiplier, duration, lifetime.
+class Powerup : public Area2D {
+public:
+    Powerup() : Area2D("Powerup") {
+        collision_layer = kLayerPickup;
+        collision_mask = kLayerPlayer | opponent_layers(0);
+        add_child<CollisionShape2D>(Shape2D::circle(14));
+    }
+
+protected:
+    void _ready() override {
+        Node* node = get_node("Icon");
+        icon_ = node ? node->as_sprite2d() : nullptr;
+        body_entered.connect([this](Node2D* body) {
+            if (is_queued_for_deletion() || !match_playing(get_tree())) return;
+            if (!body->is_in_group("players")) return;
+            ControlledVehicle* vehicle = as_controlled_vehicle(body);
+            if (!vehicle) return;
+            if (kind_ == "rapid_fire") {
+                if (!vehicle->apply_fire_rate_boost(interval_multiplier_, duration_)) return;
+            } else {
+                return;
+            }
+            queue_free();
+        });
+    }
+
+    void _physics_process(double delta) override {
+        if (!match_playing(get_tree()) || is_queued_for_deletion()) return;
+        if (lifetime_ > 0) {
+            age_ += delta;
+            if (age_ >= lifetime_) queue_free();
+        }
+    }
+
+    void _process(double delta) override {
+        bob_time_ += delta;
+        if (icon_) icon_->position.y = static_cast<real_t>(std::sin(bob_time_ * 4.0)) * 3.0f;
+    }
+
+    void _draw(Canvas& canvas) override {
+        real_t bob = static_cast<real_t>(std::sin(bob_time_ * 4.0)) * 3.0f;
+        canvas.stroke_circle({0, bob}, 15, Color{90, 220, 255, 160});
+        if (icon_) return;
+        canvas.fill_circle({0, bob}, 11, Color{35, 150, 210, 255});
+        canvas.fill_rect({-6, bob - 2}, {12, 4}, Color{220, 250, 255, 255});
+        canvas.fill_rect({-2, bob - 6}, {4, 12}, Color{220, 250, 255, 255});
+    }
+
+    bool _set(std::string_view key, const Value& value) override {
+        if (key == "kind") {
+            std::string k;
+            if (!value.get(&k) || k != "rapid_fire") return false;
+            kind_ = std::move(k);
+            return true;
+        }
+        if (key == "interval_multiplier") {
+            double m = 0;
+            if (!value.get(&m) || !std::isfinite(m) || !(m > 0.0 && m < 1.0)) return false;
+            interval_multiplier_ = m;
+            return true;
+        }
+        if (key == "duration") {
+            double d = 0;
+            if (!value.get(&d) || !std::isfinite(d) || !(d > 0.0)) return false;
+            duration_ = d;
+            return true;
+        }
+        if (key == "lifetime") {
+            double l = 0;
+            if (!value.get(&l) || !std::isfinite(l) || !(l >= 0.0)) return false;
+            lifetime_ = l;
+            return true;
+        }
+        return Area2D::_set(key, value);
+    }
+
+private:
+    std::string kind_ = "rapid_fire";
+    double interval_multiplier_ = 0.45;
+    double duration_ = 8.0;
+    double lifetime_ = 0;
+    double age_ = 0;
+    double bob_time_ = 0;
+    Sprite2D* icon_ = nullptr;
+};
+
+// Shows the player tank's active weapon powerup timer on the HUD by
+// reading directly from the tank's simulation state.
+class PowerupStatus : public HudStatus {
+public:
+    PowerupStatus() : HudStatus("PowerupStatus") {}
+
+    std::string hud_text() const override { return format("RAPID %.1fS"); }
+    std::string summary_text() const override { return format("rapid %.1fs"); }
+
+private:
+    const ControlledVehicle* find_player_vehicle() const {
+        SceneTree* tree = get_tree();
+        if (!tree) return nullptr;
+        for (Node* n : tree->get_nodes_in_group("players")) {
+            if (const ControlledVehicle* v = as_controlled_vehicle(n)) return v;
+        }
+        return nullptr;
+    }
+
+    std::string format(const char* pattern) const {
+        const ControlledVehicle* vehicle = find_player_vehicle();
+        if (!vehicle || !vehicle->has_fire_rate_boost()) return {};
+        char text[32];
+        std::snprintf(text, sizeof text, pattern, vehicle->get_fire_rate_boost_remaining());
+        return text;
+    }
+};
+
 }  // namespace
 
 void register_town_sweep_types(NodeRegistry& registry) {
@@ -322,6 +444,8 @@ void register_town_sweep_types(NodeRegistry& registry) {
     registry.add<Waves>("Waves");
     registry.add<Wave>("Wave");
     registry.add<Spawn>("Spawn");
+    registry.add<Powerup>("Powerup");
+    registry.add<PowerupStatus>("PowerupStatus");
 }
 
 }  // namespace pocket
