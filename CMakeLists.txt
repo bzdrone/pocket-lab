@@ -80,6 +80,19 @@ add_custom_target(pocket_scenes ALL
     COMMENT "Copying scenes and assets")
 add_dependencies(pocket_lab pocket_scenes)
 
+if(MINGW)
+    # Copy the MinGW C++ runtime DLLs beside the executable so pocket_lab
+    # and the tests run from an ordinary shell without editing PATH.
+    get_filename_component(POCKET_MINGW_BIN "${CMAKE_CXX_COMPILER}" DIRECTORY)
+    foreach(dll libstdc++-6.dll libgcc_s_seh-1.dll libwinpthread-1.dll)
+        if(EXISTS "${POCKET_MINGW_BIN}/${dll}")
+            add_custom_command(TARGET pocket_lab POST_BUILD
+                COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                    "${POCKET_MINGW_BIN}/${dll}" $<TARGET_FILE_DIR:pocket_lab>)
+        endif()
+    endforeach()
+endif()
+
 if(POCKET_WITH_SDL3)
     # SDL 3.4.2, the version Emscripten's SDL3 port uses. Built statically
     # inside the build directory; nothing is installed.

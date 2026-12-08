@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdio>
 #include <memory>
+#include <numbers>
 #include <string>
 #include <vector>
 
@@ -241,7 +242,7 @@ void test_node2d_transforms() {
     auto* child = plain->add_child<Node2D>("Child");
 
     parent->position = {100, 50};
-    parent->rotation = static_cast<real_t>(M_PI / 2);  // quarter turn
+    parent->rotation = std::numbers::pi_v<real_t> / 2;  // quarter turn
     parent->scale = {2, 2};
     child->position = {10, 0};
 

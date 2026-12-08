@@ -39,13 +39,13 @@ namespace {
 // and what "res://" paths refer to.
 std::string exe_dir(const char* argv0) {
     std::string exe(argv0);
-    size_t slash = exe.rfind('/');
+    size_t slash = exe.find_last_of("/\\");
     return slash == std::string::npos ? "." : exe.substr(0, slash);
 }
 
 // A bare name means scenes/NAME.scene beside the executable.
 std::string scene_path(const std::string& name, const char* argv0) {
-    bool is_path = name.find('/') != std::string::npos ||
+    bool is_path = name.find_first_of("/\\") != std::string::npos ||
                    (name.size() > 6 && name.compare(name.size() - 6, 6, ".scene") == 0);
     if (is_path) return name;
     return exe_dir(argv0) + "/scenes/" + name + ".scene";
