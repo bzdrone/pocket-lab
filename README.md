@@ -74,8 +74,24 @@ the binary loads the firmware's `libSDL2-2.0.so.0`, and the port does
 not bundle SDL. SDL3 stays the platform for desktop and tablet, for its
 pen and touch support.
 
-Cross-compiles to ARM64 Linux, from WSL (Ubuntu) or any Debian-style
-machine. One-time setup:
+The root `Makefile` wraps the handheld CMake preset:
+
+```sh
+make                 # from MSYS2: delegate to WSL and build
+make retro-wsl       # from WSL: configure and build directly
+make retro-copy      # from MSYS2: package the existing build and copy it to the handheld
+```
+
+Both build targets use the default WSL distribution's ARM64 cross-compiler
+and write to `build/handheld-arm64/`. `make` must be installed in both
+MSYS2 and WSL. `retro-copy` recreates `build/port/` and copies it to the
+handheld's Samba Ports directory, overwriting matching files. It assumes
+the Windows path `//handheld/share/roms/ports`; override the host or
+directory with `make retro-copy RG_HOST=...` or `make retro-copy RG_PORTS=...`.
+It does not rebuild first. No SSH is needed.
+
+The handheld workflow cross-compiles to ARM64 Linux from WSL (Ubuntu) or
+any Debian-style machine. One-time setup:
 
 ```sh
 sudo apt install g++-aarch64-linux-gnu cmake ninja-build
