@@ -1,11 +1,14 @@
 # Weapons: product-line domain requirements
 
-**Status: proposed.** These requirements describe what games can ask of
-Pocket Lab's kit, not what is already implemented or what the first
-pickup must include. Pocket Lab currently has a single gun per armed
-vehicle. The reusable kit is a primary deliverable; games exercise
-different configurations of it. The scope includes combined arms and
-roguelike-style dungeon games, all running on real-time fixed ticks.
+**Status: partially implemented.** Pocket Lab's vehicle combat kit now
+implements single-mount firing, timed fire-rate boosts, temporary
+rule-driven weapon swaps with multi-projectile spread, and fire-time
+weapon attribution (exercised by Town Sweep and `tests/combat_tests.cpp`).
+Slots, independent mounts, finite ammo, magazine reloads, heat, and
+pack/wield remain proposed. The reusable kit is a primary deliverable;
+games exercise different configurations of it. The scope includes
+combined arms and roguelike-style dungeon games, all running on
+real-time fixed ticks.
 See the [PLE domain analysis](PLE-DOMAIN.md) for the feature model and
 [PLAN.md](../PLAN.md) for implementation decisions. The [vehicles and
 seats analysis](VEHICLES-AND-SEATS.md) covers who may control a mount,
@@ -15,7 +18,7 @@ including in multiplayer; the weapon retains its state across handoffs.
 
 | Game or reference | What it shows | Requirement it motivates |
 |---|---|---|
-| Town Sweep, playable Pocket Lab scene | One fixed player gun; rotating weapon mounts on bot vehicles; interval-limited shells, no ammo inventory | A fixed single-weapon game must not need slots, ammo, or an equip action. |
+| Town Sweep, playable Pocket Lab scene | One fixed player gun with rapid-fire (timed modifier) and triple-shot (temporary alternate spread weapon) powerups; rotating weapon mounts on bot vehicles; interval-limited shells, no ammo inventory | A single-mount game can use modifiers and temporary weapon swaps without slots, ammo, or a manual equip action. |
 | Town Sweep, 2D previs | Pickups temporarily change cadence or shot pattern without replacing the gun | Modifying a weapon is distinct from equipping one. |
 | Command Seat, 2D previs | A vehicle fires shells and shows remaining ammo. The sequence is scripted. | Finite supply and a status readout do not imply spare magazines or a reload action. |
 | Battle Victory, 2D previs | One gunship uses a gun, rockets and flares, with separate readouts. The sequence is scripted; it does not establish the input bindings. | A unit may have independently activated equipment rather than one selected slot. A countermeasure need not be a damage-dealing weapon. |
@@ -171,7 +174,9 @@ it must not silently become time to refill a magazine.
   items or issue actions, and only reveals permitted properties. Whether
   the game pauses while the pack is open is a separate design choice.
 
-**Open choice for Town Sweep:** rapid fire tests collection plus a timed
-modifier. A temporary alternate weapon tests collection plus equip,
-restore and late-shot attribution. These are different feature slices.
-Neither needs a weapon wheel, general inventory, or magazine reload.
+**Implemented in Town Sweep:** both initial slices are now built and
+tested in `tests/combat_tests.cpp` — rapid fire exercises collection
+plus a timed fire-rate modifier, and triple shot exercises collection
+plus temporary rule-driven equip, multi-projectile spread, restore, and
+late-shot `weapon_id` attribution. They compose cleanly when active
+together, with no weapon wheel, general inventory, or magazine reload.

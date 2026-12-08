@@ -186,12 +186,15 @@ video driver and how many pen, touch and mouse events have arrived.
   the garage roof. A patroller on the garage roof costs a life. On a
   touch screen, touch the top band to jump and hold the left or right
   half to move.
-- **`topdown`**: a fixed view over a grid of town blocks. Left/right turn
-  the tank, up/down drive it, Space, Z or J fire. Four waves of enemy
-  tanks and buggies arrive from the left, right and top roads, aim their
-  turrets at you and fire; shells and contact cost health, and at zero a
-  life. Clear every wave to win ("TOWN CLEAR"); lose your last life and
-  it's "GAME OVER". Then R, Enter or a tap plays again. Hold the mouse, pen or a finger down and
+- **`topdown`**: a fixed view over a grid of city blocks, parks,
+  parking lots and a central plaza. Left/right turn the tank, up/down
+  drive it, Space, Z or J fire. Four waves of enemy tanks and buggies
+  arrive from the left, right and top roads, aim their turrets at you
+  and fire; shells and contact cost health, and at zero a life. Powerups
+  on the streets grant temporary rapid fire or triple shot (with live
+  timers below the top bar) or repair damage. Clear every wave to win
+  ("TOWN CLEAR"); lose your last life and it's "GAME OVER". Then R,
+  Enter or a tap plays again. Hold the mouse, pen or a finger down and
   the tank steers towards it. No gravity: the same physics, in floating
   mode.
 - **`input`**: draw with a pen, the mouse or a finger. Dot size follows
@@ -210,12 +213,12 @@ SDL chooses X11 on the Chromebook by default. To try Wayland:
 | `src/engine/physics/` | Collision shapes, static and character bodies, areas, the physics space |
 | `src/platform/sdl3/` | The SDL3 platform: window, input, drawing |
 | `src/platform/sdl2/` | The SDL2 platform for the Knulli handheld: window, keys and gamepad, drawing |
-| `src/features/` | Vehicle combat, including players, controllers, teams, and damage attribution |
+| `src/features/` | Vehicle combat: players, controllers, teams, weapons (boosts and temporary swaps), healing, and damage attribution |
 | `src/game/` | Lab entry point, common game nodes, and side and input scene code |
-| `games/town_sweep/` | Town Sweep's streets, wave rules, scenes, and runtime configuration files |
+| `games/town_sweep/` | Town Sweep's streets, wave rules, powerups, scenes, and runtime configuration files |
 | `scenes/` | Lab scenes: `side` and `input` |
 | `assets/` | Images and other files scenes use (`res://assets/...`), with provenance |
-| `tests/` | Engine tests |
+| `tests/` | Engine and combat tests (`engine_tests`, `combat_tests`) |
 | `docs/` | Product line analysis (`PLE-DOMAIN.md`), scoping (`PLE-SCOPING.md`), and design principles |
 
 ## Status

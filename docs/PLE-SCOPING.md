@@ -17,7 +17,7 @@ vehicle seats and team scoring are not.
 
 | Project and evidence | Projection into the shared platform | Keep in the game or owning project |
 |---|---|---|
-| **Town Sweep — current Pocket Lab consumer**. The scene and rules are in `games/town_sweep/`. The 2D previs adds bonus and weapon pickups. | Exercises teams, controller intent, vehicle movement, firing and destruction events. Pickups can test the boundary between collecting a reward and applying it; rapid fire and temporary equip test different weapon features. The ordinary gun must still work without inventory. | Wave schedule, road-roaming choices, spawn sites, pickup eligibility and rewards, score and results presentation. |
+| **Town Sweep — current Pocket Lab consumer**. The scene and rules are in `games/town_sweep/`. Proven in `topdown.scene` and `tests/combat_tests.cpp`. | Exercises teams, controller intent, vehicle movement, firing, destruction attribution (`weapon_id`), health repair, timed fire-rate boosts (rapid fire), and temporary alternate spread weapons (triple shot) without inventory. | Wave schedule, road-roaming choices, spawn sites, pickup eligibility and rewards, score and HUD presentation. |
 | **Command Seat — planned Pocket Lab consumer**. The 2D previs shows driving while issuing orders, scouting, harvesting and building. | First test of move-to orders: the game chooses a goal, the kit follows it and reports arrival or failure. Also tests allied units using the same combat as the player. Finite ammo, visibility and production are later candidates, not prerequisites. | Selection interaction, lunar levels, mission goals, economy and build policy. Do not read the scripted previs as a finished order or navigation system. |
 | **Battle Victory — side-view candidate**. The 2D previs shows a gunship supporting an advancing column and attacking defended bases. | Tests teams and damage across ground, airborne and stationary units. A standalone turret is a stationary vehicle; aiming and firing must not depend on driving. Separately triggered equipment may have independent supply or heat. A second use alongside Command Seat may justify a production feature. | Lane tactics, production schedule, gunship controls and tuning, and the base-destruction mission. Side-view gravity and camera are engine concerns. |
 | **Roguelike-style dungeon game — adaptation candidate**. Its behavioural reference is Rogue 5.4. No Pocket Lab game exists yet. | Tests two hostile teams without multiplayer or vehicle assumptions. Separates pickup into a pack, wielding, and using or throwing a carried item. Attacks can use instance state and stacks without magazine reload. Tile movement, if used, still runs on fixed ticks. | Dungeon generation, item naming, run progression, loot tables, equip policy, and real-time combat pacing belong to the adaptation. Do not port the turn scheduler. |
@@ -26,8 +26,9 @@ vehicle seats and team scoring are not.
 The 2D previs source is **video-toolkit** ([GitHub](https://github.com/bzdrone/video-toolkit),
 `videos/` and the corresponding `lib/` directories). It owns the
 storyboards, animations and asset production, not kit gameplay.
-Pocket Lab's existing sprite sheet is a separate asset transfer with
-its source and checksum in [the asset notes](../assets/sprites/README.md).
+Pocket Lab's sprite sheets (`town-sweep-units-48.png` and
+`town-sweep-blocks-88.png`) are separate asset transfers with their
+sources and checksums in [the asset notes](../assets/sprites/README.md).
 
 ## References that test particular boundaries
 

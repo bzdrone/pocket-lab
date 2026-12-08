@@ -476,83 +476,73 @@ results may move only with a reason):
 
 Open questions for this direction are listed under "Open" above.
 
-## Weapon powerups (Town Sweep, decided 2026-12-08)
+## Powerups and city blocks (Town Sweep, built 2026-12-08)
 
-Formal requirements and cross-game boundaries live in
-[docs/WEAPONS.md](docs/WEAPONS.md); the implementation plan below uses
-game-dev and player terms (see
-[which terms when](docs/PLE-DOMAIN.md#terms)).
+Formal weapon requirements and cross-game boundaries live in
+[docs/WEAPONS.md](docs/WEAPONS.md); the implementation uses game-dev
+and player terms (see [which terms when](docs/PLE-DOMAIN.md#terms)).
 
-1. **Rapid-fire powerup (first slice):**
-   - **Kit (`src/features/vehicle_combat.*`):** pull gun stats and live
-     state out of `Vehicle` into `Weapon` and `WeaponMount` structs
-     (existing scene keys `reload` and `shell_damage` still configure the
-     default gun). Stamp `Hit` with `weapon_id` when fired. Expose
-     fire-rate boost methods on `ControlledVehicle`
-     (`apply_fire_rate_boost(interval_multiplier, duration)`,
+1. **Done — Rapid-fire powerup (first slice):**
+   - **Kit (`src/features/vehicle_combat.*`):** gun stats and live state
+     live in `Weapon` and `WeaponMount` (`reload` and `shell_damage`
+     scene keys still configure the base gun). `Hit` and `UnitDestroyed`
+     capture `weapon_id` at fire time. `ControlledVehicle` exposes
+     `apply_fire_rate_boost(interval_multiplier, duration)`,
      `clear_weapon_boosts()`, `has_fire_rate_boost()`,
-     `get_fire_rate_boost_remaining()`, `get_shot_interval()`). Reject
-     invalid multipliers (outside `(0, 1)`) or non-positive durations.
-     Recollecting refreshes the timer without stacking; it never fires a
-     free shot or cancels an active shot cooldown. Death/respawn and
-     scene restart clear active boosts.
-   - **Town Sweep (`games/town_sweep/`):** keep `Pickup` in
-     `src/game/common.cpp` score-only. Add a Town Sweep `Powerup` node
-     (`kind = "rapid_fire"`, default `interval_multiplier = 0.45`,
-     `duration = 8.0`, optional `lifetime` where `0` stays until
-     collected and `> 0` despawns with no effect). Only the player's tank
-     can collect it; enemy overlap does nothing. Draw using the
-     rapid-fire sprite on `town-sweep-units-48.png` (row 6, col 0,
-     frame `96`) with a procedural fallback. Add a `PowerupStatus`
-     (`HudStatus`) readout (`RAPID 7.4S`) reading the tank's simulation
-     timer directly, and update `Hud::_draw` so extra status lines render
-     cleanly below the top bar rather than overlapping `WAVE 1/4`. Place
-     powerups on open intersections in `topdown.scene` away from the
-     scripted headless path so pinned headless tests stay unchanged.
-   - **Verification:** add focused CTest unit tests (`tests/combat_tests.cpp`)
-     covering independent vehicle guns, validation, cooldown
-     preservation, refresh-not-stack, expiry, uncollected despawn,
-     ineligible enemy overlap, clear on respawn, and HUD timer parity;
-     keep all existing tests green; inspect a screenshot of `topdown`.
-2. **Triple-shot powerup (second slice — temporary alternate weapon):**
-   - **Formal slice choice:** implements `RuleDrivenEquip` +
-     multi-projectile spread delivery from [docs/WEAPONS.md](docs/WEAPONS.md)
-     (temporary swap, restore on expiry/respawn, and late-shot weapon
-     attribution), leaving `IndependentMounts` for a game with
-     separately triggered weapons.
-   - **Kit (`src/features/vehicle_combat.*`):** add `projectile_count`
-     (default `1`) and `spread_degrees` (default `0`) to `Weapon`, and
-     add temporary weapon equip/restore on `WeaponMount` and
-     `ControlledVehicle` (`equip_temporary_weapon(weapon, duration)`,
+     `get_fire_rate_boost_remaining()`, and `get_shot_interval()`.
+     Invalid multipliers or durations are rejected; recollecting
+     refreshes without stacking; active shot cooldowns are preserved;
+     death/respawn and scene restart clear active boosts.
+   - **Town Sweep (`games/town_sweep/`):** `Pickup` stays score-only.
+     `Powerup` (`kind = "rapid_fire"`, `interval_multiplier = 0.45`,
+     `duration = 8.0`, optional expiry `lifetime`) is collectible only
+     by the player's tank and uses frame `96` of
+     `town-sweep-units-48.png`. `PowerupStatus` (`HudStatus`) reads the
+     tank's simulation timer directly; `Hud::_draw` stacks extra status
+     readouts cleanly below the top bar.
+2. **Done — Triple-shot powerup (second slice):**
+   - **Kit (`src/features/vehicle_combat.*`):** `Weapon` adds
+     `projectile_count` and `spread_degrees` for symmetric multi-shell
+     spread. `WeaponMount` and `ControlledVehicle` add
+     `equip_temporary_weapon(weapon, duration)`,
      `clear_temporary_weapon()`, `has_temporary_weapon()`,
-     `get_temporary_weapon_remaining()`, `get_base_weapon()`). Swapping
-     in or restoring a weapon never cancels an active shot cooldown or
-     grants a free shot, and composes cleanly with an active fire-rate
-     boost. In-flight shells keep the `weapon_id` they were fired with
-     even if they land after the tank reverts to its base gun.
-   - **Town Sweep (`games/town_sweep/`):** extend `Powerup` with
-     `kind = "triple_shot"` (default `projectile_count = 3`,
-     `spread_degrees = 18`, `duration = 8.0`, weapon id
-     `"triple_cannon"`), drawn with the triple-shot sprite on
-     `town-sweep-units-48.png` (row 6, col 1, frame `97`). Update
-     `PowerupStatus` to show `TRIPLE X.XS` (and both timers together
-     when rapid fire and triple shot overlap). Place triple-shot
-     powerups on open intersections in `topdown.scene` without changing
-     pinned headless runs.
-   - **Verification:** extend `tests/combat_tests.cpp` for 3-shell
-     spread angles, temporary equip validation, refresh, cooldown
-     preservation on equip and restore, late-shot `weapon_id`
-     attribution after expiry, rapid-fire + triple-shot composition,
-     clear on respawn, and HUD timer parity; inspect screenshots of the
-     sprite, spread burst, and combined HUD readout.
+     `get_temporary_weapon_remaining()`, and `get_base_weapon()`.
+     Swapping and restoring preserve active cooldowns and compose with
+     active fire-rate boosts; in-flight shells keep their firing
+     `weapon_id` even after the temporary weapon expires.
+   - **Town Sweep (`games/town_sweep/`):** `Powerup` adds
+     `kind = "triple_shot"` (`projectile_count = 3`,
+     `spread_degrees = 18`, `duration = 8.0`, `"triple_cannon"`,
+     frame `97`). `PowerupStatus` displays both timers when rapid fire
+     and triple shot overlap (`RAPID X.XS  TRIPLE Y.YS`).
+3. **Done — Repair powerup and previs city blocks:**
+   - **Kit (`src/features/vehicle_combat.*`):** `ControlledVehicle`
+     exposes `get_health()`, `get_max_health()`, and `heal(amount)`
+     (clamping to `max_health`, rejecting `<= 0` or dead vehicles, and
+     updating `PlayerHealth` immediately on `Tank`).
+   - **Town Sweep & sprites:** `Powerup` adds `kind = "repair"`
+     (`heal_amount = 40`, frame `99` on `town-sweep-units-48.png`),
+     leaving the pickup on the road when the tank is already at full
+     health. `Block` skips its flat fallback rectangle when a child
+     `Sprite2D` named `"Sprite"` is attached. The 11 town blocks in
+     `topdown.scene` use the 8-variant city-block sheet
+     `town-sweep-blocks-88.png` rendered from `video-toolkit`, and
+     `Streets` matches the previs asphalt and tiled plaza fountain.
+- **Checked:** `tests/combat_tests.cpp` covers all three slices
+  (independent guns, validation, cooldown preservation, refresh, expiry,
+  uncollected despawn, ineligible enemy overlap, symmetric spread,
+  late-shot `weapon_id` attribution, rapid+triple composition, healing
+  and full-health skip, clear on respawn, and HUD timer parity). All 7
+  CTest suites pass with pinned headless runs unchanged; screenshots
+  verified the blocks, plaza, spread fan, repair icons, and HUD pill.
 
 ## Next
 
 1. Play the waves by hand and tune them (wave contents, delays and gaps
    are in `games/town_sweep/scenes/topdown.scene`; unit settings are in
    its `units/` subdirectory).
-   Then: items from the sheet, a tile map, camera smoothing, or the
-   first netcode experiment.
+   Then: bonus star / dropped powerups from waves, a tile map, camera
+   smoothing, or the first netcode experiment.
 2. Handheld build: the `handheld-arm64` preset builds the SDL2 platform
    in WSL (Ubuntu 24.04) and `scripts/package_port.sh` packages it; not
    yet run on the device. On the RG34XXSP: the first line of

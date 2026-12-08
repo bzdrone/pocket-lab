@@ -199,9 +199,10 @@ separate operations. The kit executes the selected behaviour; the game
 chooses when equipment or rewards are granted. A shot keeps the weapon
 and source it had when fired, even if the unit switches before impact.
 
-Town Sweep currently has one gun per vehicle and no ammo inventory.
-The first pickup could exercise either a timed modifier or temporary
-equipping. The choice is open; neither requires inventory slots.
+Town Sweep uses single-mount vehicle guns with no ammo inventory,
+exercising both a timed fire-rate modifier (rapid fire) and temporary
+rule-driven weapon equipping (triple shot with spread), alongside a
+health-repair powerup, covered in `tests/combat_tests.cpp`.
 
 ## HUD and on-screen text
 
@@ -252,8 +253,8 @@ waves"); each application chooses which kinds it shows and its layout
 icon), victim, sometimes modifiers (assist, vehicle kill, team kill);
 names in team colours; a few short-lived lines in a corner. It needs:
 
-- **Damage attribution:** vehicle hits record attacker, team and cause.
-  Weapon definition identity at fire time is a proposed extension.
+- **Damage attribution:** vehicle hits and `unit_destroyed` events
+  record attacker, team, cause, and fire-time `weapon_id`.
 - **A domain event** `unit_destroyed(victim, attacker, cause)` already
   drives Score and Town Sweep's wave tracking. A future feed can add a
   line from the same event; end-screen statistics can count it per team.
@@ -390,12 +391,12 @@ Combined-arms game
 │   ├── Seats (optional):        Driver | Gunner | Combined | Passenger (or)
 │   ├── EnterExit (optional):    requires Seats and SoldiersOnFoot
 │   ├── OccupantsOnDestroy (alternative): Die | Eject
-│   ├── Weapons (optional per unit; proposed):
+│   ├── Weapons (optional per unit):
 │   │   ├── Firing (shared when armed): intent, mount, cadence, shot effect
 │   │   ├── Arrangement (alternative per unit): Single | WeaponSlots | IndependentMounts
 │   │   └── Options (or):        RuleDrivenEquip | ManualSlotSelection |
 │   │                            TimedModifier | FiniteAmmo | MagazineReload | Heat
-│   ├── DamageAttribution (shared): hits record attacker, team, cause
+│   ├── DamageAttribution (shared): hits record attacker, team, cause, weapon_id
 │   └── AI (for Bot controllers): plan and follow paths (shared);
 │                                choosing goals (alternative): RoamRoads | MoveToOrders
 ├── Buildings (optional):        static; Destructible | Capturable |
