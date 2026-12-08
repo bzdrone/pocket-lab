@@ -122,8 +122,9 @@ Node* world_of(Node* node) {
 // The node itself stays unrotated: `heading` (radians, clockwise from
 // facing right) turns smoothly, and so does `turret_heading`. Optional
 // Sprite2D children named "Hull" and "Turret", on a pre-rotated sheet with
-// a column per heading, show them: each frame's column follows its
-// heading, its row stays as the scene set it. The vehicle drives, and
+// a column per heading, show them: each shows the nearest column, turned
+// by the remainder so it faces the exact heading; its row stays as the
+// scene set it. The vehicle drives, and
 // fires, the way the sprites face (the headings rounded to the nearest
 // column), so it never seems to slide. Without sprites it draws
 // placeholder shapes and uses the exact headings.
@@ -372,8 +373,17 @@ private:
     }
 
     void update_sprites() {
-        if (hull_) hull_->set_frame_coords(column(heading, hull_->hframes), hull_->get_frame_row());
-        if (turret_) turret_->set_frame_coords(column(turret_heading, turret_->hframes), turret_->get_frame_row());
+        if (hull_) show_heading(*hull_, heading);
+        if (turret_) show_heading(*turret_, turret_heading);
+    }
+
+    // Shows the sheet column nearest `h`, rotated by the remainder (at
+    // most half a column) so the sprite turns smoothly.
+    static void show_heading(Sprite2D& sprite, real_t h) {
+        int col = column(h, sprite.hframes);
+        sprite.set_frame_coords(col, sprite.get_frame_row());
+        real_t column_angle = static_cast<real_t>(col) * 2 * kPi / static_cast<real_t>(sprite.hframes);
+        sprite.rotation = std::remainder(h - column_angle, 2 * kPi);
     }
 
     void set_sprite_tint(Color tint) {

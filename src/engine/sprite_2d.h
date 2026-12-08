@@ -11,8 +11,9 @@ namespace pocket {
 // `hframes` × `vframes` equal frames, numbered left to right, top to
 // bottom; `frame` picks one. Centred on the node by default.
 //
-// For pre-rotated sprite sheets (a column per heading), leave the node
-// unrotated and choose the frame from the heading instead.
+// The node's rotation turns the sprite around its centre. For
+// pre-rotated sprite sheets (a column per heading), choose the nearest
+// column and rotate by the remainder, so turns look smooth.
 class Sprite2D : public Node2D {
 public:
     Sprite2D() : Node2D("Sprite2D") {}
