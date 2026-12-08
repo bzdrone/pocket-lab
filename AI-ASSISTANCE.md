@@ -18,6 +18,7 @@ media, which is labeled where it appears (see below).
 |---|---|---|
 | [Claude Code](https://claude.com/claude-code) | Anthropic | Claude Opus, Claude Sonnet |
 | Codex | OpenAI | GPT Sol, GPT Terra |
+| Gemini | Google | Gemini 4 Neon |
 | [pi](https://github.com/earendil-works/pi) (coding agent) | [OpenRouter](https://openrouter.ai) | GPT Terra |
 
 A lower-cost model (GPT Terra) is used when other usage limits are
@@ -62,4 +63,4 @@ account), review what they do, and do not give them credentials you are not
 willing to lose. The author accepts no liability for any use of AI tools
 with this project; see the license for the full warranty disclaimer.
 
-_Last updated: 2026-11-28_
+_Last updated: 2026-12-06_
