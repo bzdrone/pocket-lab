@@ -148,6 +148,33 @@ hframes = 16
 vframes = 7
 frame = 96
 
+; Triple-shot powerups (row 6, col 1 on the unit sprite sheet).
+[node name="TripleShot1" type="Powerup" parent="."]
+position = Vector2(440, 310)
+kind = "triple_shot"
+projectile_count = 3
+spread_degrees = 18
+duration = 8.0
+
+[node name="Icon" type="Sprite2D" parent="TripleShot1"]
+texture = "res://assets/sprites/town-sweep-units-48.png"
+hframes = 16
+vframes = 7
+frame = 97
+
+[node name="TripleShot2" type="Powerup" parent="."]
+position = Vector2(360, 170)
+kind = "triple_shot"
+projectile_count = 3
+spread_degrees = 18
+duration = 8.0
+
+[node name="Icon" type="Sprite2D" parent="TripleShot2"]
+texture = "res://assets/sprites/town-sweep-units-48.png"
+hframes = 16
+vframes = 7
+frame = 97
+
 ; The human player and the tank body it controls.
 [node name="You" type="Player" parent="."]
 team = 0

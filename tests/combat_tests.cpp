@@ -1,11 +1,13 @@
 // Weapon, boost, and Town Sweep powerup tests.
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <limits>
 #include <memory>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "engine/node2d.h"
 #include "engine/scene_file.h"
@@ -329,6 +331,9 @@ void test_powerup_rejects_invalid_scene_properties() {
         "[scene format=1]\n[node name=\"P\" type=\"Powerup\"]\ninterval_multiplier = 0.0\n",
         "[scene format=1]\n[node name=\"P\" type=\"Powerup\"]\nduration = 0.0\n",
         "[scene format=1]\n[node name=\"P\" type=\"Powerup\"]\nlifetime = -1.0\n",
+        "[scene format=1]\n[node name=\"P\" type=\"Powerup\"]\nprojectile_count = 0\n",
+        "[scene format=1]\n[node name=\"P\" type=\"Powerup\"]\nspread_degrees = -5\n",
+        "[scene format=1]\n[node name=\"P\" type=\"Powerup\"]\nspread_degrees = 360\n",
     };
     for (const char* text : bad_scenes) {
         CHECK(load_scene(text, registry, "bad", &error) == nullptr);
@@ -433,6 +438,301 @@ shape = Circle(14)
     CHECK(captured.attacker_team == 0);
 }
 
+void collect_bullets(Node* node, std::vector<Node2D*>& out) {
+    if (node->get_name() == "Bullet") {
+        if (Node2D* b = node->as_node2d()) out.push_back(b);
+    }
+    for (int i = 0; i < node->get_child_count(); ++i) collect_bullets(node->get_child(i), out);
+}
+
+void test_temporary_weapon_validation_and_restore() {
+    WeaponMount mount;
+    mount.weapon.id = "base_cannon";
+    mount.weapon.shot_interval = 0.4;
+    mount.cooldown = 0.25;
+
+    Weapon valid = mount.weapon;
+    valid.id = "triple_cannon";
+    valid.projectile_count = 3;
+    valid.spread_degrees = 18.0f;
+
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    const real_t fnan = std::numeric_limits<real_t>::quiet_NaN();
+
+    Weapon bad = valid;
+    bad.id.clear();
+    CHECK(!mount.equip_temporary_weapon(bad, 4.0));
+    bad = valid;
+    bad.shot_interval = 0.0;
+    CHECK(!mount.equip_temporary_weapon(bad, 4.0));
+    bad = valid;
+    bad.shell_speed = -10.0f;
+    CHECK(!mount.equip_temporary_weapon(bad, 4.0));
+    bad = valid;
+    bad.shell_life = 0.0;
+    CHECK(!mount.equip_temporary_weapon(bad, 4.0));
+    bad = valid;
+    bad.shell_damage = 0;
+    CHECK(!mount.equip_temporary_weapon(bad, 4.0));
+    bad = valid;
+    bad.projectile_count = 0;
+    CHECK(!mount.equip_temporary_weapon(bad, 4.0));
+    bad = valid;
+    bad.spread_degrees = -1.0f;
+    CHECK(!mount.equip_temporary_weapon(bad, 4.0));
+    bad = valid;
+    bad.spread_degrees = 360.0f;
+    CHECK(!mount.equip_temporary_weapon(bad, 4.0));
+    bad = valid;
+    bad.spread_degrees = fnan;
+    CHECK(!mount.equip_temporary_weapon(bad, 4.0));
+    CHECK(!mount.equip_temporary_weapon(valid, 0.0));
+    CHECK(!mount.equip_temporary_weapon(valid, nan));
+    CHECK(!mount.has_temporary_weapon());
+    CHECK(mount.get_active_weapon().id == "base_cannon");
+    CHECK(near(mount.cooldown, 0.25));
+
+    // Equipping switches active weapon without clearing active cooldown.
+    CHECK(mount.equip_temporary_weapon(valid, 2.0));
+    CHECK(mount.has_temporary_weapon());
+    CHECK(mount.get_active_weapon().id == "triple_cannon");
+    CHECK(near(mount.cooldown, 0.25));
+
+    // Expiry restores base weapon and preserves an in-progress cooldown.
+    mount.tick(1.5);
+    CHECK(mount.has_temporary_weapon());
+    mount.cooldown = 0.65;
+    mount.tick(0.5);
+    CHECK(!mount.has_temporary_weapon());
+    CHECK(mount.get_active_weapon().id == "base_cannon");
+    CHECK(near(mount.cooldown, 0.15));
+}
+
+void test_triple_shot_fires_symmetric_spread_and_restores() {
+    NodeRegistry registry = make_registry();
+    SceneTree tree;
+    Node* root = load_into(tree, registry, R"(
+[scene format=1]
+[node name="Root" type="Level"]
+[node name="Match" type="Match" parent="."]
+
+[node name="You" type="Player" parent="."]
+team = 0
+[node name="Controller" type="HumanController" parent="You"]
+[node name="Tank" type="Tank" parent="You"]
+position = Vector2(100, 200)
+heading_degrees = 0
+reload = 0.4
+[node name="S" type="CollisionShape2D" parent="You/Tank"]
+shape = Circle(18)
+
+[node name="Triple" type="Powerup" parent="."]
+position = Vector2(100, 200)
+kind = "triple_shot"
+projectile_count = 3
+spread_degrees = 20
+duration = 0.8
+)");
+    if (!root) return;
+
+    auto* tank = as_controlled_vehicle(root->get_node("You/Tank"));
+    CHECK(tank != nullptr);
+    if (!tank) return;
+
+    // Collect triple shot powerup without firing on tick 1.
+    step_ticks(tree, 1);
+    CHECK(root->get_node("Triple") == nullptr);
+    CHECK(tank->has_temporary_weapon());
+    CHECK(tank->get_weapon().id == "triple_cannon");
+    CHECK(tank->get_weapon().projectile_count == 3);
+
+    // Fire one spread burst, then let the 3 shells travel for 0.1s (6 ticks).
+    tree.input().press("fire");
+    step_ticks(tree, 1);
+    tree.input().release("fire");
+    CHECK(count_bullets(root) == 3);
+
+    step_ticks(tree, 6);
+    std::vector<Node2D*> bullets;
+    collect_bullets(root, bullets);
+    CHECK(bullets.size() == 3);
+    if (bullets.size() == 3) {
+        std::sort(bullets.begin(), bullets.end(),
+                  [](const Node2D* a, const Node2D* b) { return a->position.y < b->position.y; });
+        const real_t dy_top = bullets[0]->position.y - 200.0f;
+        const real_t dy_mid = bullets[1]->position.y - 200.0f;
+        const real_t dy_bot = bullets[2]->position.y - 200.0f;
+        CHECK(dy_top < -8.0f);
+        CHECK(near(dy_mid, 0.0, 1e-2));
+        CHECK(dy_bot > 8.0f);
+        CHECK(near(dy_top + dy_bot, 0.0, 1e-2));
+        CHECK(near(bullets[0]->position.x, bullets[2]->position.x, 1e-2));
+        CHECK(bullets[1]->position.x > bullets[0]->position.x);  // center travels purely along +x
+    }
+
+    // Wait for both the 0.8s duration and the bullets' 0.6s life to finish.
+    step_ticks(tree, 50);
+    CHECK(!tank->has_temporary_weapon());
+    CHECK(tank->get_weapon().id == "tank_cannon");
+    CHECK(count_bullets(root) == 0);
+
+    // Firing after restore emits a single shell again.
+    tree.input().press("fire");
+    step_ticks(tree, 1);
+    CHECK(count_bullets(root) == 1);
+}
+
+void test_late_shot_keeps_original_weapon_id_after_expiry() {
+    NodeRegistry registry = make_registry();
+    SceneTree tree;
+    Node* root = load_into(tree, registry, R"(
+[scene format=1]
+[node name="Root" type="Level"]
+[node name="Events" type="Events" parent="."]
+[node name="Match" type="Match" parent="."]
+
+[node name="You" type="Player" parent="."]
+team = 0
+[node name="Controller" type="HumanController" parent="You"]
+[node name="Tank" type="Tank" parent="You"]
+position = Vector2(100, 100)
+heading_degrees = 0
+reload = 0.4
+shell_damage = 1
+[node name="S" type="CollisionShape2D" parent="You/Tank"]
+shape = Circle(18)
+
+[node name="Target" type="Player" parent="."]
+team = 1
+[node name="Body" type="Enemy" parent="Target"]
+position = Vector2(260, 100)
+max_health = 1
+[node name="S" type="CollisionShape2D" parent="Target/Body"]
+shape = Circle(14)
+)");
+    if (!root) return;
+
+    auto* tank = as_controlled_vehicle(root->get_node("You/Tank"));
+    Events* events = find_events(&tree);
+    CHECK(tank != nullptr && events != nullptr);
+    if (!tank || !events) return;
+
+    UnitDestroyed captured{};
+    bool saw_destroy = false;
+    events->unit_destroyed.connect([&](const UnitDestroyed& e) {
+        captured = e;
+        saw_destroy = true;
+    });
+
+    // Equip a short-lived triple cannon, fire immediately, then let it expire mid-flight.
+    Weapon triple = tank->get_base_weapon();
+    triple.id = "triple_cannon";
+    triple.projectile_count = 3;
+    triple.spread_degrees = 18.0f;
+    CHECK(tank->equip_temporary_weapon(triple, 0.05));
+
+    tree.input().press("fire");
+    step_ticks(tree, 1);
+    tree.input().release("fire");
+    CHECK(count_bullets(root) == 3);
+
+    // After 4 more ticks (~0.08s total), triple cannon has reverted to tank_cannon while shells fly.
+    step_ticks(tree, 4);
+    CHECK(!tank->has_temporary_weapon());
+    CHECK(tank->get_weapon().id == "tank_cannon");
+    CHECK(!saw_destroy);
+
+    // When the center shell reaches the enemy, attribution must still name triple_cannon.
+    step_ticks(tree, 20);
+    CHECK(saw_destroy);
+    CHECK(captured.cause == "shell");
+    CHECK(captured.weapon_id == "triple_cannon");
+    CHECK(captured.attacker_team == 0);
+}
+
+void test_rapid_fire_and_triple_shot_compose_and_clear_on_respawn() {
+    NodeRegistry registry = make_registry();
+    SceneTree tree;
+    Node* root = load_into(tree, registry, R"(
+[scene format=1]
+[node name="Root" type="Level"]
+[node name="Events" type="Events" parent="."]
+[node name="Match" type="Match" parent="."]
+[node name="Lives" type="Lives" parent="."]
+lives = 3
+[node name="PowerupStatus" type="PowerupStatus" parent="."]
+
+[node name="You" type="Player" parent="."]
+team = 0
+[node name="Controller" type="HumanController" parent="You"]
+[node name="Tank" type="Tank" parent="You"]
+position = Vector2(100, 100)
+max_health = 20
+reload = 0.4
+[node name="S" type="CollisionShape2D" parent="You/Tank"]
+shape = Circle(18)
+
+[node name="Rapid" type="Powerup" parent="."]
+position = Vector2(100, 100)
+kind = "rapid_fire"
+interval_multiplier = 0.5
+duration = 4.0
+
+[node name="Triple" type="Powerup" parent="."]
+position = Vector2(100, 100)
+kind = "triple_shot"
+projectile_count = 3
+spread_degrees = 18
+duration = 6.0
+
+[node name="Rammer" type="Player" parent="."]
+team = 1
+[node name="Body" type="Enemy" parent="Rammer"]
+position = Vector2(400, 100)
+contact_damage = 50
+[node name="S" type="CollisionShape2D" parent="Rammer/Body"]
+shape = Circle(14)
+[node name="Hitbox" type="Area2D" parent="Rammer/Body"]
+collision_layer = 0
+[node name="HS" type="CollisionShape2D" parent="Rammer/Body/Hitbox"]
+shape = Circle(16)
+)");
+    if (!root) return;
+
+    auto* tank = as_controlled_vehicle(root->get_node("You/Tank"));
+    auto* rammer = as_controlled_vehicle(root->get_node("Rammer/Body"));
+    auto statuses = find_hud_status(&tree);
+    Lives* lives = find_lives(&tree);
+    CHECK(tank != nullptr && rammer != nullptr && statuses.size() == 1 && lives != nullptr);
+    if (!tank || !rammer || statuses.empty() || !lives) return;
+
+    // Collect both powerups on tick 1: fire-rate boost applies to the equipped triple cannon.
+    step_ticks(tree, 1);
+    CHECK(tank->has_fire_rate_boost());
+    CHECK(tank->has_temporary_weapon());
+    CHECK(tank->get_weapon().id == "triple_cannon");
+    CHECK(near(tank->get_shot_interval(), 0.2));
+    CHECK(statuses[0]->hud_text() == "RAPID 4.0S  TRIPLE 6.0S");
+    CHECK(statuses[0]->summary_text() == "rapid 4.0s, triple 6.0s");
+
+    // Firing produces 3 shells with the boosted 0.2s cooldown.
+    tree.input().press("fire");
+    step_ticks(tree, 1);
+    tree.input().release("fire");
+    CHECK(count_bullets(root) == 3);
+    CHECK(near(tank->get_weapon_cooldown(), 0.2));
+
+    // Lethal ram clears both rapid fire and triple shot and empties the HUD status.
+    rammer->position = tank->position;
+    step_ticks(tree, 1);
+    CHECK(lives->lives == 2);
+    CHECK(!tank->has_fire_rate_boost());
+    CHECK(!tank->has_temporary_weapon());
+    CHECK(tank->get_weapon().id == "tank_cannon");
+    CHECK(near(tank->get_shot_interval(), 0.4));
+    CHECK(statuses[0]->hud_text().empty());
+}
+
 }  // namespace
 
 int main() {
@@ -444,6 +744,10 @@ int main() {
     test_powerup_rejects_invalid_scene_properties();
     test_boost_clears_on_tank_respawn();
     test_weapon_id_attributed_on_kill();
+    test_temporary_weapon_validation_and_restore();
+    test_triple_shot_fires_symmetric_spread_and_restores();
+    test_late_shot_keeps_original_weapon_id_after_expiry();
+    test_rapid_fire_and_triple_shot_compose_and_clear_on_respawn();
 
     if (g_failures > 0) {
         std::printf("%d combat test failure(s)\n", g_failures);

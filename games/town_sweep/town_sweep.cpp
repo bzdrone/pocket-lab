@@ -321,7 +321,8 @@ protected:
 // collect it; enemies driving over it do nothing. Optional `lifetime`
 // (> 0) despawns an uncollected powerup with no effect. Give it a Sprite2D
 // child named "Icon" for sheet art; without one it draws a fallback badge.
-// Properties: kind ("rapid_fire"), interval_multiplier, duration, lifetime.
+// Properties: kind ("rapid_fire" or "triple_shot"), interval_multiplier,
+// projectile_count, spread_degrees, duration, lifetime.
 class Powerup : public Area2D {
 public:
     Powerup() : Area2D("Powerup") {
@@ -341,6 +342,12 @@ protected:
             if (!vehicle) return;
             if (kind_ == "rapid_fire") {
                 if (!vehicle->apply_fire_rate_boost(interval_multiplier_, duration_)) return;
+            } else if (kind_ == "triple_shot") {
+                Weapon weapon = vehicle->get_base_weapon();
+                weapon.id = "triple_cannon";
+                weapon.projectile_count = projectile_count_;
+                weapon.spread_degrees = spread_degrees_;
+                if (!vehicle->equip_temporary_weapon(weapon, duration_)) return;
             } else {
                 return;
             }
@@ -362,9 +369,17 @@ protected:
     }
 
     void _draw(Canvas& canvas) override {
-        real_t bob = static_cast<real_t>(std::sin(bob_time_ * 4.0)) * 3.0f;
-        canvas.stroke_circle({0, bob}, 15, Color{90, 220, 255, 160});
         if (icon_) return;
+        real_t bob = static_cast<real_t>(std::sin(bob_time_ * 4.0)) * 3.0f;
+        if (kind_ == "triple_shot") {
+            canvas.stroke_circle({0, bob}, 15, Color{255, 190, 90, 180});
+            canvas.fill_circle({0, bob}, 11, Color{200, 95, 45, 255});
+            canvas.fill_circle({-5, bob}, 2.5f, Color{255, 240, 190, 255});
+            canvas.fill_circle({0, bob - 4}, 2.5f, Color{255, 240, 190, 255});
+            canvas.fill_circle({5, bob}, 2.5f, Color{255, 240, 190, 255});
+            return;
+        }
+        canvas.stroke_circle({0, bob}, 15, Color{90, 220, 255, 160});
         canvas.fill_circle({0, bob}, 11, Color{35, 150, 210, 255});
         canvas.fill_rect({-6, bob - 2}, {12, 4}, Color{220, 250, 255, 255});
         canvas.fill_rect({-2, bob - 6}, {4, 12}, Color{220, 250, 255, 255});
@@ -373,7 +388,7 @@ protected:
     bool _set(std::string_view key, const Value& value) override {
         if (key == "kind") {
             std::string k;
-            if (!value.get(&k) || k != "rapid_fire") return false;
+            if (!value.get(&k) || (k != "rapid_fire" && k != "triple_shot")) return false;
             kind_ = std::move(k);
             return true;
         }
@@ -381,6 +396,18 @@ protected:
             double m = 0;
             if (!value.get(&m) || !std::isfinite(m) || !(m > 0.0 && m < 1.0)) return false;
             interval_multiplier_ = m;
+            return true;
+        }
+        if (key == "projectile_count") {
+            int c = 0;
+            if (!value.get(&c) || c < 1) return false;
+            projectile_count_ = c;
+            return true;
+        }
+        if (key == "spread_degrees") {
+            real_t s = 0;
+            if (!value.get(&s) || !std::isfinite(s) || s < 0.0f || s >= 360.0f) return false;
+            spread_degrees_ = s;
             return true;
         }
         if (key == "duration") {
@@ -401,6 +428,8 @@ protected:
 private:
     std::string kind_ = "rapid_fire";
     double interval_multiplier_ = 0.45;
+    int projectile_count_ = 3;
+    real_t spread_degrees_ = 18.0f;
     double duration_ = 8.0;
     double lifetime_ = 0;
     double age_ = 0;
@@ -408,14 +437,14 @@ private:
     Sprite2D* icon_ = nullptr;
 };
 
-// Shows the player tank's active weapon powerup timer on the HUD by
+// Shows the player tank's active weapon powerup timers on the HUD by
 // reading directly from the tank's simulation state.
 class PowerupStatus : public HudStatus {
 public:
     PowerupStatus() : HudStatus("PowerupStatus") {}
 
-    std::string hud_text() const override { return format("RAPID %.1fS"); }
-    std::string summary_text() const override { return format("rapid %.1fs"); }
+    std::string hud_text() const override { return format(true); }
+    std::string summary_text() const override { return format(false); }
 
 private:
     const ControlledVehicle* find_player_vehicle() const {
@@ -427,12 +456,26 @@ private:
         return nullptr;
     }
 
-    std::string format(const char* pattern) const {
+    std::string format(bool upper) const {
         const ControlledVehicle* vehicle = find_player_vehicle();
-        if (!vehicle || !vehicle->has_fire_rate_boost()) return {};
-        char text[32];
-        std::snprintf(text, sizeof text, pattern, vehicle->get_fire_rate_boost_remaining());
-        return text;
+        if (!vehicle) return {};
+        std::string out;
+        auto append = [&](const char* label, double seconds) {
+            char part[32];
+            std::snprintf(part, sizeof part, upper ? "%s %.1fS" : "%s %.1fs", label, seconds);
+            if (!out.empty()) out += upper ? "  " : ", ";
+            out += part;
+        };
+        if (vehicle->has_fire_rate_boost()) {
+            append(upper ? "RAPID" : "rapid", vehicle->get_fire_rate_boost_remaining());
+        }
+        if (vehicle->has_temporary_weapon()) {
+            const bool is_triple = vehicle->get_weapon().id == "triple_cannon";
+            const char* label = upper ? (is_triple ? "TRIPLE" : "WEAPON")
+                                      : (is_triple ? "triple" : "weapon");
+            append(label, vehicle->get_temporary_weapon_remaining());
+        }
+        return out;
     }
 };
 

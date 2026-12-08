@@ -10,7 +10,8 @@ class Node;
 class NodeRegistry;
 
 // Stats for one kind of vehicle weapon. In scene files, `reload` sets
-// `shot_interval` (seconds between shots).
+// `shot_interval` (seconds between shots). When `projectile_count > 1`,
+// shells fan evenly across `spread_degrees` around the aim heading.
 struct Weapon {
     std::string id = "cannon";
     real_t muzzle = 30;
@@ -19,20 +20,29 @@ struct Weapon {
     int shell_damage = 1;
     bool bright_shells = false;
     double shot_interval = 1.0;
+    int projectile_count = 1;
+    real_t spread_degrees = 0;
 };
 
-// A mounted weapon on a vehicle: its stats, active shot cooldown, and any
-// timed fire-rate boost.
+// A mounted weapon on a vehicle: its base weapon, any temporary alternate
+// weapon, active shot cooldown, and any timed fire-rate boost.
 struct WeaponMount {
     Weapon weapon;
+    Weapon temporary_weapon;
+    bool temporary_weapon_active = false;
+    double temporary_weapon_remaining = 0;
     double cooldown = 0;
     double fire_rate_interval_multiplier = 1.0;
     double fire_rate_remaining = 0;
 
+    const Weapon& get_active_weapon() const { return temporary_weapon_active ? temporary_weapon : weapon; }
+    bool has_temporary_weapon() const { return temporary_weapon_active && temporary_weapon_remaining > 0; }
     bool has_fire_rate_boost() const { return fire_rate_remaining > 0; }
     double get_shot_interval() const;
     bool apply_fire_rate_boost(double interval_multiplier, double duration);
     void clear_boosts();
+    bool equip_temporary_weapon(const Weapon& next, double duration);
+    void clear_temporary_weapon();
     void tick(double delta);
 };
 
@@ -49,12 +59,17 @@ public:
     virtual real_t shown(real_t heading) const = 0;
 
     virtual const Weapon& get_weapon() const = 0;
+    virtual const Weapon& get_base_weapon() const = 0;
     virtual double get_weapon_cooldown() const = 0;
     virtual double get_shot_interval() const = 0;
     virtual bool has_fire_rate_boost() const = 0;
     virtual double get_fire_rate_boost_remaining() const = 0;
     virtual bool apply_fire_rate_boost(double interval_multiplier, double duration) = 0;
     virtual void clear_weapon_boosts() = 0;
+    virtual bool has_temporary_weapon() const = 0;
+    virtual double get_temporary_weapon_remaining() const = 0;
+    virtual bool equip_temporary_weapon(const Weapon& weapon, double duration) = 0;
+    virtual void clear_temporary_weapon() = 0;
 };
 
 struct Drive {

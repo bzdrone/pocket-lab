@@ -514,12 +514,37 @@ game-dev and player terms (see
      preservation, refresh-not-stack, expiry, uncollected despawn,
      ineligible enemy overlap, clear on respawn, and HUD timer parity;
      keep all existing tests green; inspect a screenshot of `topdown`.
-2. **Next slice — multi-shot / multi-gun (triple shot):** immediately
-   after rapid fire, add a powerup using the triple-shot sprite (row 6,
-   col 1, frame `97`) that either shoots multiple projectiles in a
-   spread (swapping in a temporary alternate `Weapon`) or adds extra
-   `WeaponMount`s to the tank. Separating `Weapon` and `WeaponMount` in
-   slice 1 keeps either path small.
+2. **Triple-shot powerup (second slice — temporary alternate weapon):**
+   - **Formal slice choice:** implements `RuleDrivenEquip` +
+     multi-projectile spread delivery from [docs/WEAPONS.md](docs/WEAPONS.md)
+     (temporary swap, restore on expiry/respawn, and late-shot weapon
+     attribution), leaving `IndependentMounts` for a game with
+     separately triggered weapons.
+   - **Kit (`src/features/vehicle_combat.*`):** add `projectile_count`
+     (default `1`) and `spread_degrees` (default `0`) to `Weapon`, and
+     add temporary weapon equip/restore on `WeaponMount` and
+     `ControlledVehicle` (`equip_temporary_weapon(weapon, duration)`,
+     `clear_temporary_weapon()`, `has_temporary_weapon()`,
+     `get_temporary_weapon_remaining()`, `get_base_weapon()`). Swapping
+     in or restoring a weapon never cancels an active shot cooldown or
+     grants a free shot, and composes cleanly with an active fire-rate
+     boost. In-flight shells keep the `weapon_id` they were fired with
+     even if they land after the tank reverts to its base gun.
+   - **Town Sweep (`games/town_sweep/`):** extend `Powerup` with
+     `kind = "triple_shot"` (default `projectile_count = 3`,
+     `spread_degrees = 18`, `duration = 8.0`, weapon id
+     `"triple_cannon"`), drawn with the triple-shot sprite on
+     `town-sweep-units-48.png` (row 6, col 1, frame `97`). Update
+     `PowerupStatus` to show `TRIPLE X.XS` (and both timers together
+     when rapid fire and triple shot overlap). Place triple-shot
+     powerups on open intersections in `topdown.scene` without changing
+     pinned headless runs.
+   - **Verification:** extend `tests/combat_tests.cpp` for 3-shell
+     spread angles, temporary equip validation, refresh, cooldown
+     preservation on equip and restore, late-shot `weapon_id`
+     attribution after expiry, rapid-fire + triple-shot composition,
+     clear on respawn, and HUD timer parity; inspect screenshots of the
+     sprite, spread burst, and combined HUD readout.
 
 ## Next
 

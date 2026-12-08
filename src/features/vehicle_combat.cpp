@@ -187,7 +187,8 @@ public:
         return static_cast<real_t>(column(h, columns)) * 2 * kPi / static_cast<real_t>(columns);
     }
 
-    const Weapon& get_weapon() const override { return mount_.weapon; }
+    const Weapon& get_weapon() const override { return mount_.get_active_weapon(); }
+    const Weapon& get_base_weapon() const override { return mount_.weapon; }
     double get_weapon_cooldown() const override { return mount_.cooldown; }
     double get_shot_interval() const override { return mount_.get_shot_interval(); }
     bool has_fire_rate_boost() const override { return mount_.has_fire_rate_boost(); }
@@ -198,6 +199,14 @@ public:
     }
 
     void clear_weapon_boosts() override { mount_.clear_boosts(); }
+    bool has_temporary_weapon() const override { return mount_.has_temporary_weapon(); }
+    double get_temporary_weapon_remaining() const override { return mount_.temporary_weapon_remaining; }
+
+    bool equip_temporary_weapon(const Weapon& weapon, double duration) override {
+        return mount_.equip_temporary_weapon(weapon, duration);
+    }
+
+    void clear_temporary_weapon() override { mount_.clear_temporary_weapon(); }
 
 protected:
     void _ready() override {
@@ -248,11 +257,23 @@ protected:
             turret_heading = std::remainder(turret_heading + std::clamp(diff, -step, step), 2 * kPi);
         }
         if (controller_ && mount_.cooldown <= 0 && controller_->wants_fire(*this)) {
-            const Weapon& w = mount_.weapon;
-            Vec2 dir = direction(shown(turret_heading));
-            Hit hit{w.shell_damage, owner_id, team, "shell", w.id};
-            world_of(this)->add_child<Bullet>(position + dir * w.muzzle, dir * w.shell_speed, w.shell_life,
-                                              std::move(hit), opponent_layers(team), w.bright_shells);
+            const Weapon& w = mount_.get_active_weapon();
+            const real_t base_angle = shown(turret_heading);
+            const int count = std::max(1, w.projectile_count);
+            const real_t spread_rad = w.spread_degrees * kPi / 180.0f;
+            Node* world = world_of(this);
+            const uint32_t targets = opponent_layers(team);
+            for (int i = 0; i < count; ++i) {
+                real_t angle = base_angle;
+                if (count > 1) {
+                    real_t t = static_cast<real_t>(i) / static_cast<real_t>(count - 1) - 0.5f;
+                    angle = base_angle + t * spread_rad;
+                }
+                Vec2 dir = direction(angle);
+                Hit hit{w.shell_damage, owner_id, team, "shell", w.id};
+                world->add_child<Bullet>(position + dir * w.muzzle, dir * w.shell_speed, w.shell_life,
+                                         std::move(hit), targets, w.bright_shells);
+            }
             mount_.cooldown = mount_.get_shot_interval();
         }
     }
@@ -418,6 +439,7 @@ public:
             health = max_health;
             safe_time_ = kRespawnSafe;
             clear_weapon_boosts();
+            clear_temporary_weapon();
         }
         report_health();
     }
@@ -486,6 +508,7 @@ public:
         if (health > 0) return;
         dead_ = true;
         clear_weapon_boosts();
+        clear_temporary_weapon();
         report_destroyed(hit, score_);
         world_of(this)->add_child<Explosion>(position, 24.0f);
         if (respawn_seconds_ <= 0) {
@@ -550,6 +573,7 @@ private:
         turret_heading = heading;
         health = max_health;
         clear_weapon_boosts();
+        clear_temporary_weapon();
         visible = true;
         set_active(true);
         if (controller()) controller()->respawned(*this);
@@ -675,7 +699,8 @@ private:
 }  // namespace
 
 double WeaponMount::get_shot_interval() const {
-    return weapon.shot_interval * (has_fire_rate_boost() ? fire_rate_interval_multiplier : 1.0);
+    return get_active_weapon().shot_interval *
+           (has_fire_rate_boost() ? fire_rate_interval_multiplier : 1.0);
 }
 
 bool WeaponMount::apply_fire_rate_boost(double interval_multiplier, double duration) {
@@ -693,11 +718,36 @@ void WeaponMount::clear_boosts() {
     fire_rate_remaining = 0;
 }
 
+bool WeaponMount::equip_temporary_weapon(const Weapon& next, double duration) {
+    if (next.id.empty()) return false;
+    if (!std::isfinite(next.shot_interval) || !(next.shot_interval > 0.0)) return false;
+    if (!std::isfinite(next.shell_speed) || !(next.shell_speed > 0.0)) return false;
+    if (!std::isfinite(next.shell_life) || !(next.shell_life > 0.0)) return false;
+    if (next.shell_damage <= 0 || next.projectile_count < 1) return false;
+    if (!std::isfinite(next.spread_degrees) || next.spread_degrees < 0.0f || next.spread_degrees >= 360.0f) {
+        return false;
+    }
+    if (!std::isfinite(duration) || !(duration > 0.0)) return false;
+    temporary_weapon = next;
+    temporary_weapon_active = true;
+    temporary_weapon_remaining = duration;
+    return true;
+}
+
+void WeaponMount::clear_temporary_weapon() {
+    temporary_weapon_active = false;
+    temporary_weapon_remaining = 0;
+}
+
 void WeaponMount::tick(double delta) {
     cooldown = std::max(0.0, cooldown - delta);
     if (fire_rate_remaining > 0) {
         fire_rate_remaining = std::max(0.0, fire_rate_remaining - delta);
         if (fire_rate_remaining <= 0) fire_rate_interval_multiplier = 1.0;
+    }
+    if (temporary_weapon_active) {
+        temporary_weapon_remaining = std::max(0.0, temporary_weapon_remaining - delta);
+        if (temporary_weapon_remaining <= 0) temporary_weapon_active = false;
     }
 }
 
