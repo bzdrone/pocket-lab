@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <string>
 #include <vector>
 
@@ -119,9 +120,32 @@ protected:
     }
 };
 
+namespace {
+
+void SDLCALL sdl3_audio_callback(void* userdata, SDL_AudioStream* stream, int additional_amount,
+                                 int total_amount) {
+    (void)total_amount;
+    if (additional_amount <= 0) return;
+    auto* mixer = static_cast<SoundMixer*>(userdata);
+    size_t frames = static_cast<size_t>(additional_amount) / sizeof(float);
+    float buf[512];
+    while (frames > 0) {
+        const size_t chunk = std::min(frames, sizeof(buf) / sizeof(buf[0]));
+        mixer->mix(buf, chunk);
+        SDL_PutAudioStreamData(stream, buf, static_cast<int>(chunk * sizeof(float)));
+        frames -= chunk;
+    }
+}
+
+}  // namespace
+
 Sdl3Platform::Sdl3Platform() = default;
 
 Sdl3Platform::~Sdl3Platform() {
+    if (audio_stream_) {
+        SDL_DestroyAudioStream(audio_stream_);
+        audio_stream_ = nullptr;
+    }
     for (SDL_Gamepad* pad : gamepads_) {
         if (pad) SDL_CloseGamepad(pad);
     }
@@ -133,6 +157,7 @@ Sdl3Platform::~Sdl3Platform() {
 }
 
 bool Sdl3Platform::init(const char* title, std::string res_root, int window_scale) {
+    res_root_ = res_root;
     // Keep each input device's events separate: pens and fingers should
     // not also arrive as mouse events, or pens as touches.
     SDL_SetHint(SDL_HINT_PEN_MOUSE_EVENTS, "0");
@@ -154,6 +179,21 @@ bool Sdl3Platform::init(const char* title, std::string res_root, int window_scal
                                      SDL_LOGICAL_PRESENTATION_LETTERBOX);
     SDL_SetRenderVSync(renderer_, 1);
     canvas_ = std::make_unique<Sdl3Canvas>(renderer_, std::move(res_root));
+
+    if (!SDL_InitSubSystem(SDL_INIT_AUDIO)) {
+        std::fprintf(stderr, "audio disabled (SDL_InitSubSystem failed): %s\n", SDL_GetError());
+    } else {
+        const SDL_AudioSpec spec{SDL_AUDIO_F32, 1, SoundMixer::kSampleRate};
+        audio_stream_ = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec,
+                                                  sdl3_audio_callback, &mixer_);
+        if (!audio_stream_ || !SDL_ResumeAudioStreamDevice(audio_stream_)) {
+            std::fprintf(stderr, "audio disabled: %s\n", SDL_GetError());
+            if (audio_stream_) {
+                SDL_DestroyAudioStream(audio_stream_);
+                audio_stream_ = nullptr;
+            }
+        }
+    }
 
     std::printf("SDL %d.%d.%d, video driver: %s, renderer: %s\n", SDL_MAJOR_VERSION,
                 SDL_MINOR_VERSION, SDL_MICRO_VERSION, SDL_GetCurrentVideoDriver(),
@@ -503,7 +543,42 @@ bool Sdl3Platform::begin_frame(Input& input, double& elapsed) {
     return true;
 }
 
+void Sdl3Platform::play_sound(std::string_view path, real_t gain) {
+    if (!audio_stream_) return;
+    int clip = mixer_.find_clip(path);
+    if (clip < 0) {
+        std::string file(path);
+        if (file.rfind("res://", 0) == 0) file = res_root_ + "/" + file.substr(6);
+        SDL_AudioSpec wav_spec{};
+        Uint8* wav_buf = nullptr;
+        Uint32 wav_len = 0;
+        std::vector<float> samples;
+        if (!SDL_LoadWAV(file.c_str(), &wav_spec, &wav_buf, &wav_len)) {
+            std::fprintf(stderr, "can't load sound %s: %s\n", file.c_str(), SDL_GetError());
+        } else {
+            const SDL_AudioSpec dst_spec{SDL_AUDIO_F32, 1, SoundMixer::kSampleRate};
+            Uint8* dst_buf = nullptr;
+            int dst_len = 0;
+            if (!SDL_ConvertAudioSamples(&wav_spec, wav_buf, static_cast<int>(wav_len), &dst_spec,
+                                         &dst_buf, &dst_len)) {
+                std::fprintf(stderr, "can't convert sound %s: %s\n", file.c_str(), SDL_GetError());
+            } else if (dst_len > 0) {
+                samples.resize(static_cast<size_t>(dst_len) / sizeof(float));
+                std::memcpy(samples.data(), dst_buf, samples.size() * sizeof(float));
+            }
+            if (dst_buf) SDL_free(dst_buf);
+            SDL_free(wav_buf);
+        }
+        clip = mixer_.add_clip(std::string(path), std::move(samples));
+    }
+    mixer_.trigger(clip, static_cast<float>(gain));
+}
+
 void Sdl3Platform::end_frame(SceneTree& tree) {
+    for (const SoundPlay& s : tree.audio().take_pending()) {
+        play_sound(s.path, s.gain);
+    }
+
     SDL_SetRenderDrawColor(renderer_, 24, 26, 38, 255);
     SDL_RenderClear(renderer_);
 

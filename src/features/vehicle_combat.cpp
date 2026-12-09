@@ -288,6 +288,7 @@ protected:
                                          std::move(hit), targets, w.bright_shells);
             }
             mount_.cooldown = mount_.get_shot_interval();
+            if (!shot_sfx_.empty()) get_tree()->audio().play(shot_sfx_, shot_sfx_gain_);
         }
     }
 
@@ -354,6 +355,8 @@ protected:
     // The vehicle's mounted weapon (set by each vehicle type; reload and
     // shell_damage are also scene properties). Shells hit opponents.
     WeaponMount mount_;
+    std::string shot_sfx_;
+    real_t shot_sfx_gain_ = 1.0f;
 
 private:
     // Turns (-1 to 1, as a share of turn_speed) and drives (-1 to 1, as a
@@ -441,6 +444,8 @@ public:
         mount_.weapon.shell_damage = 1;
         mount_.weapon.bright_shells = true;
         mount_.weapon.shot_interval = 0.34;
+        shot_sfx_ = "res://assets/sfx/player-shot.wav";
+        shot_sfx_gain_ = 0.30f;
     }
 
     static constexpr double kRespawnSafe = 1.5;
@@ -452,6 +457,7 @@ public:
         start_flash();
         safe_time_ = kHitSafe;
         if (health <= 0) {
+            get_tree()->audio().play("res://assets/sfx/big-boom.wav", 0.85f);
             report_destroyed(hit, 0);
             if (Lives* lives = find_lives(get_tree())) lives->lose_life();
             world_of(this)->add_child<Explosion>(position, 24.0f);
@@ -462,6 +468,8 @@ public:
             safe_time_ = kRespawnSafe;
             clear_weapon_boosts();
             clear_temporary_weapon();
+        } else {
+            get_tree()->audio().play("res://assets/sfx/shield-hit.wav", 0.45f);
         }
         report_health();
     }
@@ -527,14 +535,22 @@ public:
         mount_.weapon.shell_damage = 20;
         mount_.weapon.bright_shells = false;
         mount_.weapon.shot_interval = 2.0;
+        shot_sfx_ = "res://assets/sfx/enemy-shot.wav";
+        shot_sfx_gain_ = 0.40f;
     }
 
     void take_damage(const Hit& hit) override {
         if (dead_) return;
         health -= hit.amount;
         start_flash();
-        if (health > 0) return;
+        if (health > 0) {
+            get_tree()->audio().play("res://assets/sfx/armour-hit.wav", 0.25f);
+            return;
+        }
         dead_ = true;
+        get_tree()->audio().play(
+            max_health >= 4 ? "res://assets/sfx/big-boom.wav" : "res://assets/sfx/boom.wav",
+            max_health >= 4 ? 0.85f : 0.70f);
         clear_weapon_boosts();
         clear_temporary_weapon();
         report_destroyed(hit, score_);

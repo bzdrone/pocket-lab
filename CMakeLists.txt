@@ -20,6 +20,7 @@ if(POCKET_SANITIZE)
 endif()
 
 add_library(pocket_engine STATIC
+    src/engine/audio.cpp
     src/engine/camera_2d.cpp
     src/engine/canvas.cpp
     src/engine/input.cpp

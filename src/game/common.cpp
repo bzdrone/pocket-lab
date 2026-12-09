@@ -192,6 +192,7 @@ void Pickup::_ready() {
     body_entered.connect([this](Node2D* body) {
         if (!body->is_in_group("players") || is_queued_for_deletion()) return;
         add_score(get_tree(), value_);
+        get_tree()->audio().play("res://assets/sfx/item-get.wav", 0.55f);
         collected.emit(value_);
         queue_free();
     });

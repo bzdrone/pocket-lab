@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 
+#include "engine/audio.h"
 #include "engine/camera_2d.h"
 #include "engine/canvas.h"
 #include "engine/input_prompts.h"
@@ -821,6 +822,53 @@ void test_input_prompts() {
     CHECK(diamond_canvas.lines > 0);
 }
 
+void test_audio_queue_and_mixer() {
+    Audio q;
+    q.play("", 0.5f);
+    q.play("res://assets/sfx/ignored.wav", 0.0f);
+    q.play("res://assets/sfx/ignored.wav", -1.0f);
+    CHECK(q.pending().empty());
+
+    q.play("res://assets/sfx/player-shot.wav", 0.30f);
+    q.play("res://assets/sfx/boom.wav", 5.0f);  // clamped to 2.0f
+    CHECK(q.pending().size() == 2);
+    CHECK(near(q.pending()[1].gain, 2.0));
+
+    const auto drained = q.take_pending();
+    CHECK(drained.size() == 2);
+    CHECK(q.pending().empty());
+
+    q.play("res://assets/sfx/warning.wav", 0.35f);
+    q.clear_pending();
+    CHECK(q.pending().empty());
+
+    SoundMixer mixer;
+    const int empty_clip = mixer.add_clip("empty", {});
+    const int c1 = mixer.add_clip("c1", {0.5f, 0.5f, -0.5f});
+    const int c2 = mixer.add_clip("c2", {0.4f, 0.4f});
+    CHECK(mixer.find_clip("c1") == c1);
+    CHECK(mixer.find_clip("missing") == -1);
+
+    mixer.trigger(empty_clip, 1.0f);
+    mixer.trigger(c1, 0.5f);   // 0.25, 0.25, -0.25
+    mixer.trigger(c2, 1.0f);   // 0.40, 0.40
+    float buf[4]{};
+    mixer.mix(buf, 4);
+    CHECK(near(buf[0], 0.65));
+    CHECK(near(buf[1], 0.65));
+    CHECK(near(buf[2], -0.25));
+    CHECK(near(buf[3], 0.0));
+
+    // Voice stealing + soft clipping past kMaxVoices keeps output bounded within [-1, 1].
+    for (int i = 0; i < SoundMixer::kMaxVoices + 6; ++i) {
+        mixer.trigger(c1, 2.0f);
+    }
+    mixer.mix(buf, 4);
+    for (float s : buf) {
+        CHECK(s >= -1.0f && s <= 1.0f);
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -833,6 +881,7 @@ int main() {
     test_input();
     test_input_device_and_gamepad();
     test_input_prompts();
+    test_audio_queue_and_mixer();
     test_node2d_transforms();
     test_headless_run();
     test_shape_overlaps();

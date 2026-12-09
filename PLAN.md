@@ -590,6 +590,21 @@ field tiles, and steering behaviors is kept in separate research notes.
   non-shortest route. Town Sweep uses geometric edge costs; cheaper weighted
   edges need an admissible heuristic or Dijkstra before relying on optimality.
 
+## Sound effects (Slice 1, built 2026-12-08)
+
+- **Source:** synthesized mono 44.1 kHz 16-bit PCM WAVs exported from
+  `video-toolkit`'s `sounds/2026-12-08-town-sweep-sfx` pack and stored in
+  `assets/sfx/` with provenance and checksums in `assets/sfx/README.md`.
+- **Engine & platforms (`src/engine/audio.*`, SDL3 + SDL2):** `SceneTree::audio()`
+  queues one-shot playback requests (`Audio::play`), `HeadlessPlatform` clears
+  them silently, and both `Sdl3Platform` (`SDL_AudioStream`) and `Sdl2Platform`
+  (`SDL_OpenAudioDevice` callback) load, convert, cache, and mix overlapping
+  clips in a shared 24-voice float `SoundMixer`.
+- **Town Sweep triggers:** `player-shot`, `enemy-shot`, `armour-hit`,
+  `shield-hit`, `boom` (buggy), `big-boom` (tanks), `item-get` (`Pickup` /
+  `Powerup`), and `warning` (`Waves::start_wave`). `engine-loop.wav` (continuous
+  tank engine sound) is deferred to a second pass.
+
 ## Next
 
 1. Play the waves by hand and tune them (wave contents, delays and gaps

@@ -1,5 +1,7 @@
 #include "engine/platform_headless.h"
 
+#include "engine/scene_tree.h"
+
 namespace pocket {
 
 HeadlessPlatform::HeadlessPlatform(uint64_t frame_count, double frame_seconds)
@@ -19,7 +21,7 @@ bool HeadlessPlatform::begin_frame(Input& input, double& elapsed) {
 }
 
 void HeadlessPlatform::end_frame(SceneTree& tree) {
-    (void)tree;  // nothing to draw
+    tree.audio().clear_pending();
     ++frame_;
 }
 

@@ -364,6 +364,7 @@ void Waves::start_wave(int index) {
         std::snprintf(text, sizeof text, "WAVE %d", index + 1);
         match->announce(text, 1.5);
     }
+    get_tree()->audio().play("res://assets/sfx/warning.wav", 0.35f);
 }
 
 void Waves::_physics_process(double delta) {
@@ -487,6 +488,7 @@ protected:
             } else {
                 return;
             }
+            get_tree()->audio().play("res://assets/sfx/item-get.wav", 0.55f);
             queue_free();
         });
     }

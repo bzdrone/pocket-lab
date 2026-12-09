@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <string>
 #include <vector>
 
@@ -186,9 +187,23 @@ private:
     SDL_Texture* font_ = nullptr;
 };
 
+namespace {
+
+void SDLCALL sdl2_audio_callback(void* userdata, Uint8* stream, int len) {
+    if (len <= 0) return;
+    auto* mixer = static_cast<SoundMixer*>(userdata);
+    mixer->mix(reinterpret_cast<float*>(stream), static_cast<size_t>(len) / sizeof(float));
+}
+
+}  // namespace
+
 Sdl2Platform::Sdl2Platform() = default;
 
 Sdl2Platform::~Sdl2Platform() {
+    if (audio_device_ != 0) {
+        SDL_CloseAudioDevice(audio_device_);
+        audio_device_ = 0;
+    }
     for (SDL_GameController* pad : controllers_) {
         if (pad) SDL_GameControllerClose(pad);
     }
@@ -200,6 +215,7 @@ Sdl2Platform::~Sdl2Platform() {
 }
 
 bool Sdl2Platform::init(const char* title, std::string res_root, int window_scale) {
+    res_root_ = res_root;
     SDL_SetMainReady();
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS | SDL_INIT_GAMECONTROLLER) != 0) {
         std::fprintf(stderr, "SDL_Init failed: %s\n", SDL_GetError());
@@ -214,6 +230,24 @@ bool Sdl2Platform::init(const char* title, std::string res_root, int window_scal
     SDL_RenderSetLogicalSize(renderer_, kScreenWidth, kScreenHeight);
     SDL_RenderSetVSync(renderer_, 1);
     canvas_ = std::make_unique<Sdl2Canvas>(renderer_, std::move(res_root));
+
+    if (SDL_InitSubSystem(SDL_INIT_AUDIO) != 0) {
+        std::fprintf(stderr, "audio disabled (SDL_InitSubSystem failed): %s\n", SDL_GetError());
+    } else {
+        SDL_AudioSpec want{};
+        want.freq = SoundMixer::kSampleRate;
+        want.format = AUDIO_F32SYS;
+        want.channels = 1;
+        want.samples = 1024;
+        want.callback = sdl2_audio_callback;
+        want.userdata = &mixer_;
+        audio_device_ = SDL_OpenAudioDevice(nullptr, 0, &want, nullptr, 0);
+        if (audio_device_ == 0) {
+            std::fprintf(stderr, "audio disabled: %s\n", SDL_GetError());
+        } else {
+            SDL_PauseAudioDevice(audio_device_, 0);
+        }
+    }
 
     SDL_version linked;
     SDL_GetVersion(&linked);
@@ -470,7 +504,52 @@ bool Sdl2Platform::begin_frame(Input& input, double& elapsed) {
     return true;
 }
 
+void Sdl2Platform::play_sound(std::string_view path, real_t gain) {
+    if (audio_device_ == 0) return;
+    int clip = mixer_.find_clip(path);
+    if (clip < 0) {
+        std::string file(path);
+        if (file.rfind("res://", 0) == 0) file = res_root_ + "/" + file.substr(6);
+        SDL_AudioSpec wav_spec{};
+        Uint8* wav_buf = nullptr;
+        Uint32 wav_len = 0;
+        std::vector<float> samples;
+        if (!SDL_LoadWAV(file.c_str(), &wav_spec, &wav_buf, &wav_len)) {
+            std::fprintf(stderr, "can't load sound %s: %s\n", file.c_str(), SDL_GetError());
+        } else {
+            SDL_AudioCVT cvt{};
+            if (SDL_BuildAudioCVT(&cvt, wav_spec.format, wav_spec.channels, wav_spec.freq,
+                                  AUDIO_F32SYS, 1, SoundMixer::kSampleRate) < 0) {
+                std::fprintf(stderr, "can't convert sound %s: %s\n", file.c_str(), SDL_GetError());
+            } else if (cvt.needed != 0) {
+                std::vector<Uint8> converted(static_cast<size_t>(wav_len) *
+                                             static_cast<size_t>(cvt.len_mult));
+                std::memcpy(converted.data(), wav_buf, wav_len);
+                cvt.buf = converted.data();
+                cvt.len = static_cast<int>(wav_len);
+                if (SDL_ConvertAudio(&cvt) == 0 && cvt.len_cvt > 0) {
+                    samples.resize(static_cast<size_t>(cvt.len_cvt) / sizeof(float));
+                    std::memcpy(samples.data(), cvt.buf, samples.size() * sizeof(float));
+                } else {
+                    std::fprintf(stderr, "can't convert sound %s: %s\n", file.c_str(),
+                                 SDL_GetError());
+                }
+            } else if (wav_len > 0) {
+                samples.resize(static_cast<size_t>(wav_len) / sizeof(float));
+                std::memcpy(samples.data(), wav_buf, samples.size() * sizeof(float));
+            }
+            SDL_FreeWAV(wav_buf);
+        }
+        clip = mixer_.add_clip(std::string(path), std::move(samples));
+    }
+    mixer_.trigger(clip, static_cast<float>(gain));
+}
+
 void Sdl2Platform::end_frame(SceneTree& tree) {
+    for (const SoundPlay& s : tree.audio().take_pending()) {
+        play_sound(s.path, s.gain);
+    }
+
     SDL_SetRenderDrawColor(renderer_, 24, 26, 38, 255);
     SDL_RenderClear(renderer_);
 

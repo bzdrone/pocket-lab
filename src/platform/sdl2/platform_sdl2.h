@@ -5,6 +5,7 @@
 #include <string>
 #include <vector>
 
+#include "engine/audio.h"
 #include "engine/platform.h"
 
 struct SDL_Window;
@@ -44,10 +45,14 @@ public:
 
 private:
     void handle_event(Input& input, const SDL_Event& event);
+    void play_sound(std::string_view path, real_t gain);
 
+    std::string res_root_;
     SDL_Window* window_ = nullptr;
     SDL_Renderer* renderer_ = nullptr;
     std::unique_ptr<Sdl2Canvas> canvas_;
+    SoundMixer mixer_;
+    uint32_t audio_device_ = 0;
     uint64_t last_ticks_ = 0;
     uint64_t ticks_per_second_ = 1;
     bool quit_requested_ = false;

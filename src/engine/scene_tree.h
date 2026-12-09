@@ -6,6 +6,7 @@
 #include <string_view>
 #include <vector>
 
+#include "engine/audio.h"
 #include "engine/input.h"
 #include "engine/node.h"
 #include "engine/physics/physics_space_2d.h"
@@ -34,6 +35,8 @@ public:
     SceneTree& operator=(const SceneTree&) = delete;
 
     Node* get_root() const { return root_.get(); }
+    Audio& audio() { return audio_; }
+    const Audio& audio() const { return audio_; }
     Input& input() { return input_; }
     const Input& input() const { return input_; }
     PhysicsSpace2D& physics_space() { return physics_space_; }
@@ -131,6 +134,7 @@ private:
         std::string text;
     };
     std::vector<CachedFile> file_cache_;
+    Audio audio_;
     Input input_;
     Camera2D* current_camera_ = nullptr;
     std::vector<Node*> delete_queue_;

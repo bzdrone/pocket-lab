@@ -1076,6 +1076,102 @@ hint = "SHAPES"
     CHECK(has_text(touch_canvas.texts, " TO PLAY AGAIN"));
 }
 
+bool has_sound(const SceneTree& tree, std::string_view path) {
+    for (const SoundPlay& s : tree.audio().pending()) {
+        if (s.path == path) return true;
+    }
+    return false;
+}
+
+void test_town_sweep_sfx_triggers() {
+    NodeRegistry registry = make_registry();
+    SceneTree tree;
+    Node* root = load_into(tree, registry, R"(
+[scene format=1]
+[node name="Level" type="Level"]
+[node name="Events" type="Events" parent="."]
+[node name="Match" type="Match" parent="."]
+[node name="Waves" type="Waves" parent="."]
+first_delay = 0.0
+gap = 10.0
+[node name="Wave1" type="Wave" parent="Waves"]
+[node name="SpawnLater" type="Spawn" parent="Waves/Wave1"]
+scene = "res://scenes/units/buggy.scene"
+delay = 10.0
+[node name="You" type="Player" parent="."]
+team = 0
+[node name="Controller" type="HumanController" parent="You"]
+[node name="Tank" type="Tank" parent="You"]
+position = Vector2(100, 240)
+heading_degrees = 0
+max_health = 100
+reload = 0.2
+[node name="CollisionShape2D" type="CollisionShape2D" parent="You/Tank"]
+shape = Circle(18)
+[node name="Buggy" type="Player" parent="."]
+team = 1
+[node name="Controller" type="BotController" parent="Buggy"]
+[node name="Body" type="Enemy" parent="Buggy"]
+position = Vector2(150, 240)
+heading_degrees = 180
+speed = 0
+max_health = 2
+reload = 0.2
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Buggy/Body"]
+shape = Circle(12)
+[node name="Heavy" type="Player" parent="."]
+team = 1
+[node name="Controller" type="BotController" parent="Heavy"]
+[node name="Body" type="Enemy" parent="Heavy"]
+position = Vector2(260, 240)
+heading_degrees = 180
+speed = 0
+max_health = 4
+reload = 10.0
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Heavy/Body"]
+shape = Circle(12)
+[node name="Coin" type="Pickup" parent="."]
+position = Vector2(100, 240)
+[node name="Boost" type="Powerup" parent="."]
+position = Vector2(100, 240)
+kind = "rapid_fire"
+)");
+    if (!root) return;
+
+    bool saw_warning = false;
+    bool saw_item = false;
+    bool saw_player_shot = false;
+    bool saw_enemy_shot = false;
+    bool saw_armour_hit = false;
+    bool saw_shield_hit = false;
+    bool saw_boom = false;
+    bool saw_big_boom = false;
+
+    tree.input().press("fire");
+    for (int tick = 0; tick < 240; ++tick) {
+        tree.step_physics();
+        saw_warning = saw_warning || has_sound(tree, "res://assets/sfx/warning.wav");
+        saw_item = saw_item || has_sound(tree, "res://assets/sfx/item-get.wav");
+        saw_player_shot = saw_player_shot || has_sound(tree, "res://assets/sfx/player-shot.wav");
+        saw_enemy_shot = saw_enemy_shot || has_sound(tree, "res://assets/sfx/enemy-shot.wav");
+        saw_armour_hit = saw_armour_hit || has_sound(tree, "res://assets/sfx/armour-hit.wav");
+        saw_shield_hit = saw_shield_hit || has_sound(tree, "res://assets/sfx/shield-hit.wav");
+        saw_boom = saw_boom || has_sound(tree, "res://assets/sfx/boom.wav");
+        saw_big_boom = saw_big_boom || has_sound(tree, "res://assets/sfx/big-boom.wav");
+        tree.audio().clear_pending();
+    }
+    tree.input().release("fire");
+
+    CHECK(saw_warning);
+    CHECK(saw_item);
+    CHECK(saw_player_shot);
+    CHECK(saw_enemy_shot);
+    CHECK(saw_armour_hit);
+    CHECK(saw_shield_hit);
+    CHECK(saw_boom);
+    CHECK(saw_big_boom);
+}
+
 }  // namespace
 
 int main() {
@@ -1096,6 +1192,7 @@ int main() {
     test_town_sweep_friendly_bots_do_not_deadlock_head_on();
     test_bot_without_nav_map_drives_direct_to_opponent();
     test_hud_device_prompts();
+    test_town_sweep_sfx_triggers();
 
     if (g_failures > 0) {
         std::printf("%d combat test failure(s)\n", g_failures);

@@ -5,11 +5,13 @@
 #include <string>
 #include <vector>
 
+#include "engine/audio.h"
 #include "engine/platform.h"
 
 struct SDL_Window;
 struct SDL_Renderer;
 struct SDL_Gamepad;
+struct SDL_AudioStream;
 union SDL_Event;
 
 namespace pocket {
@@ -44,10 +46,14 @@ public:
 
 private:
     void handle_event(Input& input, SDL_Event& event);
+    void play_sound(std::string_view path, real_t gain);
 
+    std::string res_root_;
     SDL_Window* window_ = nullptr;
     SDL_Renderer* renderer_ = nullptr;
     std::unique_ptr<Sdl3Canvas> canvas_;
+    SoundMixer mixer_;
+    SDL_AudioStream* audio_stream_ = nullptr;
     uint64_t last_ticks_ns_ = 0;
     bool quit_requested_ = false;
     uint64_t frames_drawn_ = 0;
