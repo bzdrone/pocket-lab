@@ -198,13 +198,13 @@ The Godot pieces that let one core serve both views, in
 
 **Test scenes** (`--scene`): `side` (yard with jump-through roofs, a
 fence, a patroller, pickups, following camera, touch controls),
-`topdown` (town grid, rotating tank driven by keys or pointer, fixed
+`townsweep` (top-down town grid, rotating tank driven by keys or pointer, fixed
 camera) and `input` (the SDL3 spike's pen and touch readout). All are
 original placeholders. Each runs headless in CTest; engine tests cover
 shape overlaps, landing, wall sliding, one-way platforms, floating mode,
 layers, area signals, camera limits, canvas layers and local drawing.
 
-**Played by hand (2026-11-30):** the `side` and `topdown` scenes both
+**Played by hand (2026-11-30):** the `side` and `townsweep` scenes both
 work and feel good to the user on the Chromebook.
 
 Later, as the games need them: a tile map, a navigation graph, sprites,
@@ -240,12 +240,12 @@ executable by CMake.
   only those. A game adds its own status line through `HudStatus` (the
   HUD and the summary draw every one; the shared code doesn't know what
   they count): **`Waves`, `Wave` and `Spawn` are Town Sweep's** (moved to
-  `topdown_scene.cpp`, 2026-12-01), and `Waves` is a `HudStatus` showing
+  `games/town_sweep/town_sweep.cpp`, 2026-12-01), and `Waves` is a `HudStatus` showing
   "WAVE n/m".
   `Level` roots can set the scene's gravity.
 - **Not yet:** signal connections in the file (scripts connect in
   `_ready`), nested scene instances, sub-resources, saving scenes.
-- **Checked:** the headless runs of `side` and `topdown` end at exactly
+- **Checked:** the headless runs of `side` and `townsweep` end at exactly
   the positions the C++-built scenes did, and CTest now fails if they
   move. Tests cover every value type, typed reads, loading a tree with
   properties, and each error message with its line.
@@ -278,7 +278,7 @@ executable by CMake.
   uses the sheets.
 
 **Enemies** (2026-11-30): two enemy tanks (sheet rows 2–3) and two
-buggies (rows 4–5) in `topdown`. `Vehicle` holds what the player's
+buggies (rows 4–5) in `townsweep`. `Vehicle` holds what the player's
 `Tank` and `Enemy` share (heading, sprites, driving the way the sprite
 faces). Enemies drive the roads, picking north, south, east or west
 every 1–2.5 s or on hitting something; within `chase_range` (260 px)
@@ -329,7 +329,7 @@ score 250, reload 2.1 s; the player reloads in 0.34 s.
   scene at its position and heading after its `delay`. The HUD shows
   "WAVE n/m" and a banner as each starts.
 - **Win and lose:** `Match` has a phase. Clearing the last wave wins
-  ("TOWN CLEAR", set by the top-down scene); losing the last life loses
+  ("TOWN CLEAR", set by `townsweep.scene`); losing the last life loses
   ("GAME OVER") instead of
   silently resetting. Players and enemies stop; after a second, R,
   Enter or a tap reloads the scene. The side scene gets game over too.
@@ -426,7 +426,7 @@ results may move only with a reason):
    and removes itself once its body is gone. Bullets and explosions go to
    the scene root. Team and per-player score come with step 3.
    **Checked:** all five headless runs and 20 intermediate runs of the
-   top-down scene match the previous build exactly; a screenshot shows
+   `townsweep` scene match the previous build exactly; a screenshot shows
    combat as before. The side scene's `Runner` is unchanged (not part of
    the domain yet).
 3. **Done (2026-12-01):** teams. Each `Player` has a `team` (0–3) and
@@ -442,11 +442,11 @@ results may move only with a reason):
    Sweep: vehicles are blocked by teammates and pass through opponents;
    pickups are still for the human's body. At this step `Waves` still
    counted the `enemies` group.
-   **Checked:** all five headless runs and 20 intermediate top-down runs
+   **Checked:** all five headless runs and 20 intermediate `townsweep` runs
    match the previous build exactly; a temporary trace showed hits
    attributed both ways ("You destroyed Buggy by shell: +100", "Buggy
    destroyed You by shell").
-4. Split domain from application: `games/town_sweep/` (the top-down
+4. Split domain from application: `games/town_sweep/` (the `townsweep`
    scene, its units and a manifest; register only the types its
    features need, so the loader rejects anything else) and
    `src/features/` (only what the table calls shared: vehicles, turrets,
@@ -529,7 +529,7 @@ and player terms (see [which terms when](docs/PLE-DOMAIN.md#terms)).
      leaving the pickup on the road when the tank is already at full
      health. `Block` skips its flat fallback rectangle when a child
      `Sprite2D` named `"Sprite"` is attached. The 11 town blocks in
-     `topdown.scene` use the 8-variant city-block sheet
+     `townsweep.scene` use the 8-variant city-block sheet
      `town-sweep-blocks-88.png` rendered from `video-toolkit`, and
      `Streets` matches the previs asphalt and tiled plaza fountain.
 - **Checked:** `tests/combat_tests.cpp` covers all three slices
@@ -582,7 +582,7 @@ field tiles, and steering behaviors is kept in separate research notes.
 ## Next
 
 1. Play the waves by hand and tune them (wave contents, delays and gaps
-   are in `games/town_sweep/scenes/topdown.scene`; unit settings are in
+   are in `games/town_sweep/scenes/townsweep.scene`; unit settings are in
    its `units/` subdirectory).
    Then: bonus star / dropped powerups from waves, a tile map, camera
    smoothing, or the first netcode experiment.

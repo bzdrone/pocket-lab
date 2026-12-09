@@ -189,8 +189,8 @@ add_test(NAME combat_tests COMMAND combat_tests)
 add_test(NAME headless_side COMMAND pocket_lab --headless --scene side --frames 120)
 set_tests_properties(headless_side PROPERTIES
     PASS_REGULAR_EXPRESSION "player at \\(440\\.00, 324\\.00\\)")
-add_test(NAME headless_topdown COMMAND pocket_lab --headless --scene topdown --frames 120)
-set_tests_properties(headless_topdown PROPERTIES
+add_test(NAME headless_townsweep COMMAND pocket_lab --headless --scene townsweep --frames 120)
+set_tests_properties(headless_townsweep PROPERTIES
     PASS_REGULAR_EXPRESSION "player at \\(349\\.21, 462\\.00\\)")
 # Waves and winning: a test scene where each wave's buggy arrives in the
 # player's line of fire.
@@ -199,7 +199,7 @@ add_test(NAME headless_waves_win
 set_tests_properties(headless_waves_win PROPERTIES
     PASS_REGULAR_EXPRESSION "score 200, lives 3, health 100, wave 2/2, won")
 # Losing: in the real scene a player that only sits and fires runs out of lives.
-add_test(NAME headless_topdown_lose COMMAND pocket_lab --headless --scene topdown --frames 5400 --fire)
-set_tests_properties(headless_topdown_lose PROPERTIES
+add_test(NAME headless_townsweep_lose COMMAND pocket_lab --headless --scene townsweep --frames 5400 --fire)
+set_tests_properties(headless_townsweep_lose PROPERTIES
     PASS_REGULAR_EXPRESSION "lives 0, health 100, wave 1/4, lost")
 add_test(NAME headless_input COMMAND pocket_lab --headless --scene input --frames 10)

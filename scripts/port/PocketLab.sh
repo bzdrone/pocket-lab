@@ -15,4 +15,4 @@ for db in /userdata/roms/ports/PortMaster/gamecontrollerdb.txt \
     fi
 done
 
-exec ./pocket_lab --scene "${1:-topdown}" > "$DIR/pocket_lab.log" 2>&1
+exec ./pocket_lab --scene "${1:-townsweep}" > "$DIR/pocket_lab.log" 2>&1

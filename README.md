@@ -50,9 +50,9 @@ cmake --preset native-debug            # configure (debug, with sanitizers)
 cmake --build --preset native-debug    # build
 ctest --preset native-debug            # run the tests
 ./build/native-release/pocket_lab      # open the window (after a release build)
-./build/native-release/pocket_lab --scene topdown
+./build/native-release/pocket_lab --scene townsweep
 ./build/native-debug/pocket_lab --headless --scene side   # no window, scripted input
-./build/native-debug/pocket_lab --headless --scene topdown --frames 1800 --fire  # ...only holding fire
+./build/native-debug/pocket_lab --headless --scene townsweep --frames 1800 --fire  # ...only holding fire
 ```
 
 The first configure downloads SDL 3.4.2 (checksum-pinned) and builds it
@@ -183,7 +183,7 @@ layout; re-render, copy and update it when the art changes.
 
 ### Screenshots
 
-`pocket_lab --scene topdown --screenshot shot.png --frames 30` opens the
+`pocket_lab --scene townsweep --screenshot shot.png --frames 30` opens the
 window, saves frame 30 as a PNG and quits: a way to check what the game
 draws without watching it.
 
@@ -203,7 +203,7 @@ events have arrived.
   the garage roof. A patroller on the garage roof costs a life. On a
   touch screen, touch the top band to jump and hold the left or right
   half to move.
-- **`topdown`**: a fixed view over a grid of city blocks, parks,
+- **`townsweep`**: a fixed top-down view over a grid of city blocks, parks,
   parking lots and a central plaza. Left/right turn the tank, up/down
   drive it, Space, Z or J fire. Four waves of enemy tanks and buggies
   arrive from the left, right and top roads, aim their turrets at you

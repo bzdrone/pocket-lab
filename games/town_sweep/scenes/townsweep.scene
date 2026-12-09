@@ -1,4 +1,4 @@
-; Top-down test scene: a fixed view over a grid of town blocks, with a
+; Town Sweep scene: a fixed top-down view over a grid of town blocks, with a
 ; plaza where one block is missing. The tank turns and drives along the
 ; roads collecting pickups. No gravity: the tank's body floats.
 ;
@@ -8,7 +8,7 @@
 
 [scene format=1]
 
-[node name="TopDown" type="Level"]
+[node name="TownSweep" type="Level"]
 
 ; Game events (units destroyed), for the score and later a kill feed.
 [node name="Events" type="Events" parent="."]
