@@ -12,6 +12,7 @@
 #include "engine/node2d.h"
 #include "engine/scene_file.h"
 #include "engine/scene_tree.h"
+#include "features/navigation.h"
 #include "features/vehicle_combat.h"
 #include "game/common.h"
 #include "game/scenes.h"
@@ -813,6 +814,206 @@ shape = Circle(16)
     CHECK(tank->heal(10) == 0);
 }
 
+// Test-only controller issuing a fixed destination order through the kit.
+class DirectOrderController : public BotVehicleController {
+public:
+    DirectOrderController() : BotVehicleController("DirectOrderController") {}
+
+protected:
+    bool _set(std::string_view key, const Value& value) override {
+        if (key == "dest") return value.get(&dest_);
+        return BotVehicleController::_set(key, value);
+    }
+
+    MoveOrder choose_move_order(const ControlledVehicle& vehicle, MoveStatus last_status) override {
+        (void)vehicle;
+        (void)last_status;
+        return {dest_, true, 0.0};
+    }
+
+private:
+    Vec2 dest_;
+};
+
+void test_town_sweep_bot_navigates_around_blocks_without_wall_hits() {
+    NodeRegistry registry = make_registry();
+    SceneTree tree;
+    Node* root = load_into(tree, registry, R"(
+[scene format=1]
+[node name="Level" type="Level"]
+[node name="Events" type="Events" parent="."]
+[node name="Match" type="Match" parent="."]
+[node name="Streets" type="Streets" parent="."]
+[node name="Block1" type="Block" parent="."]
+position = Vector2(120, 100)
+size = Vector2(88, 72)
+[node name="Block2" type="Block" parent="."]
+position = Vector2(280, 100)
+size = Vector2(88, 72)
+[node name="Block5" type="Block" parent="."]
+position = Vector2(120, 240)
+size = Vector2(88, 72)
+[node name="Block6" type="Block" parent="."]
+position = Vector2(280, 240)
+size = Vector2(88, 72)
+[node name="Block8" type="Block" parent="."]
+position = Vector2(120, 380)
+size = Vector2(88, 72)
+[node name="Block9" type="Block" parent="."]
+position = Vector2(280, 380)
+size = Vector2(88, 72)
+[node name="You" type="Player" parent="."]
+team = 0
+[node name="Tank" type="Tank" parent="You"]
+position = Vector2(360, 448)
+heading_degrees = -90
+max_health = 1000
+[node name="CollisionShape2D" type="CollisionShape2D" parent="You/Tank"]
+shape = Circle(18)
+[node name="Attacker" type="Player" parent="."]
+team = 1
+[node name="Controller" type="BotController" parent="Attacker"]
+role = "intercept"
+fire_range = 10
+[node name="Body" type="Enemy" parent="Attacker"]
+position = Vector2(40, 170)
+heading_degrees = 0
+speed = 100
+max_health = 10
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Attacker/Body"]
+shape = Circle(12)
+)");
+    if (!root) return;
+
+    auto* bot_body = static_cast<CharacterBody2D*>(root->get_node("Attacker/Body"));
+    CHECK(bot_body != nullptr);
+    if (!bot_body) return;
+
+    bool hit_wall = false;
+    bool reached_player = false;
+    for (int tick = 0; tick < 600; ++tick) {
+        tree.step_physics();
+        for (const auto& col : bot_body->get_slide_collisions()) {
+            if (col.collider && col.collider->get_name().rfind("Block", 0) == 0) hit_wall = true;
+        }
+        if ((bot_body->position - Vec2{360, 448}).length() <= 24.0f) {
+            reached_player = true;
+            break;
+        }
+    }
+    CHECK(!hit_wall);
+    CHECK(reached_player);
+}
+
+void test_town_sweep_friendly_bots_do_not_deadlock_head_on() {
+    NodeRegistry registry = make_registry();
+    registry.add<DirectOrderController>("DirectOrderController");
+    SceneTree tree;
+    Node* root = load_into(tree, registry, R"(
+[scene format=1]
+[node name="Level" type="Level"]
+[node name="Events" type="Events" parent="."]
+[node name="Match" type="Match" parent="."]
+[node name="Streets" type="Streets" parent="."]
+[node name="Block1" type="Block" parent="."]
+position = Vector2(120, 100)
+size = Vector2(88, 72)
+[node name="Block2" type="Block" parent="."]
+position = Vector2(280, 100)
+size = Vector2(88, 72)
+[node name="Block3" type="Block" parent="."]
+position = Vector2(440, 100)
+size = Vector2(88, 72)
+[node name="Block5" type="Block" parent="."]
+position = Vector2(120, 240)
+size = Vector2(88, 72)
+[node name="Block6" type="Block" parent="."]
+position = Vector2(280, 240)
+size = Vector2(88, 72)
+[node name="Block7" type="Block" parent="."]
+position = Vector2(600, 240)
+size = Vector2(88, 72)
+[node name="P1" type="Player" parent="."]
+team = 1
+[node name="Controller" type="DirectOrderController" parent="P1"]
+dest = Vector2(520, 170)
+[node name="Body" type="Enemy" parent="P1"]
+position = Vector2(200, 170)
+heading_degrees = 0
+speed = 100
+max_health = 10
+[node name="CollisionShape2D" type="CollisionShape2D" parent="P1/Body"]
+shape = Circle(12)
+[node name="P2" type="Player" parent="."]
+team = 1
+[node name="Controller" type="DirectOrderController" parent="P2"]
+dest = Vector2(40, 170)
+[node name="Body" type="Enemy" parent="P2"]
+position = Vector2(360, 170)
+heading_degrees = 180
+speed = 100
+max_health = 10
+[node name="CollisionShape2D" type="CollisionShape2D" parent="P2/Body"]
+shape = Circle(12)
+)");
+    if (!root) return;
+
+    auto* b1 = static_cast<Node2D*>(root->get_node("P1/Body"));
+    auto* b2 = static_cast<Node2D*>(root->get_node("P2/Body"));
+    CHECK(b1 != nullptr && b2 != nullptr);
+    if (!b1 || !b2) return;
+
+    bool b1_arrived = false;
+    bool b2_arrived = false;
+    for (int tick = 0; tick < 900; ++tick) {
+        tree.step_physics();
+        if ((b1->position - Vec2{520, 170}).length() <= 16.0f) b1_arrived = true;
+        if ((b2->position - Vec2{40, 170}).length() <= 16.0f) b2_arrived = true;
+        if (b1_arrived && b2_arrived) break;
+    }
+    CHECK(b1_arrived);
+    CHECK(b2_arrived);
+}
+
+void test_bot_without_nav_map_drives_direct_to_opponent() {
+    NodeRegistry registry = make_registry();
+    SceneTree tree;
+    Node* root = load_into(tree, registry, R"(
+[scene format=1]
+[node name="Level" type="Level"]
+[node name="Events" type="Events" parent="."]
+[node name="Match" type="Match" parent="."]
+[node name="You" type="Player" parent="."]
+team = 0
+[node name="Tank" type="Tank" parent="You"]
+position = Vector2(340, 240)
+heading_degrees = 180
+max_health = 100
+[node name="CollisionShape2D" type="CollisionShape2D" parent="You/Tank"]
+shape = Circle(18)
+[node name="Attacker" type="Player" parent="."]
+team = 1
+[node name="Controller" type="BotController" parent="Attacker"]
+fire_range = 240
+[node name="Body" type="Enemy" parent="Attacker"]
+position = Vector2(60, 240)
+heading_degrees = 0
+speed = 100
+reload = 1.0
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Attacker/Body"]
+shape = Circle(12)
+)");
+    if (!root) return;
+
+    auto* bot = static_cast<Node2D*>(root->get_node("Attacker/Body"));
+    CHECK(bot != nullptr);
+    if (!bot) return;
+    const real_t start_x = bot->position.x;
+    step_ticks(tree, 120);
+    CHECK(bot->position.x > start_x + 100.0f);
+    CHECK(near(bot->position.y, 240.0f, 2.0f));
+}
+
 }  // namespace
 
 int main() {
@@ -829,6 +1030,9 @@ int main() {
     test_late_shot_keeps_original_weapon_id_after_expiry();
     test_rapid_fire_and_triple_shot_compose_and_clear_on_respawn();
     test_repair_powerup_heals_clamps_and_skips_full_health();
+    test_town_sweep_bot_navigates_around_blocks_without_wall_hits();
+    test_town_sweep_friendly_bots_do_not_deadlock_head_on();
+    test_bot_without_nav_map_drives_direct_to_opponent();
 
     if (g_failures > 0) {
         std::printf("%d combat test failure(s)\n", g_failures);

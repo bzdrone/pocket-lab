@@ -1,8 +1,10 @@
 #pragma once
 
 #include <string>
+#include <vector>
 
 #include "engine/physics/character_body_2d.h"
+#include "features/navigation.h"
 
 namespace pocket {
 
@@ -57,6 +59,8 @@ public:
 
     virtual const Node2D* nearest_opponent() const = 0;
     virtual real_t shown(real_t heading) const = 0;
+    virtual int get_team() const = 0;
+    virtual int get_owner_id() const = 0;
 
     virtual int get_health() const = 0;
     virtual int get_max_health() const = 0;
@@ -94,7 +98,7 @@ public:
     virtual bool wants_fire(const ControlledVehicle&) { return false; }
 };
 
-// Executes heading decisions and engages nearby opponents across ticks.
+// Executes route/move orders and engages nearby opponents across ticks.
 class BotVehicleController : public Controller {
 public:
     using Controller::Controller;
@@ -105,18 +109,39 @@ public:
     real_t aim_heading(const ControlledVehicle& vehicle) final;
     bool wants_fire(const ControlledVehicle& vehicle) final;
 
+    bool set_move_destination(const ControlledVehicle& vehicle, Vec2 destination,
+                              NavNodeId start_override = kInvalidNavNode);
+    void clear_move_order();
+    MoveStatus get_move_status() const { return follower_.get_status(); }
+    const NavPath& get_active_path() const { return follower_.get_path(); }
+    NavNodeId get_goal_node() const { return goal_node_; }
+    void add_edge_penalty(NavNodeId from, NavNodeId to, real_t extra_cost, double duration);
+
 protected:
-    struct HeadingOrder {
-        real_t heading;
-        double reconsider_after;
+    struct MoveOrder {
+        Vec2 destination{};
+        bool valid = false;
+        double reconsider_after = 0;
     };
 
-    virtual HeadingOrder choose_heading(const ControlledVehicle& vehicle, real_t previous_heading) = 0;
+    virtual MoveOrder choose_move_order(const ControlledVehicle& vehicle, MoveStatus last_status) = 0;
     bool _set(std::string_view key, const Value& value) override;
 
 private:
-    real_t target_heading_ = 0;
-    double decision_time_ = 0;
+    struct TimedEdgePenalty {
+        NavEdgePenalty penalty;
+        double remaining = 0;
+    };
+
+    enum class TeammateAhead { None, Yield, HeadOnReplan };
+    TeammateAhead check_teammate_ahead(const ControlledVehicle& vehicle) const;
+
+    PathFollower follower_;
+    NavNodeId goal_node_ = kInvalidNavNode;
+    double reconsider_time_ = 0;
+    double head_on_cooldown_ = 0;
+    bool has_reconsider_timer_ = false;
+    std::vector<TimedEdgePenalty> penalties_;
     real_t fire_range_ = 260;
 };
 

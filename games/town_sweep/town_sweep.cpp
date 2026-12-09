@@ -12,6 +12,7 @@
 #include "engine/scene_tree.h"
 #include "engine/sprite_2d.h"
 #include "engine/value.h"
+#include "features/navigation.h"
 #include "features/vehicle_combat.h"
 #include "game/common.h"
 #include "game/scenes.h"
@@ -22,14 +23,40 @@ namespace {
 
 constexpr real_t kPi = 3.14159265f;
 
-// A bot that drives the roads. Every so often (or when its vehicle runs
-// into something) it picks a new direction, north, south, east or west:
-// when the nearest opponent is within chase_range, half the time the one
-// most towards it; otherwise at random. The kit executes the heading
-// and engages nearby opponents.
+// Road map for Town Sweep's 5×4 grid of street intersections.
+class TownRoadMap : public NavMap {
+public:
+    TownRoadMap() : NavMap("TownRoadMap") {
+        static constexpr real_t kCols[5] = {40, 200, 360, 520, 680};
+        static constexpr real_t kRows[4] = {32, 170, 310, 448};
+        for (int r = 0; r < 4; ++r) {
+            for (int c = 0; c < 5; ++c) {
+                graph_.add_node({kCols[c], kRows[r]});
+            }
+        }
+        for (int r = 0; r < 4; ++r) {
+            for (int c = 0; c < 5; ++c) {
+                const NavNodeId id = r * 5 + c;
+                if (c + 1 < 5) graph_.add_bidirectional_edge(id, id + 1);
+                if (r + 1 < 4) graph_.add_bidirectional_edge(id, id + 5);
+            }
+        }
+        graph_.rebuild_components();
+    }
+
+    const NavGraph* get_nav_graph() const override { return &graph_; }
+    const RoadGraph& graph() const { return graph_; }
+
+private:
+    RoadGraph graph_;
+};
+
+// A bot that drives Town Sweep's street network with tactical intent
+// (flanking, intercepting, or holding street standoff angles around the
+// opponent), rather than bumping randomly into city blocks.
 //
-// Properties: seed (repeatable choices; derived from the vehicle's start
-// position if not given), chase_range, fire_range.
+// Properties: seed, chase_range (< 0 pursues anywhere in town), role
+// ("flank", "intercept", or "standoff"), fire_range.
 class BotController : public BotVehicleController {
 public:
     BotController() : BotVehicleController("BotController") {}
@@ -42,16 +69,38 @@ public:
             rng_ = static_cast<uint32_t>(vehicle.position.x * 73.0f) * 2654435761u ^
                    static_cast<uint32_t>(vehicle.position.y * 31.0f) * 40503u;
         }
+        if (!role_set_) {
+            const uint32_t pick = next_random() % 3;
+            role_ = pick == 0 ? Role::Flank : (pick == 1 ? Role::Intercept : Role::Standoff);
+        }
+        last_goal_node_ = kInvalidNavNode;
     }
 
 protected:
     bool _set(std::string_view key, const Value& value) override {
         if (key == "seed") return seeded_ = value.get(&rng_);
         if (key == "chase_range") return value.get(&chase_range_);
+        if (key == "role") {
+            std::string r;
+            if (!value.get(&r)) return false;
+            if (r == "flank") {
+                role_ = Role::Flank;
+            } else if (r == "intercept") {
+                role_ = Role::Intercept;
+            } else if (r == "standoff") {
+                role_ = Role::Standoff;
+            } else {
+                return false;
+            }
+            role_set_ = true;
+            return true;
+        }
         return BotVehicleController::_set(key, value);
     }
 
 private:
+    enum class Role { Flank, Intercept, Standoff };
+
     // A small deterministic generator (xorshift32).
     uint32_t next_random() {
         if (rng_ == 0) rng_ = 0x9e3779b9u;
@@ -61,42 +110,92 @@ private:
         return rng_;
     }
 
-    HeadingOrder choose_heading(const ControlledVehicle& vehicle, real_t previous_heading) override {
-        const double delay = 1.0 + static_cast<double>(next_random() % 1500) / 1000.0;
-        real_t heading = previous_heading;
-        real_t current = std::round(vehicle.heading / (kPi / 2)) * (kPi / 2);
-        real_t options[4] = {0, kPi / 2, kPi, -kPi / 2};
-        // Never straight back, unless it has just hit something.
-        auto allowed = [&](real_t h) {
-            return vehicle.is_on_wall() || std::fabs(std::remainder(h - current - kPi, 2 * kPi)) > 0.1f;
-        };
-        const Node2D* player = vehicle.nearest_opponent();
-        Vec2 to = player ? player->position - vehicle.position : Vec2{};
-        bool near_player = player && to.length() < chase_range_;
-        if (near_player && next_random() % 2 == 0) {
-            real_t best = -2;
-            for (real_t h : options) {
-                if (!allowed(h)) continue;
-                real_t score = Vec2{std::cos(h), std::sin(h)}.dot(to.normalized());
-                if (score > best) {
-                    best = score;
-                    heading = h;
-                }
-            }
-            return {heading, delay};
+    NavNodeId pick_patrol_node(const NavGraph& graph, NavNodeId my_node) {
+        const int count = graph.get_node_count();
+        if (count <= 0) return kInvalidNavNode;
+        NavNodeId chosen = static_cast<NavNodeId>(next_random() % static_cast<uint32_t>(count));
+        for (int tries = 0; tries < 6; ++tries) {
+            if (chosen != my_node && chosen != last_goal_node_) break;
+            chosen = static_cast<NavNodeId>(next_random() % static_cast<uint32_t>(count));
         }
-        for (int tries = 0; tries < 8; ++tries) {
-            real_t h = options[next_random() % 4];
-            if (allowed(h)) {
-                return {h, delay};
+        return chosen;
+    }
+
+    NavNodeId pick_tactical_node(const NavGraph& graph, const ControlledVehicle& vehicle,
+                                 const Node2D& opp, MoveStatus last_status) {
+        const NavNodeId my_node = graph.find_nearest_node(vehicle.position);
+        const NavNodeId opp_node = graph.find_nearest_node(opp.position);
+        if (opp_node == kInvalidNavNode) return my_node;
+
+        std::vector<NavEdge> adj;
+        graph.get_neighbors(opp_node, adj);
+        if (role_ == Role::Intercept) {
+            if (my_node != opp_node && last_status != MoveStatus::Blocked) return opp_node;
+            // Already at the opponent's intersection or blocked: pick a side approach.
+        }
+
+        const bool avoid_current = (last_status == MoveStatus::Arrived || last_status == MoveStatus::Blocked);
+        Vec2 opp_fwd{1, 0};
+        bool has_opp_heading = false;
+        if (const ControlledVehicle* opp_veh = as_controlled_vehicle(&opp)) {
+            opp_fwd = {std::cos(opp_veh->heading), std::sin(opp_veh->heading)};
+            has_opp_heading = true;
+        }
+
+        NavNodeId best = kInvalidNavNode;
+        real_t best_score = -1e9f;
+        for (const NavEdge& edge : adj) {
+            const NavNodeId cand = edge.to;
+            if (avoid_current && (cand == my_node || cand == last_goal_node_) && adj.size() > 1) {
+                continue;
+            }
+            const Vec2 cand_pos = graph.get_node_position(cand);
+            const real_t dist_self = (cand_pos - vehicle.position).length();
+            real_t score = -dist_self * 0.25f;
+
+            if (role_ == Role::Flank && has_opp_heading) {
+                const Vec2 from_opp = (cand_pos - opp.position).normalized();
+                const real_t front_align = opp_fwd.dot(from_opp);
+                // Strongly prefer side or rear streets over driving straight down the player's barrel.
+                score -= front_align * 120.0f;
+            } else if (role_ == Role::Standoff) {
+                const real_t dist_opp = (cand_pos - opp.position).length();
+                score -= std::fabs(dist_opp - 160.0f) * 0.6f;
+            }
+            if (cand == my_node) score -= 40.0f;
+            if (score > best_score) {
+                best_score = score;
+                best = cand;
             }
         }
-        return {heading, delay};
+        return best != kInvalidNavNode ? best : opp_node;
+    }
+
+    MoveOrder choose_move_order(const ControlledVehicle& vehicle, MoveStatus last_status) override {
+        const NavGraph* graph = find_nav_graph(get_tree());
+        const Node2D* opp = vehicle.nearest_opponent();
+        const bool can_pursue =
+            opp && (chase_range_ < 0.0f || (opp->position - vehicle.position).length() <= chase_range_);
+
+        if (!graph) {
+            if (can_pursue) return {opp->position, true, 0.5};
+            return {{}, false, 0.5};
+        }
+
+        const NavNodeId my_node = graph->find_nearest_node(vehicle.position);
+        const NavNodeId goal = can_pursue ? pick_tactical_node(*graph, vehicle, *opp, last_status)
+                                          : pick_patrol_node(*graph, my_node);
+        if (goal == kInvalidNavNode) return {{}, false, 0.5};
+        last_goal_node_ = goal;
+        return {graph->get_node_position(goal), true, can_pursue ? 1.0 : 1.5};
     }
 
     uint32_t rng_ = 1;
     bool seeded_ = false;
-    real_t chase_range_ = 260;
+    bool role_set_ = false;
+    Role role_ = Role::Flank;
+    NavNodeId last_goal_node_ = kInvalidNavNode;
+    real_t chase_range_ = -1.0f;
 };
 
 // --- Waves (Town Sweep) ------------------------------------------------
@@ -311,6 +410,10 @@ public:
     Streets() : Node2D("Streets") {}
 
 protected:
+    void _ready() override {
+        if (!road_map_) road_map_ = add_child<TownRoadMap>();
+    }
+
     void _draw(Canvas& canvas) override {
         canvas.fill_rect({0, 0}, {720, 480}, Color{71, 75, 83, 255});
         // Tiled plaza island around the fountain, matching the 88×72 block grid.
@@ -327,7 +430,24 @@ protected:
         canvas.fill_circle({440, 240}, 21, Color{95, 169, 214, 255});
         canvas.fill_circle({437, 237}, 11, Color{143, 208, 240, 255});
         canvas.fill_circle({440, 240}, 4, Color{232, 246, 255, 255});
+
+        if (road_map_ && get_tree() && get_tree()->debug_collisions) {
+            const RoadGraph& graph = road_map_->graph();
+            const Color road_color{80, 220, 255, 180};
+            for (int i = 0; i < graph.get_node_count(); ++i) {
+                const Vec2 a = graph.get_node_position(i);
+                for (const NavEdge& edge : graph.edges_from(i)) {
+                    if (edge.to > i) {
+                        canvas.draw_line(a, graph.get_node_position(edge.to), road_color);
+                    }
+                }
+                canvas.fill_circle(a, 4.0f, road_color);
+            }
+        }
     }
+
+private:
+    TownRoadMap* road_map_ = nullptr;
 };
 
 // A Town Sweep powerup on the street. Only the player's tank can collect

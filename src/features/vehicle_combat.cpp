@@ -190,6 +190,8 @@ public:
 
     int get_health() const override { return health; }
     int get_max_health() const override { return max_health; }
+    int get_team() const override { return team; }
+    int get_owner_id() const override { return owner_id; }
 
     int heal(int amount) override {
         if (amount <= 0 || !is_targetable() || health <= 0 || health >= max_health) return 0;
@@ -778,22 +780,146 @@ void WeaponMount::tick(double delta) {
 }
 
 void BotVehicleController::possessed(const ControlledVehicle& vehicle) {
-    target_heading_ = vehicle.heading;
+    (void)vehicle;
+    clear_move_order();
+    penalties_.clear();
 }
 
 void BotVehicleController::respawned(const ControlledVehicle& vehicle) {
-    target_heading_ = vehicle.heading;
+    (void)vehicle;
+    clear_move_order();
+    penalties_.clear();
+}
+
+void BotVehicleController::clear_move_order() {
+    follower_.clear();
+    goal_node_ = kInvalidNavNode;
+    reconsider_time_ = 0;
+    head_on_cooldown_ = 0;
+    has_reconsider_timer_ = false;
+}
+
+void BotVehicleController::add_edge_penalty(NavNodeId from, NavNodeId to, real_t extra_cost,
+                                            double duration) {
+    if (from == kInvalidNavNode || to == kInvalidNavNode || duration <= 0.0 || extra_cost <= 0.0f) return;
+    for (TimedEdgePenalty& entry : penalties_) {
+        if (entry.penalty.from == from && entry.penalty.to == to) {
+            entry.penalty.extra_cost = std::max(entry.penalty.extra_cost, extra_cost);
+            entry.remaining = std::max(entry.remaining, duration);
+            return;
+        }
+    }
+    penalties_.push_back(TimedEdgePenalty{{from, to, extra_cost}, duration});
+}
+
+bool BotVehicleController::set_move_destination(const ControlledVehicle& vehicle, Vec2 destination,
+                                                NavNodeId start_override) {
+    const NavGraph* graph = find_nav_graph(get_tree());
+    if (!graph) {
+        goal_node_ = kInvalidNavNode;
+        follower_.set_direct_target(destination);
+        return true;
+    }
+
+    const NavNodeId start =
+        start_override != kInvalidNavNode ? start_override : graph->find_nearest_node(vehicle.position);
+    const NavNodeId goal = graph->find_nearest_node(destination);
+    if (start == kInvalidNavNode || goal == kInvalidNavNode) {
+        goal_node_ = kInvalidNavNode;
+        follower_.set_path({}, vehicle.position);
+        return false;
+    }
+
+    std::vector<NavEdgePenalty> active;
+    active.reserve(penalties_.size());
+    for (const TimedEdgePenalty& entry : penalties_) {
+        if (entry.remaining > 0.0) active.push_back(entry.penalty);
+    }
+
+    const NavPath path = find_path(*graph, start, goal, active);
+    goal_node_ = goal;
+    follower_.set_path(path, vehicle.position);
+    return path.reachable;
+}
+
+BotVehicleController::TeammateAhead BotVehicleController::check_teammate_ahead(
+    const ControlledVehicle& vehicle) const {
+    const SceneTree* tree = get_tree();
+    if (!tree) return TeammateAhead::None;
+    const Vec2 fwd = direction(vehicle.heading);
+    TeammateAhead result = TeammateAhead::None;
+    for (Node* n : tree->get_nodes_in_group("vehicles")) {
+        const auto* other = static_cast<const Vehicle*>(n);
+        if (other == &vehicle || other->team != vehicle.get_team() || !other->visible || !other->is_targetable()) {
+            continue;
+        }
+        const Vec2 rel = other->position - vehicle.position;
+        const real_t along = rel.dot(fwd);
+        const real_t lateral = std::fabs(rel.x * (-fwd.y) + rel.y * fwd.x);
+        if (along > 4.0f && along < 44.0f && lateral < 26.0f) {
+            const Vec2 other_fwd = direction(other->heading);
+            if (other_fwd.dot(fwd) < -0.5f) {
+                // In head-on encounters, higher-ID bot backs out and replans; lower-ID holds briefly.
+                if (vehicle.get_owner_id() > other->get_owner_id()) return TeammateAhead::HeadOnReplan;
+                result = TeammateAhead::Yield;
+            } else if (along < 38.0f && result == TeammateAhead::None) {
+                result = TeammateAhead::Yield;
+            }
+        }
+    }
+    return result;
 }
 
 Drive BotVehicleController::drive(const ControlledVehicle& vehicle, double delta) {
-    decision_time_ -= delta;
-    if (decision_time_ <= 0 || vehicle.is_on_wall()) {
-        const HeadingOrder order = choose_heading(vehicle, target_heading_);
-        target_heading_ = order.heading;
-        decision_time_ = order.reconsider_after;
+    for (TimedEdgePenalty& entry : penalties_) entry.remaining -= delta;
+    penalties_.erase(std::remove_if(penalties_.begin(), penalties_.end(),
+                                    [](const TimedEdgePenalty& entry) { return entry.remaining <= 0.0; }),
+                     penalties_.end());
+
+    if (has_reconsider_timer_) reconsider_time_ -= delta;
+    head_on_cooldown_ = std::max(0.0, head_on_cooldown_ - delta);
+
+    const TeammateAhead ahead = check_teammate_ahead(vehicle);
+    if (ahead == TeammateAhead::HeadOnReplan && head_on_cooldown_ <= 0.0 &&
+        follower_.get_status() == MoveStatus::Moving &&
+        follower_.get_blocked_from_node() != kInvalidNavNode) {
+        follower_.mark_blocked();
+        head_on_cooldown_ = 1.0;
     }
-    const real_t diff = std::remainder(target_heading_ - vehicle.heading, 2 * kPi);
-    return {std::clamp(diff * 4, -1.0f, 1.0f), std::fabs(diff) < 0.3f ? 1.0f : 0.0f};
+
+    const MoveStatus status = follower_.get_status();
+    const bool timer_expired = has_reconsider_timer_ && reconsider_time_ <= 0.0;
+    if (status == MoveStatus::Idle || status == MoveStatus::Arrived || status == MoveStatus::Blocked ||
+        status == MoveStatus::Unreachable || timer_expired) {
+        NavNodeId start_override = kInvalidNavNode;
+        if (status == MoveStatus::Blocked) {
+            start_override = follower_.get_blocked_from_node();
+            add_edge_penalty(start_override, follower_.get_blocked_to_node(), 600.0f, 3.0);
+        }
+
+        const MoveOrder order = choose_move_order(vehicle, status);
+        if (!order.valid) {
+            clear_move_order();
+        } else {
+            const NavGraph* graph = find_nav_graph(get_tree());
+            const bool keep_graph_path =
+                graph && status == MoveStatus::Moving && goal_node_ != kInvalidNavNode &&
+                graph->find_nearest_node(order.destination) == goal_node_;
+            const bool keep_direct_path =
+                !graph && status == MoveStatus::Moving && !follower_.get_path().waypoints.empty() &&
+                (follower_.get_path().waypoints.back() - order.destination).length() < 4.0f;
+
+            if (!keep_graph_path && !keep_direct_path) {
+                set_move_destination(vehicle, order.destination, start_override);
+            }
+            has_reconsider_timer_ = order.reconsider_after > 0.0;
+            reconsider_time_ = order.reconsider_after;
+        }
+    }
+
+    const bool yield_throttle = (ahead != TeammateAhead::None);
+    const SteeringCommand cmd = follower_.step(vehicle.position, vehicle.heading, delta, yield_throttle);
+    return {cmd.turn, cmd.drive};
 }
 
 real_t BotVehicleController::aim_heading(const ControlledVehicle& vehicle) {

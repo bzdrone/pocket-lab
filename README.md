@@ -192,8 +192,9 @@ draws without watching it.
 The window shows the 720×480 game screen, letterboxed to fit if the
 window is resized. Esc quits; F1
 shows the collision shapes (blue static, orange characters, green
-areas, white tops on one-way platforms). The bottom line shows the
-video driver and how many pen, touch and mouse events have arrived.
+areas, white tops on one-way platforms) and Town Sweep's road graph.
+The bottom line shows the video driver and how many pen, touch and mouse
+events have arrived.
 
 - **`side`** (default): a side-on yard twice the screen's width, with
   the camera following the player. Move with the arrows or A/D, jump
@@ -229,7 +230,7 @@ SDL chooses X11 on the Chromebook by default. To try Wayland:
 | `src/engine/physics/` | Collision shapes, static and character bodies, areas, the physics space |
 | `src/platform/sdl3/` | The SDL3 platform: window, input, drawing |
 | `src/platform/sdl2/` | The SDL2 platform for the Knulli handheld: window, keys and gamepad, drawing |
-| `src/features/` | Vehicle combat: players, controllers, teams, weapons (boosts and temporary swaps), healing, and damage attribution |
+| `src/features/` | Vehicle combat, teams, weapons, healing, damage attribution, and graph navigation |
 | `src/game/` | Lab entry point, common game nodes, and side and input scene code |
 | `games/town_sweep/` | Town Sweep's streets, wave rules, powerups, scenes, and runtime configuration files |
 | `scenes/` | Lab scenes: `side` and `input` |

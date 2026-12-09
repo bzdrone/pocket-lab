@@ -58,8 +58,11 @@ endif()
 add_library(pocket_game_common STATIC src/game/common.cpp)
 target_link_libraries(pocket_game_common PUBLIC pocket_engine)
 
+add_library(pocket_navigation STATIC src/features/navigation.cpp)
+target_link_libraries(pocket_navigation PUBLIC pocket_engine)
+
 add_library(pocket_vehicle_combat STATIC src/features/vehicle_combat.cpp)
-target_link_libraries(pocket_vehicle_combat PRIVATE pocket_game_common)
+target_link_libraries(pocket_vehicle_combat PUBLIC pocket_navigation PRIVATE pocket_game_common)
 
 add_executable(pocket_lab
     src/game/main.cpp
@@ -173,6 +176,9 @@ enable_testing()
 add_executable(engine_tests tests/engine_tests.cpp)
 target_link_libraries(engine_tests PRIVATE pocket_engine)
 add_test(NAME engine_tests COMMAND engine_tests)
+add_executable(navigation_tests tests/navigation_tests.cpp)
+target_link_libraries(navigation_tests PRIVATE pocket_navigation)
+add_test(NAME navigation_tests COMMAND navigation_tests)
 add_executable(combat_tests
     tests/combat_tests.cpp
     games/town_sweep/town_sweep.cpp)

@@ -540,6 +540,45 @@ and player terms (see [which terms when](docs/PLE-DOMAIN.md#terms)).
   CTest suites pass with pinned headless runs unchanged; screenshots
   verified the blocks, plaza, spread fan, repair icons, and HUD pill.
 
+## Road-graph navigation and steering (Slice 1, built 2026-12-08)
+
+Background research on graph representations, A\*, Dijkstra maps, flow
+field tiles, and steering behaviors is kept in separate research notes.
+
+- **Kit (`src/features/navigation.*`):**
+  - `NavGraph` interface (`get_node_count`, `get_node_position`,
+    `get_neighbors`, `find_nearest_node`, `get_component_id`,
+    `estimate_cost`) and concrete `RoadGraph` with connected-component
+    labeling (`rebuild_components()`) for fast unreachability checks.
+  - `NavMap` scene-tree lookup (`find_nav_graph`) and A\* `find_path()`
+    supporting edge weights, deterministic tie-breaking, and temporary
+    `NavEdgePenalty` detours.
+  - `PathFollower` steering helper with mid-segment start skipping,
+    in-place pivot alignment (`pivot_angle` without false stuck
+    timeouts), corner capture (`waypoint_radius`), goal slowing
+    (`slow_radius`), and progress-timeout `Blocked` detection.
+- **Orders and avoidance (`src/features/vehicle_combat.*`):**
+  `BotVehicleController` now executes `MoveOrder` destinations via
+  `choose_move_order(vehicle, last_status)`, preserves active routes when
+  re-issued the same goal node, yields to teammates ahead (replanning
+  with temporary edge penalties on head-on or stalled encounters), and
+  falls back to direct targeting when no `NavMap` exists.
+- **Town Sweep (`games/town_sweep/town_sweep.cpp`):** `Streets` owns a
+  `TownRoadMap` over the 5×4 street intersection grid (drawn in F1 debug
+  mode), and `BotController` assigns deterministic tactical roles
+  (`flank`, `intercept`, `standoff`) to pick purposeful street
+  intersections around the opponent instead of wall-bumping randomly.
+- **Checked:** `tests/navigation_tests.cpp` (`RoadGraph`, A\* weights,
+  penalties, disconnected components, `PathFollower` pivot/corner/stuck)
+  and `tests/combat_tests.cpp` (wall-free block routing, head-on
+  teammate resolution, no-map fallback). All 8 CTest suites pass, and
+  screenshots of the Town Sweep scene at frames 240, 360, and 540 confirm
+  centerline turning and flanking around city blocks.
+- **Known limitation:** the default Euclidean A* heuristic can overestimate
+  costs when an edge is cheaper than its geometric length, returning a
+  non-shortest route. Town Sweep uses geometric edge costs; cheaper weighted
+  edges need an admissible heuristic or Dijkstra before relying on optimality.
+
 ## Next
 
 1. Play the waves by hand and tune them (wave contents, delays and gaps
