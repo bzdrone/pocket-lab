@@ -88,6 +88,27 @@ make win-run                                 # build and launch townsweep
 make win-run SCENE=side RUN_ARGS="--frames 60 --headless"
 ```
 
+### Workflow helper
+
+`scripts/pl` wraps the build, test, run and handheld workflows:
+
+```sh
+scripts/pl help
+scripts/pl build
+scripts/pl test
+scripts/pl run townsweep
+scripts/pl retro
+scripts/pl package
+scripts/pl copy //host/share/roms/ports
+```
+
+`copy` packages the existing handheld build and overwrites matching files
+at the destination; it does not rebuild first. Optional `PL_PRESET`,
+`PL_SCENE`, `PL_RG_HOST` and `PL_RG_PORTS` defaults can be set in an
+ignored `local/pl.env` or the environment. The local file is sourced as
+shell code, so use only a trusted file. For Bash tab completion, source
+`scripts/pl-completion.bash` in the current shell or in `~/.bashrc`.
+
 ### Handheld build (RG34XXSP, Knulli)
 
 The handheld build uses the SDL2 platform (`src/platform/sdl2/`), not

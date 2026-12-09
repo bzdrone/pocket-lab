@@ -1,0 +1,139 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+
+# Preserve caller env overrides across optional local/pl.env.
+_pl_set_preset=${PL_PRESET+x}; _pl_val_preset=${PL_PRESET-}
+_pl_set_scene=${PL_SCENE+x}; _pl_val_scene=${PL_SCENE-}
+_pl_set_rg_host=${PL_RG_HOST+x}; _pl_val_rg_host=${PL_RG_HOST-}
+_pl_set_rg_ports=${PL_RG_PORTS+x}; _pl_val_rg_ports=${PL_RG_PORTS-}
+
+if [ -f "$ROOT/local/pl.env" ]; then
+  # shellcheck disable=SC1090
+  . <(tr -d '\r' < "$ROOT/local/pl.env")
+fi
+
+[ -n "$_pl_set_preset" ] && PL_PRESET="$_pl_val_preset"
+[ -n "$_pl_set_scene" ] && PL_SCENE="$_pl_val_scene"
+[ -n "$_pl_set_rg_host" ] && PL_RG_HOST="$_pl_val_rg_host"
+[ -n "$_pl_set_rg_ports" ] && PL_RG_PORTS="$_pl_val_rg_ports"
+
+is_msys=0
+case "$(uname -s)" in
+  MINGW*|MSYS*|CYGWIN*)
+    is_msys=1
+    [ -d /ucrt64/bin ] && PATH="/ucrt64/bin:$PATH"
+    DEFAULT_PRESET="windows-native"
+    BIN_NAME="pocket_lab.exe"
+    ;;
+  *)
+    DEFAULT_PRESET="native-debug"
+    BIN_NAME="pocket_lab"
+    ;;
+esac
+
+PL_PRESET="${PL_PRESET:-$DEFAULT_PRESET}"
+PL_SCENE="${PL_SCENE:-townsweep}"
+
+usage() {
+  cat <<'EOF'
+Usage: pl <command> [args...]
+
+Commands:
+  build [preset]         Configure (if needed) and build (default: PL_PRESET)
+  test  [preset]         Build and run CTest for preset (default: PL_PRESET)
+  run   [scene] [args..] Build and launch pocket_lab (default scene: PL_SCENE)
+  retro                  Build the handheld ARM64 port (via WSL on MSYS2)
+  package                Package the handheld port into build/port/
+  copy  [ports_dir]      Package and copy the handheld port to PL_RG_PORTS
+  help                   Show this help
+
+Optional local/pl.env variables:
+  PL_PRESET    Default CMake preset (MSYS2: windows-native, Linux: native-debug)
+  PL_SCENE     Default scene for `pl run` (default: townsweep)
+  PL_RG_HOST   Handheld Samba host used if PL_RG_PORTS is unset
+  PL_RG_PORTS  Destination ports directory (e.g. //host/share/roms/ports)
+EOF
+}
+
+cmd_build() {
+  local preset="${1:-$PL_PRESET}"
+  (
+    cd "$ROOT"
+    [ -f "build/$preset/CMakeCache.txt" ] || cmake --preset "$preset"
+    cmake --build --preset "$preset"
+  )
+}
+
+cmd_test() {
+  local preset="${1:-$PL_PRESET}"
+  cmd_build "$preset"
+  (cd "$ROOT" && ctest --preset "$preset")
+}
+
+cmd_run() {
+  local scene="$PL_SCENE"
+  if [ $# -gt 0 ] && [[ "$1" != -* ]]; then
+    scene="$1"
+    shift
+  fi
+  cmd_build "$PL_PRESET"
+  "$ROOT/build/$PL_PRESET/$BIN_NAME" --scene "$scene" "$@"
+}
+
+cmd_retro() {
+  if [ "$is_msys" -eq 1 ]; then
+    local win_root
+    win_root="$(cygpath -w "$ROOT")"
+    wsl.exe --cd "$win_root" -- ./scripts/pl retro
+  else
+    (
+      cd "$ROOT"
+      cmake --preset handheld-arm64
+      cmake --build --preset handheld-arm64
+    )
+  fi
+}
+
+cmd_package() {
+  if [ "$is_msys" -eq 1 ]; then
+    local win_root
+    win_root="$(cygpath -w "$ROOT")"
+    wsl.exe --cd "$win_root" -- ./scripts/pl package
+  else
+    bash "$ROOT/scripts/package_port.sh"
+  fi
+}
+
+cmd_copy() {
+  local ports="${1:-${PL_RG_PORTS-}}"
+  if [ -z "$ports" ] && [ -n "${PL_RG_HOST-}" ]; then
+    ports="//${PL_RG_HOST}/share/roms/ports"
+  fi
+  if [ -z "$ports" ]; then
+    echo "pl copy: set PL_RG_PORTS or PL_RG_HOST in local/pl.env, or pass a destination directory." >&2
+    return 1
+  fi
+  [ -d "$ports" ] || { echo "Ports directory not found: $ports" >&2; return 1; }
+  cmd_package
+  cp -r "$ROOT/build/port/PocketLab.sh" "$ROOT/build/port/pocketlab" "$ports/"
+}
+
+cmd="${1:-help}"
+[ $# -gt 0 ] && shift
+
+case "$cmd" in
+  build)   cmd_build "$@" ;;
+  test)    cmd_test "$@" ;;
+  run)     cmd_run "$@" ;;
+  retro)   cmd_retro ;;
+  package) cmd_package ;;
+  copy)    cmd_copy "$@" ;;
+  help|-h|--help) usage ;;
+  *)
+    echo "pl: unknown command '$cmd'" >&2
+    usage >&2
+    exit 2
+    ;;
+esac
