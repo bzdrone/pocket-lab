@@ -64,6 +64,19 @@ a headless-only build with no download.
 
 Use `native-release` for an optimised build.
 
+### Windows native build (MSYS2 UCRT64)
+
+From an MSYS2 shell (or with MSYS2 `make` on `PATH`), the root `Makefile`
+also builds, tests, and launches the Windows native Release build in
+`build/windows-native/`:
+
+```sh
+make win-build                               # configure (if needed) and build
+make win-test                                # build and run the CTest suite
+make win-run                                 # build and launch townsweep
+make win-run SCENE=side RUN_ARGS="--frames 60 --headless"
+```
+
 ### Handheld build (RG34XXSP, Knulli)
 
 The handheld build uses the SDL2 platform (`src/platform/sdl2/`), not
