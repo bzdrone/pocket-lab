@@ -66,6 +66,20 @@ Use `native-release` for an optimised build.
 
 ### Windows native build (MSYS2 UCRT64)
 
+Use the `windows-native` (Release) or `windows-debug` (Debug) CMake
+presets from an MSYS2 UCRT64 shell, PowerShell (with MSYS2 UCRT64 on
+`PATH`), or any shell shortcut/function:
+
+```sh
+cmake --preset windows-native                  # configure
+cmake --build --preset windows-native          # build
+ctest --preset windows-native                  # run the tests
+cmake --workflow --preset windows-native       # configure, build, and test
+./build/windows-native/pocket_lab.exe --scene townsweep
+```
+
+Replace `windows-native` with `windows-debug` for a debug build.
+
 From an MSYS2 shell (or with MSYS2 `make` on `PATH`), the root `Makefile`
 also builds, tests, and launches the Windows native Release build in
 `build/windows-native/`:

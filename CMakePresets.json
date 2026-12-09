@@ -21,6 +21,35 @@
       }
     },
     {
+      "name": "windows-native",
+      "displayName": "Windows native (MSYS2 UCRT64), release",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/${presetName}",
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Windows"
+      },
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release"
+      }
+    },
+    {
+      "name": "windows-debug",
+      "displayName": "Windows native (MSYS2 UCRT64), debug",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/${presetName}",
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Windows"
+      },
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "POCKET_SANITIZE": "OFF"
+      }
+    },
+    {
       "name": "handheld-arm64",
       "displayName": "RG34XXSP (ARM64 Linux, Knulli's SDL2), release",
       "generator": "Ninja",
@@ -41,6 +70,8 @@
   "buildPresets": [
     { "name": "native-debug", "configurePreset": "native-debug" },
     { "name": "native-release", "configurePreset": "native-release" },
+    { "name": "windows-native", "configurePreset": "windows-native" },
+    { "name": "windows-debug", "configurePreset": "windows-debug" },
     { "name": "handheld-arm64", "configurePreset": "handheld-arm64" }
   ],
   "testPresets": [
@@ -53,6 +84,50 @@
       "name": "native-release",
       "configurePreset": "native-release",
       "output": { "outputOnFailure": true }
+    },
+    {
+      "name": "windows-native",
+      "configurePreset": "windows-native",
+      "output": { "outputOnFailure": true }
+    },
+    {
+      "name": "windows-debug",
+      "configurePreset": "windows-debug",
+      "output": { "outputOnFailure": true }
+    }
+  ],
+  "workflowPresets": [
+    {
+      "name": "native-debug",
+      "steps": [
+        { "type": "configure", "name": "native-debug" },
+        { "type": "build", "name": "native-debug" },
+        { "type": "test", "name": "native-debug" }
+      ]
+    },
+    {
+      "name": "native-release",
+      "steps": [
+        { "type": "configure", "name": "native-release" },
+        { "type": "build", "name": "native-release" },
+        { "type": "test", "name": "native-release" }
+      ]
+    },
+    {
+      "name": "windows-native",
+      "steps": [
+        { "type": "configure", "name": "windows-native" },
+        { "type": "build", "name": "windows-native" },
+        { "type": "test", "name": "windows-native" }
+      ]
+    },
+    {
+      "name": "windows-debug",
+      "steps": [
+        { "type": "configure", "name": "windows-debug" },
+        { "type": "build", "name": "windows-debug" },
+        { "type": "test", "name": "windows-debug" }
+      ]
     }
   ]
 }
