@@ -161,8 +161,9 @@ The libstdc++ and libgcc are linked statically, so the binary needs only
 the device's C library and SDL2: glibc 2.38 or later when built on Ubuntu
 24.04 (Knulli's build uses 2.40; check with `ldd --version` on the
 device). If it fails to start with a `GLIBC_x.y not found` error, build
-in an older distribution release. One-shot WAV SFX play through SDL's
-audio mixer (`assets/sfx/`); engine loop audio is planned separately.
+in an older distribution release. One-shot WAV SFX (`assets/sfx/`) and
+background music/fanfares (`assets/music/`) play through SDL's audio
+mixer; tank engine loop audio is planned separately.
 
 To try the SDL2 platform on a desktop, configure with
 `-DPOCKET_WITH_SDL3=OFF -DPOCKET_WITH_SDL2=ON`. Its `--screenshot` saves
@@ -301,6 +302,7 @@ Much of this project was written or assisted by AI tools and reviewed by
 the author. [AI-ASSISTANCE.md](AI-ASSISTANCE.md) lists the tools and
 models used.
 
-Media here is **code-rendered**: sprites and sound effects come from
-video-toolkit (see `assets/sprites/README.md` and `assets/sfx/README.md`),
-and the game draws everything else itself. Nothing is model-generated.
+Media here is **code-rendered**: sprites, sound effects and music come
+from video-toolkit (see the READMEs in `assets/sprites/`, `assets/sfx/`
+and `assets/music/`), and the game draws everything else itself. Nothing
+is model-generated.

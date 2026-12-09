@@ -590,20 +590,23 @@ field tiles, and steering behaviors is kept in separate research notes.
   non-shortest route. Town Sweep uses geometric edge costs; cheaper weighted
   edges need an admissible heuristic or Dijkstra before relying on optimality.
 
-## Sound effects (Slice 1, built 2026-12-08)
+## Sound effects and music (Slice 1, built 2026-12-08)
 
 - **Source:** synthesized mono 44.1 kHz 16-bit PCM WAVs exported from
-  `video-toolkit`'s `sounds/2026-12-08-town-sweep-sfx` pack and stored in
-  `assets/sfx/` with provenance and checksums in `assets/sfx/README.md`.
+  `video-toolkit`'s `sounds/2026-12-08-town-sweep-sfx` and
+  `sounds/2026-12-08-town-sweep-music` packs (`assets/sfx/` and `assets/music/`
+  with provenance and checksums in each folder's `README.md`).
 - **Engine & platforms (`src/engine/audio.*`, SDL3 + SDL2):** `SceneTree::audio()`
-  queues one-shot playback requests (`Audio::play`), `HeadlessPlatform` clears
-  them silently, and both `Sdl3Platform` (`SDL_AudioStream`) and `Sdl2Platform`
-  (`SDL_OpenAudioDevice` callback) load, convert, cache, and mix overlapping
-  clips in a shared 24-voice float `SoundMixer`.
+  queues one-shot SFX (`Audio::play`) and dedicated music commands
+  (`Audio::play_music`, `Audio::stop_music`), `HeadlessPlatform` clears them
+  silently, and both `Sdl3Platform` (`SDL_AudioStream`) and `Sdl2Platform`
+  (`SDL_OpenAudioDevice` callback) load, convert, cache, and mix 24 SFX voices
+  plus one dedicated looping/one-shot music voice in `SoundMixer`.
 - **Town Sweep triggers:** `player-shot`, `enemy-shot`, `armour-hit`,
   `shield-hit`, `boom` (buggy), `big-boom` (tanks), `item-get` (`Pickup` /
-  `Powerup`), and `warning` (`Waves::start_wave`). `engine-loop.wav` (continuous
-  tank engine sound) is deferred to a second pass.
+  `Powerup`), and `warning` (`Waves::start_wave`), plus `Match`-driven
+  background loop (`town-sweep-loop`) and victory fanfare (`town-sweep-win`).
+  `engine-loop.wav` (continuous tank engine sound) is deferred to a second pass.
 
 ## Next
 

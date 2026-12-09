@@ -46,7 +46,9 @@ public:
 
 private:
     void handle_event(Input& input, SDL_Event& event);
+    int load_clip(std::string_view path);
     void play_sound(std::string_view path, real_t gain);
+    void apply_music(const MusicCommand& cmd);
 
     std::string res_root_;
     SDL_Window* window_ = nullptr;

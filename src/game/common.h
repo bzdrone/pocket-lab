@@ -58,7 +58,8 @@ private:
 // Whether the game is still on, how it ended, and the banner across the
 // screen. Once won or lost, the action stops (players, enemies and waves
 // check match_playing()), and after a moment R, Enter or a tap starts the
-// scene again. Properties: win_text, lose_text.
+// scene again. Properties: win_text, lose_text, music, music_gain,
+// win_music, win_music_gain.
 class Match : public Node {
 public:
     enum class Phase { Playing, Won, Lost };
@@ -76,6 +77,8 @@ public:
     const std::string& banner() const { return banner_; }
 
 protected:
+    void _ready() override;
+    void _exit_tree() override;
     void _physics_process(double delta) override;
     bool _set(std::string_view key, const Value& value) override;
 
@@ -84,6 +87,10 @@ private:
 
     std::string win_text_ = "YOU WIN";
     std::string lose_text_ = "GAME OVER";
+    std::string music_;
+    real_t music_gain_ = 0.35f;
+    std::string win_music_;
+    real_t win_music_gain_ = 0.55f;
     std::string banner_;
     double banner_time_ = 0;
     double ended_time_ = 0;

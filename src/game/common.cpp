@@ -21,11 +21,28 @@ bool Level::_set(std::string_view key, const Value& value) {
     return Node::_set(key, value);
 }
 
+void Match::_ready() {
+    if (!music_.empty()) {
+        get_tree()->audio().play_music(music_, music_gain_, true);
+    }
+}
+
+void Match::_exit_tree() {
+    if ((!music_.empty() || !win_music_.empty()) && get_tree()) {
+        get_tree()->audio().stop_music();
+    }
+}
+
 void Match::end(Phase result) {
     if (!is_playing()) return;
     phase = result;
     ended_time_ = 0;
     announce(result == Phase::Won ? win_text_ : lose_text_, -1);
+    if (result == Phase::Won && !win_music_.empty()) {
+        get_tree()->audio().play_music(win_music_, win_music_gain_, false);
+    } else if (!music_.empty()) {
+        get_tree()->audio().stop_music();
+    }
 }
 
 void Match::announce(std::string text, double seconds) {
@@ -53,6 +70,20 @@ void Match::_physics_process(double delta) {
 bool Match::_set(std::string_view key, const Value& value) {
     if (key == "win_text") return value.get(&win_text_);
     if (key == "lose_text") return value.get(&lose_text_);
+    if (key == "music") return value.get(&music_);
+    if (key == "music_gain") {
+        real_t g = 0;
+        if (!value.get(&g) || !std::isfinite(g) || g <= 0.0f) return false;
+        music_gain_ = g;
+        return true;
+    }
+    if (key == "win_music") return value.get(&win_music_);
+    if (key == "win_music_gain") {
+        real_t g = 0;
+        if (!value.get(&g) || !std::isfinite(g) || g <= 0.0f) return false;
+        win_music_gain_ = g;
+        return true;
+    }
     return Node::_set(key, value);
 }
 

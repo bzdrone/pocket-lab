@@ -1172,6 +1172,78 @@ kind = "rapid_fire"
     CHECK(saw_big_boom);
 }
 
+void test_match_music_lifecycle() {
+    NodeRegistry registry = make_registry();
+    {
+        SceneTree tree;
+        Node* root = load_into(tree, registry, R"(
+[scene format=1]
+[node name="Level" type="Level"]
+[node name="Match" type="Match" parent="."]
+music = "res://assets/music/town-sweep-loop.wav"
+music_gain = 0.35
+win_music = "res://assets/music/town-sweep-win.wav"
+win_music_gain = 0.55
+)");
+        CHECK(root != nullptr);
+        if (!root) return;
+
+        const auto enter_cmds = tree.audio().take_pending_music();
+        CHECK(enter_cmds.size() == 1);
+        if (enter_cmds.size() == 1) {
+            CHECK(enter_cmds[0].kind == MusicCommand::Kind::Play);
+            CHECK(enter_cmds[0].path == "res://assets/music/town-sweep-loop.wav");
+            CHECK(near(enter_cmds[0].gain, 0.35));
+            CHECK(enter_cmds[0].loop);
+        }
+
+        Match* match = find_match(&tree);
+        CHECK(match != nullptr);
+        if (match) match->win();
+        const auto win_cmds = tree.audio().take_pending_music();
+        CHECK(win_cmds.size() == 1);
+        if (win_cmds.size() == 1) {
+            CHECK(win_cmds[0].kind == MusicCommand::Kind::Play);
+            CHECK(win_cmds[0].path == "res://assets/music/town-sweep-win.wav");
+            CHECK(near(win_cmds[0].gain, 0.55));
+            CHECK(!win_cmds[0].loop);
+        }
+
+        // Removing the Match node stops music cleanly.
+        root->queue_free();
+        tree.step_physics();
+        const auto exit_cmds = tree.audio().take_pending_music();
+        CHECK(exit_cmds.size() == 1 && exit_cmds[0].kind == MusicCommand::Kind::Stop);
+    }
+
+    SceneTree lose_tree;
+    Node* lose_root = load_into(lose_tree, registry, R"(
+[scene format=1]
+[node name="Level" type="Level"]
+[node name="Match" type="Match" parent="."]
+music = "res://assets/music/town-sweep-loop.wav"
+win_music = "res://assets/music/town-sweep-win.wav"
+)");
+    CHECK(lose_root != nullptr);
+    if (!lose_root) return;
+    lose_tree.audio().clear_pending();
+
+    if (Match* m = find_match(&lose_tree)) m->lose();
+    const auto lose_cmds = lose_tree.audio().take_pending_music();
+    CHECK(lose_cmds.size() == 1);
+    if (lose_cmds.size() == 1) {
+        CHECK(lose_cmds[0].kind == MusicCommand::Kind::Stop);
+    }
+
+    lose_root->queue_free();
+    lose_tree.step_physics();
+    const auto exit_cmds = lose_tree.audio().take_pending_music();
+    CHECK(exit_cmds.size() == 1);
+    if (exit_cmds.size() == 1) {
+        CHECK(exit_cmds[0].kind == MusicCommand::Kind::Stop);
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -1193,6 +1265,7 @@ int main() {
     test_bot_without_nav_map_drives_direct_to_opponent();
     test_hud_device_prompts();
     test_town_sweep_sfx_triggers();
+    test_match_music_lifecycle();
 
     if (g_failures > 0) {
         std::printf("%d combat test failure(s)\n", g_failures);

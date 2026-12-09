@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 #include <deque>
 #include <mutex>
 #include <string>
@@ -16,22 +17,41 @@ struct SoundPlay {
     real_t gain = 1.0f;
 };
 
-// Per-frame sound request queue on SceneTree. Game/kit code calls play(); the
-// platform backend drains pending() at the end of each frame (HeadlessPlatform
-// clears it silently).
+struct MusicCommand {
+    enum class Kind : uint8_t { Play, Stop };
+    Kind kind = Kind::Stop;
+    std::string path;
+    real_t gain = 1.0f;
+    bool loop = true;
+};
+
+// Per-frame sound and music request queues on SceneTree. Game/kit code calls
+// play(), play_music(), and stop_music(); the platform backend drains them at
+// the end of each frame (HeadlessPlatform clears them silently).
 class Audio {
 public:
     void play(std::string_view path, real_t gain = 1.0f);
+    void play_music(std::string_view path, real_t gain = 0.35f, bool loop = true);
+    void stop_music();
 
     const std::vector<SoundPlay>& pending() const { return pending_; }
     std::vector<SoundPlay> take_pending();
-    void clear_pending() { pending_.clear(); }
+
+    const std::vector<MusicCommand>& pending_music() const { return pending_music_; }
+    std::vector<MusicCommand> take_pending_music();
+
+    void clear_pending() {
+        pending_.clear();
+        pending_music_.clear();
+    }
 
 private:
     std::vector<SoundPlay> pending_;
+    std::vector<MusicCommand> pending_music_;
 };
 
-// Thread-safe mono float voice mixer shared by the SDL2 and SDL3 platforms.
+// Thread-safe mono float mixer shared by the SDL2 and SDL3 platforms: up to
+// kMaxVoices overlapping one-shot SFX plus one dedicated music channel.
 // Clips are added on the main thread (empty samples cache failed loads so
 // errors are reported once); mix() is called from the platform audio thread.
 class SoundMixer {
@@ -43,6 +63,8 @@ public:
     int add_clip(std::string path, std::vector<float> samples);
 
     void trigger(int clip_index, float gain);
+    void play_music(int clip_index, float gain, bool loop);
+    void stop_music();
     void mix(float* out, size_t frames);
 
 private:
@@ -56,10 +78,18 @@ private:
         size_t cursor = 0;
         float gain = 1.0f;
     };
+    struct MusicVoice {
+        bool active = false;
+        int clip = -1;
+        size_t cursor = 0;
+        float gain = 0.35f;
+        bool loop = true;
+    };
 
     mutable std::mutex mutex_;
     std::deque<Clip> clips_;
     Voice voices_[kMaxVoices]{};
+    MusicVoice music_{};
 };
 
 }  // namespace pocket

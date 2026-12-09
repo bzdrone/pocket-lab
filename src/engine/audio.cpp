@@ -10,9 +10,25 @@ void Audio::play(std::string_view path, real_t gain) {
     pending_.push_back({std::string(path), std::min(gain, 2.0f)});
 }
 
+void Audio::play_music(std::string_view path, real_t gain, bool loop) {
+    if (path.empty() || !std::isfinite(gain) || gain <= 0.0f) return;
+    pending_music_.push_back(
+        {MusicCommand::Kind::Play, std::string(path), std::min(gain, 2.0f), loop});
+}
+
+void Audio::stop_music() {
+    pending_music_.push_back({MusicCommand::Kind::Stop, {}, 0.0f, false});
+}
+
 std::vector<SoundPlay> Audio::take_pending() {
     std::vector<SoundPlay> out;
     out.swap(pending_);
+    return out;
+}
+
+std::vector<MusicCommand> Audio::take_pending_music() {
+    std::vector<MusicCommand> out;
+    out.swap(pending_music_);
     return out;
 }
 
@@ -56,6 +72,22 @@ void SoundMixer::trigger(int clip_index, float gain) {
     }
 }
 
+void SoundMixer::play_music(int clip_index, float gain, bool loop) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (clip_index < 0 || !std::isfinite(gain) || gain <= 0.0f ||
+        static_cast<size_t>(clip_index) >= clips_.size() ||
+        clips_[static_cast<size_t>(clip_index)].samples.empty()) {
+        music_.active = false;
+        return;
+    }
+    music_ = {true, clip_index, 0, std::min(gain, 2.0f), loop};
+}
+
+void SoundMixer::stop_music() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    music_.active = false;
+}
+
 void SoundMixer::mix(float* out, size_t frames) {
     std::fill_n(out, frames, 0.0f);
     std::lock_guard<std::mutex> lock(mutex_);
@@ -70,6 +102,40 @@ void SoundMixer::mix(float* out, size_t frames) {
         v.cursor += n;
         if (v.cursor >= samples.size()) v.active = false;
     }
+
+    if (music_.active) {
+        const std::vector<float>& samples = clips_[static_cast<size_t>(music_.clip)].samples;
+        if (samples.empty()) {
+            music_.active = false;
+        } else {
+            size_t written = 0;
+            while (written < frames && music_.active) {
+                if (music_.cursor >= samples.size()) {
+                    if (music_.loop) {
+                        music_.cursor = 0;
+                    } else {
+                        music_.active = false;
+                        break;
+                    }
+                }
+                const size_t avail = samples.size() - music_.cursor;
+                const size_t n = std::min(frames - written, avail);
+                for (size_t i = 0; i < n; ++i) {
+                    out[written + i] += samples[music_.cursor + i] * music_.gain;
+                }
+                written += n;
+                music_.cursor += n;
+                if (music_.cursor >= samples.size()) {
+                    if (music_.loop) {
+                        music_.cursor = 0;
+                    } else {
+                        music_.active = false;
+                    }
+                }
+            }
+        }
+    }
+
     for (size_t i = 0; i < frames; ++i) {
         if (std::fabs(out[i]) > 0.9f) out[i] = std::tanh(out[i]);
     }

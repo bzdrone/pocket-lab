@@ -543,38 +543,52 @@ bool Sdl3Platform::begin_frame(Input& input, double& elapsed) {
     return true;
 }
 
+int Sdl3Platform::load_clip(std::string_view path) {
+    int clip = mixer_.find_clip(path);
+    if (clip >= 0) return clip;
+    std::string file(path);
+    if (file.rfind("res://", 0) == 0) file = res_root_ + "/" + file.substr(6);
+    SDL_AudioSpec wav_spec{};
+    Uint8* wav_buf = nullptr;
+    Uint32 wav_len = 0;
+    std::vector<float> samples;
+    if (!SDL_LoadWAV(file.c_str(), &wav_spec, &wav_buf, &wav_len)) {
+        std::fprintf(stderr, "can't load sound %s: %s\n", file.c_str(), SDL_GetError());
+    } else {
+        const SDL_AudioSpec dst_spec{SDL_AUDIO_F32, 1, SoundMixer::kSampleRate};
+        Uint8* dst_buf = nullptr;
+        int dst_len = 0;
+        if (!SDL_ConvertAudioSamples(&wav_spec, wav_buf, static_cast<int>(wav_len), &dst_spec,
+                                     &dst_buf, &dst_len)) {
+            std::fprintf(stderr, "can't convert sound %s: %s\n", file.c_str(), SDL_GetError());
+        } else if (dst_len > 0) {
+            samples.resize(static_cast<size_t>(dst_len) / sizeof(float));
+            std::memcpy(samples.data(), dst_buf, samples.size() * sizeof(float));
+        }
+        if (dst_buf) SDL_free(dst_buf);
+        SDL_free(wav_buf);
+    }
+    return mixer_.add_clip(std::string(path), std::move(samples));
+}
+
 void Sdl3Platform::play_sound(std::string_view path, real_t gain) {
     if (!audio_stream_) return;
-    int clip = mixer_.find_clip(path);
-    if (clip < 0) {
-        std::string file(path);
-        if (file.rfind("res://", 0) == 0) file = res_root_ + "/" + file.substr(6);
-        SDL_AudioSpec wav_spec{};
-        Uint8* wav_buf = nullptr;
-        Uint32 wav_len = 0;
-        std::vector<float> samples;
-        if (!SDL_LoadWAV(file.c_str(), &wav_spec, &wav_buf, &wav_len)) {
-            std::fprintf(stderr, "can't load sound %s: %s\n", file.c_str(), SDL_GetError());
-        } else {
-            const SDL_AudioSpec dst_spec{SDL_AUDIO_F32, 1, SoundMixer::kSampleRate};
-            Uint8* dst_buf = nullptr;
-            int dst_len = 0;
-            if (!SDL_ConvertAudioSamples(&wav_spec, wav_buf, static_cast<int>(wav_len), &dst_spec,
-                                         &dst_buf, &dst_len)) {
-                std::fprintf(stderr, "can't convert sound %s: %s\n", file.c_str(), SDL_GetError());
-            } else if (dst_len > 0) {
-                samples.resize(static_cast<size_t>(dst_len) / sizeof(float));
-                std::memcpy(samples.data(), dst_buf, samples.size() * sizeof(float));
-            }
-            if (dst_buf) SDL_free(dst_buf);
-            SDL_free(wav_buf);
-        }
-        clip = mixer_.add_clip(std::string(path), std::move(samples));
+    mixer_.trigger(load_clip(path), static_cast<float>(gain));
+}
+
+void Sdl3Platform::apply_music(const MusicCommand& cmd) {
+    if (cmd.kind == MusicCommand::Kind::Stop) {
+        mixer_.stop_music();
+        return;
     }
-    mixer_.trigger(clip, static_cast<float>(gain));
+    if (!audio_stream_) return;
+    mixer_.play_music(load_clip(cmd.path), static_cast<float>(cmd.gain), cmd.loop);
 }
 
 void Sdl3Platform::end_frame(SceneTree& tree) {
+    for (const MusicCommand& cmd : tree.audio().take_pending_music()) {
+        apply_music(cmd);
+    }
     for (const SoundPlay& s : tree.audio().take_pending()) {
         play_sound(s.path, s.gain);
     }

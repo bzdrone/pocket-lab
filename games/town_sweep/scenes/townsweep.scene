@@ -15,6 +15,10 @@
 
 [node name="Match" type="Match" parent="."]
 win_text = "TOWN CLEAR"
+music = "res://assets/music/town-sweep-loop.wav"
+music_gain = 0.35
+win_music = "res://assets/music/town-sweep-win.wav"
+win_music_gain = 0.55
 
 [node name="Score" type="Score" parent="."]
 

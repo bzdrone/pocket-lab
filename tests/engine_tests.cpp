@@ -869,6 +869,67 @@ void test_audio_queue_and_mixer() {
     }
 }
 
+void test_music_channel() {
+    Audio q;
+    q.play_music("", 0.5f, true);
+    q.play_music("res://assets/music/ignored.wav", 0.0f, true);
+    q.play_music("res://assets/music/ignored.wav", -0.2f, true);
+    CHECK(q.pending_music().empty());
+
+    q.play_music("res://assets/music/town-sweep-loop.wav", 0.35f, true);
+    q.stop_music();
+    CHECK(q.pending_music().size() == 2);
+    CHECK(q.pending_music()[0].kind == MusicCommand::Kind::Play &&
+          near(q.pending_music()[0].gain, 0.35) && q.pending_music()[0].loop);
+    CHECK(q.pending_music()[1].kind == MusicCommand::Kind::Stop);
+
+    const auto drained = q.take_pending_music();
+    CHECK(drained.size() == 2);
+    CHECK(q.pending_music().empty());
+
+    q.play_music("res://assets/music/town-sweep-win.wav", 0.55f, false);
+    q.clear_pending();
+    CHECK(q.pending_music().empty());
+
+    SoundMixer mixer;
+    const int sfx = mixer.add_clip("sfx", {0.5f});
+    const int loop = mixer.add_clip("loop", {0.2f, 0.4f});
+    const int oneshot = mixer.add_clip("oneshot", {0.3f, 0.6f});
+
+    // Music loops seamlessly across the buffer boundary and mixes with SFX voices.
+    mixer.play_music(loop, 0.5f, true);
+    mixer.trigger(sfx, 1.0f);
+    float buf[5]{};
+    mixer.mix(buf, 5);
+    CHECK(near(buf[0], 0.60));  // 0.50 sfx + 0.10 loop[0]
+    CHECK(near(buf[1], 0.20));  // loop[1]
+    CHECK(near(buf[2], 0.10));  // loop[0] wrapped
+    CHECK(near(buf[3], 0.20));  // loop[1]
+    CHECK(near(buf[4], 0.10));  // loop[0] wrapped
+
+    // Flooding SFX voices does not steal the dedicated music channel (cursor was 1).
+    for (int i = 0; i < SoundMixer::kMaxVoices + 6; ++i) {
+        mixer.trigger(sfx, 0.04f);  // 24 * 0.5 * 0.04 = 0.48 peak SFX
+    }
+    mixer.mix(buf, 2);
+    CHECK(near(buf[0], 0.68));  // 0.48 SFX + 0.20 loop[1]
+    CHECK(near(buf[1], 0.10));  // loop[0] wrapped uninterrupted
+
+    // stop_music silences immediately.
+    mixer.stop_music();
+    mixer.mix(buf, 2);
+    CHECK(near(buf[0], 0.0));
+    CHECK(near(buf[1], 0.0));
+
+    // One-shot music stops cleanly after the end of the clip.
+    mixer.play_music(oneshot, 0.5f, false);
+    mixer.mix(buf, 4);
+    CHECK(near(buf[0], 0.15));
+    CHECK(near(buf[1], 0.30));
+    CHECK(near(buf[2], 0.0));
+    CHECK(near(buf[3], 0.0));
+}
+
 }  // namespace
 
 int main() {
@@ -882,6 +943,7 @@ int main() {
     test_input_device_and_gamepad();
     test_input_prompts();
     test_audio_queue_and_mixer();
+    test_music_channel();
     test_node2d_transforms();
     test_headless_run();
     test_shape_overlaps();
