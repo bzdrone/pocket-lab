@@ -20,6 +20,7 @@ See [weapons requirements](WEAPONS.md) and
 | Solo vehicle | One seat provides drive and combat controls; aim may be fixed to the hull or independent. Town Sweep is the present fixed-gun example, with an implicit crew and no seat transitions. | Aim constraints, seat display, and whether dismounting exists. |
 | Transport | A passenger rides without receiving the driving or gun controls. | Whether passengers can use personal weapons, switch seats, or deploy from the vehicle. |
 | Empty or autonomous vehicle | A vehicle can be unoccupied or operated by a bot. An automated mount can fire without inventing an occupant or driver. | Whether an empty vehicle holds position, defends itself, or can be taken over. |
+| Unarmed / multi-vehicle handoff (Wheels Up 2D) | A participant exits a car onto foot and boards an aircraft (`GET IN`), changing locomotion mode (`wheeled → on foot → airborne`) without requiring weapon mounts or creating a new participant. | Interaction prompt/key, boarding distance, ground-to-air altitude clearing, and whether any vehicle can be hijacked. |
 
 ## Common concepts and rules
 
@@ -115,7 +116,7 @@ Don't introduce a new abstraction just to make every row configurable.
    multiplayer. Don't force scene authors to add a seat graph to retain
    the current single-controller vehicle.
 
-**Open:** Which title first needs boarding? Do we support seat switching
+**Open:** Which title first needs boarding (Command Seat or Wheels Up 2D)? Do we support seat switching
 in the first slice or only exit/re-entry? What happens on blocked exits,
 vehicle destruction, and takeover of an automated mount? What local
 feedback should appear while the server is deciding? Settle policy with

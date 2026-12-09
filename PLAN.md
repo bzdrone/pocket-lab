@@ -155,6 +155,7 @@ copy of the video or of the game that inspired it.
 | Battle victory (inspired by Rescue Raiders) | Side-scrolling battlefield, following camera | Ground units under gravity and a flying gunship without it, two bases, many units and projectiles, lane AI |
 | Town sweep (inspired by Crossfire) | Top-down, fixed camera | A tile grid of roads, vehicles following a road graph, waves, items |
 | Command Seat (inspired by Battlezone) | Top-down, following camera | Rotating vehicles and turrets, point-and-select orders (suits pen and touch), pathfinding, radar, fog of war, harvesting and building |
+| Wheels Up 2D (inspired by Grand Theft Auto) | Top-down, following camera with lead and zoom | Car/foot/aircraft control handoff (enter/exit), drifting vehicles, airborne altitude layer, directed road-lane graph with zone/faction access (police vs MP), pursuit/traffic AI, destructible props |
 
 ## Physics-lite layer (built)
 
@@ -352,7 +353,10 @@ uses and sets their parameters. Variability is introduced **a bit at a
 time**, only when a game needs it; nothing is extracted ahead of need.
 
 **Domain: real-time 2D games.** Combined arms remains the first
-implementation track (Town Sweep, then Command Seat). Roguelike-style
+implementation track (Town Sweep, then Command Seat), with Wheels Up 2D
+alongside Command Seat, Battle Victory, and the roguelike candidate as
+active scope drivers in [product line scoping](docs/PLE-SCOPING.md).
+Roguelike-style
 mechanics such as dungeon generation, loot and wielding are in scope,
 but a roguelike must adapt them to real-time fixed ticks. Rogue 5.4 is a
 reference, not a turn-based target. Tile-based movement is still an

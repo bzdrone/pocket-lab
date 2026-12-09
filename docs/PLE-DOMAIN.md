@@ -91,8 +91,13 @@ handheld, Chromebook and web:
 
 - **Combined arms:** units fight over terrain; vehicle movement, teams,
   and battlefield objectives matter. Members: Town Sweep (fixed camera,
-  waves), Command Seat (following camera, orders and economy), and
-  Battle Victory (side-scrolling battlefield).
+  waves), Command Seat (following camera, orders and economy), Battle
+  Victory (side-scrolling battlefield), and candidate Wheels Up 2D
+  (following camera with lead/zoom, vehicle-to-foot-to-aircraft handoff,
+  road-lane pursuit). Including Wheels Up 2D stretches the shared
+  platform to unarmed vehicles, boarding, altitude layers, and
+  zone-restricted road graphs without creating a separate unrelated
+  domain family.
 - **Roguelike-style dungeon games:** an adventurer explores a dungeon,
   encounters monsters, and acquires and uses items over a run. Rogue 5.4
   is the behavioural reference.
@@ -288,18 +293,18 @@ command semantics rather than a parallel set of combat rules.
 
 **Variation points (games differ here):**
 
-| Variation | Options | Town Sweep | Command Seat |
-|---|---|---|---|
-| Soldiers on foot | yes / no (vehicle-only) | no: the soldier is implicit in the tank | yes |
-| Enter and exit vehicles | yes / no | no | yes |
-| Seats per vehicle | combined seat / separate driver and gunner / passengers | implicit drive and fire, no seat transitions | to decide |
-| Vehicle destroyed with occupants | occupants die / eject | die | to decide |
-| Respawn | lives / timer / team tickets / none | lives (player); none (wave enemies) | to decide |
-| Spawn location | fixed start / spawn points / base or vehicle | fixed start | base |
-| Orders to other players | none / commander orders bots | none | yes (point-and-select) |
-| Players per team | 1 human + bots / several humans | 1 human vs bots | 1 human + bots |
-| Vehicle collision | blocked by teammates, pass through opponents / blocked by everyone | teammates only (built) | to decide |
-| Who collects pickups | the human's body / any teammate | the human's body (built) | to decide |
+| Variation | Options | Town Sweep | Command Seat | Wheels Up 2D |
+|---|---|---|---|---|
+| Soldiers on foot | yes / no (vehicle-only) | no: the soldier is implicit in the tank | yes | yes |
+| Enter and exit vehicles | yes / no | no | yes | yes (car ↔ foot ↔ aircraft) |
+| Seats per vehicle | combined seat / separate driver and gunner / passengers | implicit drive and fire, no seat transitions | to decide | driver/pilot (unarmed vehicles allowed) |
+| Vehicle destroyed with occupants | occupants die / eject | die | to decide | to decide |
+| Respawn | lives / timer / team tickets / none | lives (player); none (wave enemies) | to decide | to decide |
+| Spawn location | fixed start / spawn points / base or vehicle | fixed start | base | fixed start / world vehicles |
+| Orders to other players | none / commander orders bots | none | yes (point-and-select) | none (AI traffic and pursuers) |
+| Players per team | 1 human + bots / several humans | 1 human vs bots | 1 human + bots | 1 human vs police/MP/civilian factions |
+| Vehicle collision | blocked by teammates, pass through opponents / blocked by everyone | teammates only (built) | to decide | blocked by world and vehicles (airborne clears ground) |
+| Who collects pickups | the human's body / any teammate | the human's body (built) | to decide | n/a (interact to board vehicles) |
 
 In Town Sweep the attacking buggies and tanks become bot players in
 vehicles with no respawn, and the player's tank is a human player whose
@@ -328,13 +333,13 @@ A roguelike can use tile-based planning without continuous steering.
 
 **Variation points:**
 
-| Variation | Options | Town Sweep | Command Seat |
-|---|---|---|---|
-| Graph | road graph / tile grid / both | road graph | tile grid with cheap roads |
-| Costs | per tile type, per unit kind (soldier vs vehicle) | roads only (off-road impassable) | per tile type and unit kind |
-| Vehicle movement | turn-then-drive (tanks) / free (soldiers) | turn-then-drive | both |
-| Avoidance | none / avoid other units / formations | avoid other units | avoid; formations later |
-| Re-planning | on block / on timer / when the goal moves | on block | on block and when the goal moves |
+| Variation | Options | Town Sweep | Command Seat | Wheels Up 2D |
+|---|---|---|---|---|
+| Graph | road graph / tile grid / both | road graph | tile grid with cheap roads | road graph (directed lanes + apron/runway; airborne bypasses ground) |
+| Costs | per tile type, per unit kind (soldier vs vehicle) | roads only (off-road impassable) | per tile type and unit kind | per faction/zone (e.g. police stop at base gate; MP inside base; traffic in lanes) |
+| Vehicle movement | turn-then-drive (tanks) / free (soldiers) | turn-then-drive | both | non-holonomic cars/jeeps (turn radius, drift), free on foot, taxi/takeoff/banked flight |
+| Avoidance | none / avoid other units / formations | avoid other units | avoid; formations later | lane traffic yielding, pursuit/intercept, blocking/roadblocks |
+| Re-planning | on block / on timer / when the goal moves | on block | on block and when the goal moves | on block, moving target (pursuit), and zone boundaries |
 
 ## Feature model (first draft)
 
@@ -367,13 +372,13 @@ not requirements imposed on roguelikes.
 ```
 Combined-arms game
 ├── View (alternative):          SideOn | TopDown
-├── Camera (alternative):        Fixed | Follow
+├── Camera (alternative):        Fixed | Follow (optional Lead, Zoom)
 ├── Platform (build time):       Native | Web | Handheld
 ├── Input (or):                  Keyboard | Gamepad | Touch | Pen
 ├── Control (alternative):       DirectDrive | PointSelect (orders)
 ├── World
 │   ├── Terrain (shared):        tile types (passable, move cost, look)
-│   ├── Roads (shared):          road layer + road graph
+│   ├── Roads (shared):          road layer + road graph (directed lanes, zone/faction costs)
 │   ├── Navigation (shared):     path planning (A*) over tile costs and/or
 │   │                            the road graph; path following to commands
 │   ├── Elevation (optional):    heightmap: slopes, line of sight
@@ -386,7 +391,8 @@ Combined-arms game
 │   └── Orders (optional):        commander gives orders to bot players
 ├── Units:                       kind: Soldier | Vehicle | Aircraft;
 │   │                            Combat (health, damage)
-│   ├── Vehicles:                mobility: Mobile | Stationary (e.g. turret)
+│   ├── Vehicles:                mobility: Mobile | Stationary (e.g. turret);
+│   │                            optional AltitudeLayer for Aircraft (clears ground obstacles)
 │   ├── SoldiersOnFoot (optional)
 │   ├── Seats (optional):        Driver | Gunner | Combined | Passenger (or)
 │   ├── EnterExit (optional):    requires Seats and SoldiersOnFoot
