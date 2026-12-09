@@ -78,11 +78,8 @@ cmake --workflow --preset windows-native       # configure, build, and test
 ./build/windows-native/pocket_lab.exe --scene townsweep
 ```
 
-Replace `windows-native` with `windows-debug` for a debug build.
-
-From an MSYS2 shell (or with MSYS2 `make` on `PATH`), the root `Makefile`
-also builds, tests, and launches the Windows native Release build in
-`build/windows-native/`:
+Replace `windows-native` with `windows-debug` for a debug build. The
+root `Makefile` also wraps these presets for MSYS2:
 
 ```sh
 make win-build                               # configure (if needed) and build
