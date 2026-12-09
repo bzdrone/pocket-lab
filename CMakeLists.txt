@@ -23,6 +23,7 @@ add_library(pocket_engine STATIC
     src/engine/camera_2d.cpp
     src/engine/canvas.cpp
     src/engine/input.cpp
+    src/engine/input_prompts.cpp
     src/engine/node.cpp
     src/engine/node2d.cpp
     src/engine/platform.cpp

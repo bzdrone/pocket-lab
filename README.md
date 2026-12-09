@@ -259,10 +259,12 @@ events have arrived.
   Enter or a tap plays again. Hold the mouse, pen or a finger down and
   the tank steers towards it. No gravity: the same physics, in floating
   mode.
-- **`input`**: draw with a pen, the mouse or a finger. Dot size follows
-  pressure and colour follows tilt; the pen's eraser end clears it. The
-  readout shows the pointer's kind, position, pressure, tilt and eraser
-  state. Use it to check what a new device passes through.
+- **`input`**: draw with a pen, the mouse or a finger, or plug in a
+  gamepad. Dot size follows pressure and colour follows tilt; the pen's
+  eraser end clears it. The readout shows the pointer's kind, position,
+  pressure, tilt and eraser state, plus connected gamepad name, SDL3
+  face labels, 4-button diamond, bumpers, triggers, D-pad and sticks.
+  Use it to check what a new device or controller passes through.
 
 SDL chooses X11 on the Chromebook by default. To try Wayland:
 `SDL_VIDEO_DRIVER=wayland ./build/native-release/pocket_lab`.

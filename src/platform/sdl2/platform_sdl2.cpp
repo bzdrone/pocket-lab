@@ -5,6 +5,7 @@
 #include <stb_image.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <string>
 #include <vector>
@@ -188,6 +189,10 @@ private:
 Sdl2Platform::Sdl2Platform() = default;
 
 Sdl2Platform::~Sdl2Platform() {
+    for (SDL_GameController* pad : controllers_) {
+        if (pad) SDL_GameControllerClose(pad);
+    }
+    controllers_.clear();
     canvas_.reset();
     if (renderer_) SDL_DestroyRenderer(renderer_);
     if (window_) SDL_DestroyWindow(window_);
@@ -270,6 +275,46 @@ float stick_strength(float value, bool positive) {
     return v > kStickDeadzone ? 1.0f : 0.0f;
 }
 
+const char* sdl2_controller_type_name(SDL_GameControllerType type) {
+    switch (type) {
+        case SDL_CONTROLLER_TYPE_XBOX360: return "xbox360";
+        case SDL_CONTROLLER_TYPE_XBOXONE: return "xboxone";
+        case SDL_CONTROLLER_TYPE_PS3: return "ps3";
+        case SDL_CONTROLLER_TYPE_PS4: return "ps4";
+        case SDL_CONTROLLER_TYPE_PS5: return "ps5";
+        case SDL_CONTROLLER_TYPE_NINTENDO_SWITCH_PRO: return "switch";
+        case SDL_CONTROLLER_TYPE_NINTENDO_SWITCH_JOYCON_PAIR: return "joycon";
+        default: return "standard";
+    }
+}
+
+void sync_controller_info(Input& input, SDL_GameController* pad) {
+    GamepadState& state = input.gamepad();
+    state = GamepadState{};
+    if (!pad) return;
+    state.connected = true;
+    if (const char* pad_name = SDL_GameControllerName(pad)) state.name = pad_name;
+    state.type = sdl2_controller_type_name(SDL_GameControllerGetType(pad));
+}
+
+bool map_sdl2_button(Uint8 button, GamepadButton* out) {
+    switch (button) {
+        case SDL_CONTROLLER_BUTTON_A: *out = GamepadButton::South; return true;
+        case SDL_CONTROLLER_BUTTON_B: *out = GamepadButton::East; return true;
+        case SDL_CONTROLLER_BUTTON_X: *out = GamepadButton::West; return true;
+        case SDL_CONTROLLER_BUTTON_Y: *out = GamepadButton::North; return true;
+        case SDL_CONTROLLER_BUTTON_LEFTSHOULDER: *out = GamepadButton::LeftShoulder; return true;
+        case SDL_CONTROLLER_BUTTON_RIGHTSHOULDER: *out = GamepadButton::RightShoulder; return true;
+        case SDL_CONTROLLER_BUTTON_START: *out = GamepadButton::Start; return true;
+        case SDL_CONTROLLER_BUTTON_BACK: *out = GamepadButton::Back; return true;
+        case SDL_CONTROLLER_BUTTON_DPAD_UP: *out = GamepadButton::DpadUp; return true;
+        case SDL_CONTROLLER_BUTTON_DPAD_DOWN: *out = GamepadButton::DpadDown; return true;
+        case SDL_CONTROLLER_BUTTON_DPAD_LEFT: *out = GamepadButton::DpadLeft; return true;
+        case SDL_CONTROLLER_BUTTON_DPAD_RIGHT: *out = GamepadButton::DpadRight; return true;
+        default: return false;
+    }
+}
+
 }  // namespace
 
 void Sdl2Platform::handle_event(Input& input, const SDL_Event& event) {
@@ -280,6 +325,10 @@ void Sdl2Platform::handle_event(Input& input, const SDL_Event& event) {
 
         case SDL_KEYDOWN:
         case SDL_KEYUP:
+            if (event.type == SDL_KEYDOWN && !event.key.repeat) {
+                saw_explicit_input_ = true;
+                input.set_active_device(InputDevice::KeyboardMouse);
+            }
             if (event.key.keysym.scancode == SDL_SCANCODE_ESCAPE && event.type == SDL_KEYDOWN) {
                 quit_requested_ = true;
             } else if (!event.key.repeat) {
@@ -299,18 +348,53 @@ void Sdl2Platform::handle_event(Input& input, const SDL_Event& event) {
             }
             break;
         case SDL_CONTROLLERDEVICEADDED:
-            if (SDL_GameControllerOpen(event.cdevice.which)) {
-                std::printf("gamepad added: %s\n", SDL_GameControllerNameForIndex(event.cdevice.which));
+            if (SDL_GameController* pad = SDL_GameControllerOpen(event.cdevice.which)) {
+                controllers_.push_back(pad);
+                std::printf("gamepad added: %s\n", SDL_GameControllerName(pad));
+                if (active_gamepad_id_ < 0) {
+                    active_gamepad_id_ = SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(pad));
+                    sync_controller_info(input, pad);
+                }
+                if (!saw_explicit_input_) input.set_active_device(InputDevice::Gamepad);
             }
             break;
         case SDL_CONTROLLERDEVICEREMOVED:
             if (SDL_GameController* pad = SDL_GameControllerFromInstanceID(event.cdevice.which)) {
+                auto it = std::find(controllers_.begin(), controllers_.end(), pad);
+                if (it != controllers_.end()) controllers_.erase(it);
                 SDL_GameControllerClose(pad);
+                if (event.cdevice.which == active_gamepad_id_) {
+                    if (!controllers_.empty()) {
+                        SDL_GameController* next = controllers_.front();
+                        active_gamepad_id_ = SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(next));
+                        sync_controller_info(input, next);
+                    } else {
+                        active_gamepad_id_ = -1;
+                        input.gamepad() = GamepadState{};
+                        if (input.active_device() == InputDevice::Gamepad) {
+                            input.set_active_device(InputDevice::KeyboardMouse);
+                        }
+                    }
+                }
             }
             break;
         case SDL_CONTROLLERBUTTONDOWN:
         case SDL_CONTROLLERBUTTONUP: {
+            if (event.cbutton.which != active_gamepad_id_) {
+                if (SDL_GameController* pad = SDL_GameControllerFromInstanceID(event.cbutton.which)) {
+                    active_gamepad_id_ = event.cbutton.which;
+                    sync_controller_info(input, pad);
+                }
+            }
             bool down = event.type == SDL_CONTROLLERBUTTONDOWN;
+            GamepadButton gb{};
+            if (map_sdl2_button(event.cbutton.button, &gb)) {
+                input.gamepad().set_button(gb, down);
+            }
+            if (down) {
+                saw_explicit_input_ = true;
+                input.set_active_device(InputDevice::Gamepad);
+            }
             if (event.cbutton.button == SDL_CONTROLLER_BUTTON_BACK && down) {
                 quit_requested_ = true;  // Select quits
             }
@@ -320,13 +404,50 @@ void Sdl2Platform::handle_event(Input& input, const SDL_Event& event) {
             break;
         }
         case SDL_CONTROLLERAXISMOTION: {
-            float value = static_cast<float>(event.caxis.value) / 32767.0f;
-            if (event.caxis.axis == SDL_CONTROLLER_AXIS_LEFTX) {
-                input.set_action_strength("move_left", stick_strength(value, false));
-                input.set_action_strength("move_right", stick_strength(value, true));
-            } else if (event.caxis.axis == SDL_CONTROLLER_AXIS_LEFTY) {
-                input.set_action_strength("move_up", stick_strength(value, false));
-                input.set_action_strength("move_down", stick_strength(value, true));
+            if (event.caxis.which != active_gamepad_id_) {
+                if (SDL_GameController* pad = SDL_GameControllerFromInstanceID(event.caxis.which)) {
+                    active_gamepad_id_ = event.caxis.which;
+                    sync_controller_info(input, pad);
+                }
+            }
+            float value = std::clamp(static_cast<float>(event.caxis.value) / 32767.0f, -1.0f, 1.0f);
+            GamepadState& pad_state = input.gamepad();
+            bool active_motion = false;
+            switch (event.caxis.axis) {
+                case SDL_CONTROLLER_AXIS_LEFTX:
+                    pad_state.left_stick.x = value;
+                    input.set_action_strength("move_left", stick_strength(value, false));
+                    input.set_action_strength("move_right", stick_strength(value, true));
+                    active_motion = std::fabs(value) > kStickDeadzone;
+                    break;
+                case SDL_CONTROLLER_AXIS_LEFTY:
+                    pad_state.left_stick.y = value;
+                    input.set_action_strength("move_up", stick_strength(value, false));
+                    input.set_action_strength("move_down", stick_strength(value, true));
+                    active_motion = std::fabs(value) > kStickDeadzone;
+                    break;
+                case SDL_CONTROLLER_AXIS_RIGHTX:
+                    pad_state.right_stick.x = value;
+                    active_motion = std::fabs(value) > kStickDeadzone;
+                    break;
+                case SDL_CONTROLLER_AXIS_RIGHTY:
+                    pad_state.right_stick.y = value;
+                    active_motion = std::fabs(value) > kStickDeadzone;
+                    break;
+                case SDL_CONTROLLER_AXIS_TRIGGERLEFT:
+                    pad_state.left_trigger = std::max(0.0f, value);
+                    active_motion = pad_state.left_trigger > 0.25f;
+                    break;
+                case SDL_CONTROLLER_AXIS_TRIGGERRIGHT:
+                    pad_state.right_trigger = std::max(0.0f, value);
+                    active_motion = pad_state.right_trigger > 0.25f;
+                    break;
+                default:
+                    break;
+            }
+            if (active_motion) {
+                saw_explicit_input_ = true;
+                input.set_active_device(InputDevice::Gamepad);
             }
             break;
         }

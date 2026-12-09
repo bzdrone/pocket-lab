@@ -1014,6 +1014,68 @@ shape = Circle(12)
     CHECK(near(bot->position.y, 240.0f, 2.0f));
 }
 
+struct HudRecordingCanvas : Canvas {
+    std::vector<std::string> texts;
+
+protected:
+    void backend_fill_rect(Vec2, Vec2, Color) override {}
+    void backend_line(Vec2, Vec2, Color) override {}
+    void backend_fill_convex(const Vec2*, int, Color) override {}
+    void backend_text(Vec2, std::string_view text, Color, int) override {
+        texts.emplace_back(text);
+    }
+};
+
+bool has_text(const std::vector<std::string>& texts, std::string_view target) {
+    return std::find(texts.begin(), texts.end(), target) != texts.end();
+}
+
+void test_hud_device_prompts() {
+    NodeRegistry registry = make_registry();
+    SceneTree tree;
+    Node* root = load_into(tree, registry, R"(
+[scene format=1]
+[node name="Level" type="Level"]
+[node name="Match" type="Match" parent="."]
+[node name="Hud" type="Hud" parent="."]
+hint_action = "debug_collisions"
+hint = "SHAPES"
+)");
+    if (!root) return;
+
+    Match* match = find_match(&tree);
+    CHECK(match != nullptr);
+    if (!match) return;
+    match->win();
+
+    HudRecordingCanvas kb_canvas;
+    tree.input().set_active_device(InputDevice::KeyboardMouse);
+    tree.draw(kb_canvas);
+    CHECK(has_text(kb_canvas.texts, "F1"));
+    CHECK(has_text(kb_canvas.texts, " SHAPES"));
+    CHECK(has_text(kb_canvas.texts, "PRESS "));
+    CHECK(has_text(kb_canvas.texts, "R"));
+    CHECK(has_text(kb_canvas.texts, " TO PLAY AGAIN"));
+
+    HudRecordingCanvas pad_canvas;
+    tree.input().set_active_device(InputDevice::Gamepad);
+    tree.draw(pad_canvas);
+    CHECK(!has_text(pad_canvas.texts, "F1"));
+    CHECK(!has_text(pad_canvas.texts, " SHAPES"));
+    CHECK(has_text(pad_canvas.texts, "PRESS "));
+    CHECK(has_text(pad_canvas.texts, "START"));
+    CHECK(has_text(pad_canvas.texts, " TO PLAY AGAIN"));
+
+    HudRecordingCanvas touch_canvas;
+    tree.input().set_active_device(InputDevice::Touch);
+    tree.draw(touch_canvas);
+    CHECK(!has_text(touch_canvas.texts, "F1"));
+    CHECK(!has_text(touch_canvas.texts, " SHAPES"));
+    CHECK(!has_text(touch_canvas.texts, "PRESS "));
+    CHECK(has_text(touch_canvas.texts, "TAP"));
+    CHECK(has_text(touch_canvas.texts, " TO PLAY AGAIN"));
+}
+
 }  // namespace
 
 int main() {
@@ -1033,6 +1095,7 @@ int main() {
     test_town_sweep_bot_navigates_around_blocks_without_wall_hits();
     test_town_sweep_friendly_bots_do_not_deadlock_head_on();
     test_bot_without_nav_map_drives_direct_to_opponent();
+    test_hud_device_prompts();
 
     if (g_failures > 0) {
         std::printf("%d combat test failure(s)\n", g_failures);

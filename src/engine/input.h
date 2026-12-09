@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -7,6 +8,55 @@
 #include "engine/math.h"
 
 namespace pocket {
+
+enum class InputDevice : uint8_t { KeyboardMouse, Gamepad, Touch, Pen };
+
+enum class GamepadButton : uint8_t {
+    South = 0,
+    East,
+    West,
+    North,
+    LeftShoulder,
+    RightShoulder,
+    Start,
+    Back,
+    DpadUp,
+    DpadDown,
+    DpadLeft,
+    DpadRight,
+    Count,
+};
+
+// Platform-neutral state for the active gamepad, updated by SDL2/SDL3.
+struct GamepadState {
+    bool connected = false;
+    std::string name;
+    std::string type;
+    uint32_t buttons = 0;
+    Vec2 left_stick{};
+    Vec2 right_stick{};
+    real_t left_trigger = 0;
+    real_t right_trigger = 0;
+    // Optional platform-reported labels for [South, East, West, North].
+    std::string face_labels[4];
+
+    bool is_pressed(GamepadButton button) const {
+        const auto idx = static_cast<uint8_t>(button);
+        if (idx >= static_cast<uint8_t>(GamepadButton::Count)) return false;
+        return (buttons & (uint32_t{1} << idx)) != 0;
+    }
+
+    void set_button(GamepadButton button, bool down) {
+        const auto idx = static_cast<uint8_t>(button);
+        if (idx >= static_cast<uint8_t>(GamepadButton::Count)) return;
+        const uint32_t bit = uint32_t{1} << idx;
+        if (down) {
+            buttons |= bit;
+        } else {
+            buttons &= ~bit;
+        }
+    }
+};
 
 enum class PointerKind { None, Mouse, Touch, Pen };
 
@@ -47,7 +97,15 @@ public:
     PointerState& pointer() { return pointer_; }
     const PointerState& pointer() const { return pointer_; }
 
+    InputDevice active_device() const { return active_device_; }
+    void set_active_device(InputDevice device) { active_device_ = device; }
+
+    GamepadState& gamepad() { return gamepad_; }
+    const GamepadState& gamepad() const { return gamepad_; }
+
 private:
+    InputDevice active_device_ = InputDevice::KeyboardMouse;
+    GamepadState gamepad_;
     PointerState pointer_;
     struct Action {
         std::string name;

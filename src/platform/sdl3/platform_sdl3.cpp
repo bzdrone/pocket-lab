@@ -3,6 +3,7 @@
 #include <SDL3/SDL.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <string>
 #include <vector>
@@ -121,6 +122,10 @@ protected:
 Sdl3Platform::Sdl3Platform() = default;
 
 Sdl3Platform::~Sdl3Platform() {
+    for (SDL_Gamepad* pad : gamepads_) {
+        if (pad) SDL_CloseGamepad(pad);
+    }
+    gamepads_.clear();
     canvas_.reset();
     if (renderer_) SDL_DestroyRenderer(renderer_);
     if (window_) SDL_DestroyWindow(window_);
@@ -204,6 +209,58 @@ float stick_strength(float value, bool positive) {
     return v > kStickDeadzone ? 1.0f : 0.0f;
 }
 
+const char* sdl3_button_label_name(SDL_GamepadButtonLabel label) {
+    switch (label) {
+        case SDL_GAMEPAD_BUTTON_LABEL_A: return "A";
+        case SDL_GAMEPAD_BUTTON_LABEL_B: return "B";
+        case SDL_GAMEPAD_BUTTON_LABEL_X: return "X";
+        case SDL_GAMEPAD_BUTTON_LABEL_Y: return "Y";
+        case SDL_GAMEPAD_BUTTON_LABEL_CROSS: return "CROSS";
+        case SDL_GAMEPAD_BUTTON_LABEL_CIRCLE: return "CIRCLE";
+        case SDL_GAMEPAD_BUTTON_LABEL_SQUARE: return "SQUARE";
+        case SDL_GAMEPAD_BUTTON_LABEL_TRIANGLE: return "TRIANGLE";
+        default: return "";
+    }
+}
+
+void sync_gamepad_info(Input& input, SDL_Gamepad* pad) {
+    GamepadState& state = input.gamepad();
+    state = GamepadState{};
+    if (!pad) return;
+    state.connected = true;
+    if (const char* pad_name = SDL_GetGamepadName(pad)) state.name = pad_name;
+    if (const char* pad_type = SDL_GetGamepadStringForType(SDL_GetGamepadType(pad))) {
+        state.type = pad_type;
+    }
+    constexpr SDL_GamepadButton kFaceButtons[4] = {
+        SDL_GAMEPAD_BUTTON_SOUTH,
+        SDL_GAMEPAD_BUTTON_EAST,
+        SDL_GAMEPAD_BUTTON_WEST,
+        SDL_GAMEPAD_BUTTON_NORTH,
+    };
+    for (int i = 0; i < 4; ++i) {
+        state.face_labels[i] = sdl3_button_label_name(SDL_GetGamepadButtonLabel(pad, kFaceButtons[i]));
+    }
+}
+
+bool map_sdl3_button(Uint8 button, GamepadButton* out) {
+    switch (button) {
+        case SDL_GAMEPAD_BUTTON_SOUTH: *out = GamepadButton::South; return true;
+        case SDL_GAMEPAD_BUTTON_EAST: *out = GamepadButton::East; return true;
+        case SDL_GAMEPAD_BUTTON_WEST: *out = GamepadButton::West; return true;
+        case SDL_GAMEPAD_BUTTON_NORTH: *out = GamepadButton::North; return true;
+        case SDL_GAMEPAD_BUTTON_LEFT_SHOULDER: *out = GamepadButton::LeftShoulder; return true;
+        case SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER: *out = GamepadButton::RightShoulder; return true;
+        case SDL_GAMEPAD_BUTTON_START: *out = GamepadButton::Start; return true;
+        case SDL_GAMEPAD_BUTTON_BACK: *out = GamepadButton::Back; return true;
+        case SDL_GAMEPAD_BUTTON_DPAD_UP: *out = GamepadButton::DpadUp; return true;
+        case SDL_GAMEPAD_BUTTON_DPAD_DOWN: *out = GamepadButton::DpadDown; return true;
+        case SDL_GAMEPAD_BUTTON_DPAD_LEFT: *out = GamepadButton::DpadLeft; return true;
+        case SDL_GAMEPAD_BUTTON_DPAD_RIGHT: *out = GamepadButton::DpadRight; return true;
+        default: return false;
+    }
+}
+
 }  // namespace
 
 void Sdl3Platform::handle_event(Input& input, SDL_Event& event) {
@@ -218,6 +275,10 @@ void Sdl3Platform::handle_event(Input& input, SDL_Event& event) {
 
         case SDL_EVENT_KEY_DOWN:
         case SDL_EVENT_KEY_UP:
+            if (event.key.down && !event.key.repeat) {
+                saw_explicit_input_ = true;
+                input.set_active_device(InputDevice::KeyboardMouse);
+            }
             if (event.key.scancode == SDL_SCANCODE_ESCAPE && event.key.down) {
                 quit_requested_ = true;
             } else if (!event.key.repeat) {
@@ -230,14 +291,51 @@ void Sdl3Platform::handle_event(Input& input, SDL_Event& event) {
             break;
 
         case SDL_EVENT_GAMEPAD_ADDED:
-            SDL_OpenGamepad(event.gdevice.which);
-            std::printf("gamepad added: %s\n", SDL_GetGamepadNameForID(event.gdevice.which));
+            if (SDL_Gamepad* pad = SDL_OpenGamepad(event.gdevice.which)) {
+                gamepads_.push_back(pad);
+                std::printf("gamepad added: %s\n", SDL_GetGamepadName(pad));
+                if (active_gamepad_id_ == 0) {
+                    active_gamepad_id_ = SDL_GetGamepadID(pad);
+                    sync_gamepad_info(input, pad);
+                }
+                if (!saw_explicit_input_) input.set_active_device(InputDevice::Gamepad);
+            }
             break;
         case SDL_EVENT_GAMEPAD_REMOVED:
-            if (SDL_Gamepad* pad = SDL_GetGamepadFromID(event.gdevice.which)) SDL_CloseGamepad(pad);
+            if (SDL_Gamepad* pad = SDL_GetGamepadFromID(event.gdevice.which)) {
+                auto it = std::find(gamepads_.begin(), gamepads_.end(), pad);
+                if (it != gamepads_.end()) gamepads_.erase(it);
+                SDL_CloseGamepad(pad);
+                if (event.gdevice.which == active_gamepad_id_) {
+                    if (!gamepads_.empty()) {
+                        active_gamepad_id_ = SDL_GetGamepadID(gamepads_.front());
+                        sync_gamepad_info(input, gamepads_.front());
+                    } else {
+                        active_gamepad_id_ = 0;
+                        input.gamepad() = GamepadState{};
+                        if (input.active_device() == InputDevice::Gamepad) {
+                            input.set_active_device(InputDevice::KeyboardMouse);
+                        }
+                    }
+                }
+            }
             break;
         case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
-        case SDL_EVENT_GAMEPAD_BUTTON_UP:
+        case SDL_EVENT_GAMEPAD_BUTTON_UP: {
+            if (event.gbutton.which != active_gamepad_id_) {
+                if (SDL_Gamepad* pad = SDL_GetGamepadFromID(event.gbutton.which)) {
+                    active_gamepad_id_ = event.gbutton.which;
+                    sync_gamepad_info(input, pad);
+                }
+            }
+            GamepadButton gb{};
+            if (map_sdl3_button(event.gbutton.button, &gb)) {
+                input.gamepad().set_button(gb, event.gbutton.down);
+            }
+            if (event.gbutton.down) {
+                saw_explicit_input_ = true;
+                input.set_active_device(InputDevice::Gamepad);
+            }
             if (event.gbutton.button == SDL_GAMEPAD_BUTTON_BACK && event.gbutton.down) {
                 quit_requested_ = true;  // Select quits
             }
@@ -247,17 +345,55 @@ void Sdl3Platform::handle_event(Input& input, SDL_Event& event) {
                 }
             }
             break;
-        case SDL_EVENT_GAMEPAD_AXIS_MOTION:
-            if (event.gaxis.axis == SDL_GAMEPAD_AXIS_LEFTX) {
-                float x = static_cast<float>(event.gaxis.value) / 32767.0f;
-                input.set_action_strength("move_left", stick_strength(x, false));
-                input.set_action_strength("move_right", stick_strength(x, true));
-            } else if (event.gaxis.axis == SDL_GAMEPAD_AXIS_LEFTY) {
-                float y = static_cast<float>(event.gaxis.value) / 32767.0f;
-                input.set_action_strength("move_up", stick_strength(y, false));
-                input.set_action_strength("move_down", stick_strength(y, true));
+        }
+        case SDL_EVENT_GAMEPAD_AXIS_MOTION: {
+            if (event.gaxis.which != active_gamepad_id_) {
+                if (SDL_Gamepad* pad = SDL_GetGamepadFromID(event.gaxis.which)) {
+                    active_gamepad_id_ = event.gaxis.which;
+                    sync_gamepad_info(input, pad);
+                }
+            }
+            float v = std::clamp(static_cast<float>(event.gaxis.value) / 32767.0f, -1.0f, 1.0f);
+            GamepadState& pad_state = input.gamepad();
+            bool active_motion = false;
+            switch (event.gaxis.axis) {
+                case SDL_GAMEPAD_AXIS_LEFTX:
+                    pad_state.left_stick.x = v;
+                    input.set_action_strength("move_left", stick_strength(v, false));
+                    input.set_action_strength("move_right", stick_strength(v, true));
+                    active_motion = std::fabs(v) > kStickDeadzone;
+                    break;
+                case SDL_GAMEPAD_AXIS_LEFTY:
+                    pad_state.left_stick.y = v;
+                    input.set_action_strength("move_up", stick_strength(v, false));
+                    input.set_action_strength("move_down", stick_strength(v, true));
+                    active_motion = std::fabs(v) > kStickDeadzone;
+                    break;
+                case SDL_GAMEPAD_AXIS_RIGHTX:
+                    pad_state.right_stick.x = v;
+                    active_motion = std::fabs(v) > kStickDeadzone;
+                    break;
+                case SDL_GAMEPAD_AXIS_RIGHTY:
+                    pad_state.right_stick.y = v;
+                    active_motion = std::fabs(v) > kStickDeadzone;
+                    break;
+                case SDL_GAMEPAD_AXIS_LEFT_TRIGGER:
+                    pad_state.left_trigger = std::max(0.0f, v);
+                    active_motion = pad_state.left_trigger > 0.25f;
+                    break;
+                case SDL_GAMEPAD_AXIS_RIGHT_TRIGGER:
+                    pad_state.right_trigger = std::max(0.0f, v);
+                    active_motion = pad_state.right_trigger > 0.25f;
+                    break;
+                default:
+                    break;
+            }
+            if (active_motion) {
+                saw_explicit_input_ = true;
+                input.set_active_device(InputDevice::Gamepad);
             }
             break;
+        }
 
         case SDL_EVENT_MOUSE_MOTION:
             ++mouse_events_;
@@ -268,6 +404,10 @@ void Sdl3Platform::handle_event(Input& input, SDL_Event& event) {
         case SDL_EVENT_MOUSE_BUTTON_DOWN:
         case SDL_EVENT_MOUSE_BUTTON_UP:
             ++mouse_events_;
+            if (event.button.down) {
+                saw_explicit_input_ = true;
+                input.set_active_device(InputDevice::KeyboardMouse);
+            }
             if (event.button.button != SDL_BUTTON_LEFT) break;
             p = PointerState{};
             p.kind = PointerKind::Mouse;
@@ -278,6 +418,8 @@ void Sdl3Platform::handle_event(Input& input, SDL_Event& event) {
 
         case SDL_EVENT_FINGER_DOWN:
             ++touch_events_;
+            saw_explicit_input_ = true;
+            input.set_active_device(InputDevice::Touch);
             if (active_finger_ != 0) break;  // only the first finger drives the pointer
             active_finger_ = event.tfinger.fingerID;
             p = PointerState{};
@@ -305,6 +447,8 @@ void Sdl3Platform::handle_event(Input& input, SDL_Event& event) {
 
         case SDL_EVENT_PEN_PROXIMITY_IN:
             ++pen_events_;
+            saw_explicit_input_ = true;
+            input.set_active_device(InputDevice::Pen);
             p = PointerState{};
             p.kind = PointerKind::Pen;
             break;
@@ -316,6 +460,10 @@ void Sdl3Platform::handle_event(Input& input, SDL_Event& event) {
         case SDL_EVENT_PEN_DOWN:
         case SDL_EVENT_PEN_UP:
             ++pen_events_;
+            if (event.ptouch.down) {
+                saw_explicit_input_ = true;
+                input.set_active_device(InputDevice::Pen);
+            }
             p.kind = PointerKind::Pen;
             p.down = event.ptouch.down;
             p.eraser = event.ptouch.eraser;

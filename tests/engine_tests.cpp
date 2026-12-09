@@ -10,6 +10,7 @@
 
 #include "engine/camera_2d.h"
 #include "engine/canvas.h"
+#include "engine/input_prompts.h"
 #include "engine/node2d.h"
 #include "engine/physics/area_2d.h"
 #include "engine/physics/character_body_2d.h"
@@ -746,6 +747,80 @@ void test_headless_run() {
     CHECK(tree.input().is_action_pressed("jump"));
 }
 
+struct PromptCallLogCanvas : Canvas {
+    int rects = 0;
+    int lines = 0;
+    int polygons = 0;
+    std::vector<std::string> texts;
+
+protected:
+    void backend_fill_rect(Vec2, Vec2, Color) override { ++rects; }
+    void backend_line(Vec2, Vec2, Color) override { ++lines; }
+    void backend_fill_convex(const Vec2*, int, Color) override { ++polygons; }
+    void backend_text(Vec2, std::string_view text, Color, int) override {
+        texts.emplace_back(text);
+    }
+};
+
+void test_input_device_and_gamepad() {
+    Input in;
+    CHECK(in.active_device() == InputDevice::KeyboardMouse);
+    in.set_active_device(InputDevice::Gamepad);
+    CHECK(in.active_device() == InputDevice::Gamepad);
+
+    GamepadState& pad = in.gamepad();
+    CHECK(!pad.connected);
+    pad.connected = true;
+    pad.set_button(GamepadButton::South, true);
+    pad.set_button(GamepadButton::LeftShoulder, true);
+    CHECK(pad.is_pressed(GamepadButton::South));
+    CHECK(pad.is_pressed(GamepadButton::LeftShoulder));
+    CHECK(!pad.is_pressed(GamepadButton::East));
+    CHECK(gamepad_face_mask(pad) == kFaceSouth);
+
+    pad.set_button(GamepadButton::South, false);
+    pad.set_button(GamepadButton::East, true);
+    CHECK(!pad.is_pressed(GamepadButton::South));
+    CHECK(gamepad_face_mask(pad) == kFaceEast);
+}
+
+void test_input_prompts() {
+    const PromptGlyph kb_restart = prompt_for_action("restart", InputDevice::KeyboardMouse);
+    CHECK(kb_restart.kind == PromptGlyphKind::Text && std::string_view(kb_restart.text) == "R");
+
+    const PromptGlyph pad_restart = prompt_for_action("restart", InputDevice::Gamepad);
+    CHECK(pad_restart.kind == PromptGlyphKind::Badge &&
+          std::string_view(pad_restart.text) == "START");
+
+    const PromptGlyph touch_restart = prompt_for_action("restart", InputDevice::Touch);
+    CHECK(touch_restart.kind == PromptGlyphKind::Text &&
+          std::string_view(touch_restart.text) == "TAP");
+
+    const PromptGlyph pad_fire = prompt_for_action("fire", InputDevice::Gamepad);
+    CHECK(pad_fire.kind == PromptGlyphKind::FaceDiamond && pad_fire.face_mask == kFaceSouth);
+
+    CHECK(prompt_for_action("debug_collisions", InputDevice::KeyboardMouse).kind ==
+          PromptGlyphKind::Text);
+    CHECK(prompt_for_action("debug_collisions", InputDevice::Gamepad).kind ==
+          PromptGlyphKind::None);
+    CHECK(prompt_for_action("debug_collisions", InputDevice::Touch).kind == PromptGlyphKind::None);
+    CHECK(prompt_for_action("left_bumper", InputDevice::Gamepad).kind == PromptGlyphKind::Badge);
+    CHECK(prompt_for_action("right_bumper", InputDevice::KeyboardMouse).kind ==
+          PromptGlyphKind::None);
+
+    PromptCallLogCanvas canvas;
+    draw_prompt_line(canvas, {10, 20}, "PRESS ", pad_restart, " TO PLAY AGAIN", 2, Color{},
+                     Color{});
+    CHECK(canvas.rects >= 1 && canvas.lines >= 4);
+    CHECK((canvas.texts == std::vector<std::string>{"PRESS ", "START", " TO PLAY AGAIN"}));
+
+    PromptCallLogCanvas diamond_canvas;
+    draw_prompt_glyph(diamond_canvas, {10, 20}, pad_fire, 2, Color{}, Color{});
+    // 1 active dot (fill_circle -> fill_convex) + 3 inactive dots (3 fill_circle + stroke_circle lines)
+    CHECK(diamond_canvas.polygons == 4);
+    CHECK(diamond_canvas.lines > 0);
+}
+
 }  // namespace
 
 int main() {
@@ -756,6 +831,8 @@ int main() {
     test_signals();
     test_fixed_tick();
     test_input();
+    test_input_device_and_gamepad();
+    test_input_prompts();
     test_node2d_transforms();
     test_headless_run();
     test_shape_overlaps();

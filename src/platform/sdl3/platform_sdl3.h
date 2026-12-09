@@ -3,11 +3,13 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <vector>
 
 #include "engine/platform.h"
 
 struct SDL_Window;
 struct SDL_Renderer;
+struct SDL_Gamepad;
 union SDL_Event;
 
 namespace pocket {
@@ -59,6 +61,10 @@ private:
     uint32_t pen_events_ = 0;
     uint32_t touch_events_ = 0;
     uint32_t mouse_events_ = 0;
+
+    std::vector<SDL_Gamepad*> gamepads_;
+    uint32_t active_gamepad_id_ = 0;
+    bool saw_explicit_input_ = false;
 };
 
 }  // namespace pocket

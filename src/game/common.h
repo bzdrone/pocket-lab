@@ -245,7 +245,7 @@ private:
 };
 
 // Score, lives, health, waves, the banner and a key hint, from whichever
-// feature nodes the scene has. Put it under a CanvasLayer. Properties: hint.
+// feature nodes the scene has. Put it under a CanvasLayer. Properties: hint, hint_action.
 class Hud : public Node {
 public:
     Hud() : Node("Hud") {}
@@ -256,6 +256,7 @@ protected:
 
 private:
     std::string hint_;
+    std::string hint_action_;
 };
 
 // F1 toggles the collision-shape view in every scene.

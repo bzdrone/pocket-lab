@@ -3,11 +3,13 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <vector>
 
 #include "engine/platform.h"
 
 struct SDL_Window;
 struct SDL_Renderer;
+struct _SDL_GameController;
 union SDL_Event;
 
 namespace pocket {
@@ -52,6 +54,10 @@ private:
     uint64_t frames_drawn_ = 0;
     std::string screenshot_path_;
     uint64_t screenshot_frame_ = 0;
+
+    std::vector<_SDL_GameController*> controllers_;
+    int32_t active_gamepad_id_ = -1;
+    bool saw_explicit_input_ = false;
 };
 
 }  // namespace pocket

@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdio>
 
+#include "engine/input_prompts.h"
 #include "engine/scene_tree.h"
 #include "engine/scene_file.h"
 #include "engine/value.h"
@@ -240,11 +241,13 @@ void TouchControls::_draw(Canvas& canvas) {
 
 bool Hud::_set(std::string_view key, const Value& value) {
     if (key == "hint") return value.get(&hint_);
+    if (key == "hint_action") return value.get(&hint_action_);
     return Node::_set(key, value);
 }
 
 void Hud::_draw(Canvas& canvas) {
     SceneTree* tree = get_tree();
+    const InputDevice device = tree->input().active_device();
     const Match* match = find_match(tree);
     const Score* score = find_score(tree);
     const Lives* lives = find_lives(tree);
@@ -266,7 +269,12 @@ void Hud::_draw(Canvas& canvas) {
             char total[32];
             std::snprintf(total, sizeof total, "SCORE %d", points);
             centred(total, screen.y / 2 + 2, 2, Color{220, 230, 240, 255});
-            centred("R OR TAP TO PLAY AGAIN", screen.y / 2 + 22, 2, Color{150, 160, 180, 255});
+            const PromptGlyph restart = prompt_for_action("restart", device);
+            const std::string_view prefix =
+                (device == InputDevice::Touch || device == InputDevice::Pen) ? "" : "PRESS ";
+            draw_prompt_line_centered(canvas, width, screen.y / 2 + 22, prefix, restart,
+                                      " TO PLAY AGAIN", 2, Color{150, 160, 180, 255},
+                                      Color{255, 230, 150, 255});
         }
     }
     canvas.fill_rect({0, 0}, {width, 24}, Color{10, 12, 20, 160});
@@ -295,8 +303,18 @@ void Hud::_draw(Canvas& canvas) {
         canvas.fill_rect({340, 7}, {140, 10}, Color{40, 44, 56, 255});
         canvas.fill_rect({340, 7}, {140 * fraction, 10}, fill);
     }
-    canvas.draw_text({width - 8 - 8 * static_cast<real_t>(hint_.size()), 8}, hint_,
-                     Color{130, 140, 160, 255});
+    if (!hint_action_.empty()) {
+        const PromptGlyph glyph = prompt_for_action(hint_action_, device);
+        if (glyph.kind != PromptGlyphKind::None) {
+            const std::string suffix = hint_.empty() ? std::string() : (" " + hint_);
+            const real_t hint_w = measure_prompt_line("", glyph, suffix, 1);
+            draw_prompt_line(canvas, {width - 8 - hint_w, 8}, "", glyph, suffix, 1,
+                             Color{130, 140, 160, 255}, Color{220, 230, 240, 255});
+        }
+    } else if (!hint_.empty()) {
+        canvas.draw_text({width - 8 - 8 * static_cast<real_t>(hint_.size()), 8}, hint_,
+                         Color{130, 140, 160, 255});
+    }
 }
 
 void DebugToggles::_physics_process(double delta) {

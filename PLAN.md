@@ -64,6 +64,17 @@ is; history belongs in Git.
 - **No deterministic simulation for now** (decided 2026-11-30). Build
   the game layer first; determinism, snapshots, traces and replay come
   later with the netcode work.
+- **Device-aware input prompts** (decided 2026-12-08): `Input` tracks the
+  active `InputDevice` (`KeyboardMouse`, `Gamepad`, `Touch`, `Pen`) and a
+  platform-neutral `GamepadState` populated by both SDL3 and SDL2.
+  Game-facing prompts (`src/engine/input_prompts.*`, used by `Hud`) swap
+  automatically for the active device: gamepad face prompts draw a
+  4-button diamond with the active direction filled, bumpers/system
+  buttons (`L`, `R`, `START`) draw boxed badges, and keyboard-only hints
+  such as `F1 SHAPES` (`hint_action = "debug_collisions"`) hide when not
+  using a keyboard. `scenes/input.scene` shows connected controller
+  identity, SDL3 button labels, and live diamond/bumper/trigger/stick
+  readouts alongside pen and touch.
 
 ## Open
 

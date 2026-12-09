@@ -380,4 +380,5 @@ delay = 4.0
 [node name="HudLayer" type="CanvasLayer" parent="."]
 
 [node name="Hud" type="Hud" parent="HudLayer"]
-hint = "F1 SHAPES"
+hint_action = "debug_collisions"
+hint = "SHAPES"
