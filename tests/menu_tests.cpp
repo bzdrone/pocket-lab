@@ -1,0 +1,382 @@
+// Menu navigation, Quit entry, and BackNavigator tests.
+
+#include <cstdio>
+#include <fstream>
+#include <string>
+
+#include "engine/node2d.h"
+#include "engine/physics/character_body_2d.h"
+#include "engine/scene_file.h"
+#include "engine/scene_tree.h"
+#include "game/common.h"
+#include "game/scenes.h"
+
+using namespace pocket;
+
+namespace {
+
+int g_failures = 0;
+
+#define CHECK(cond)                                                          \
+    do {                                                                     \
+        if (!(cond)) {                                                       \
+            std::printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond);      \
+            ++g_failures;                                                    \
+        }                                                                    \
+    } while (0)
+
+NodeRegistry make_registry() {
+    NodeRegistry registry;
+    register_engine_types(registry);
+    register_common_types(registry);
+    register_side_types(registry);
+    register_input_types(registry);
+    register_menu_types(registry);
+    return registry;
+}
+
+void tap(SceneTree& tree, const char* action) {
+    tree.input().press(action);
+    tree.advance(tree.get_physics_delta());
+    tree.input().release(action);
+    tree.advance(tree.get_physics_delta());
+}
+
+void test_menu_wrap_and_quit_entry() {
+    const NodeRegistry reg = make_registry();
+    SceneTree tree;
+    tree.registry = &reg;
+    tree.res_root = ".";
+    add_back_navigator(tree.get_root(), true);
+
+    SceneError err;
+    CHECK(tree.change_scene_now("res://scenes/menu.scene", &err));
+    CHECK(tree.get_nodes_in_group("menu_entries").size() == 5);
+    CHECK(!tree.is_quitting());
+
+    // Wrapping up from item 0 (Time to Spare) lands on item 4 (Quit); confirming quits.
+    tap(tree, "move_up");
+    CHECK(!tree.is_quitting());
+    tap(tree, "fire");
+    CHECK(tree.is_quitting());
+}
+
+void test_menu_launch_and_back_navigation() {
+    const NodeRegistry reg = make_registry();
+    const char* dummy_scene = "scenes/_menu_test_dummy.scene";
+    {
+        std::ofstream out("scenes/_menu_test_dummy.scene");
+        out << "[scene format=1]\n[node name=\"Dummy\" type=\"Level\"]\n";
+    }
+    const char* test_menu = "scenes/_menu_test.scene";
+    {
+        std::ofstream out(test_menu);
+        out << "[scene format=1]\n"
+            << "[node name=\"Menu\" type=\"LabMenu\"]\n"
+            << "[node name=\"First\" type=\"MenuEntry\" parent=\".\"]\n"
+            << "title = \"FIRST\"\n"
+            << "scene = \"res://scenes/_menu_test_dummy.scene\"\n"
+            << "[node name=\"Quit\" type=\"MenuEntry\" parent=\".\"]\n"
+            << "title = \"QUIT\"\n"
+            << "quit = true\n";
+    }
+
+    // 1. Launched from menu: confirm launches dummy, "back" returns to menu, second "back" quits.
+    {
+        SceneTree tree;
+        tree.registry = &reg;
+        tree.res_root = ".";
+        add_back_navigator(tree.get_root(), true);
+        SceneError err;
+        CHECK(tree.change_scene_now(test_menu, &err));
+        CHECK(!tree.get_nodes_in_group("lab_menu").empty());
+
+        tap(tree, "restart");  // Enter / Start confirms selection 0
+        CHECK(tree.get_nodes_in_group("lab_menu").empty());
+        CHECK(!tree.is_quitting());
+
+        tap(tree, "back");
+        CHECK(!tree.get_nodes_in_group("lab_menu").empty());
+        CHECK(!tree.is_quitting());
+
+        tap(tree, "back");
+        CHECK(tree.is_quitting());
+    }
+
+    // 2. Launched directly (--scene dummy): "back" quits right away.
+    {
+        SceneTree tree;
+        tree.registry = &reg;
+        tree.res_root = ".";
+        add_back_navigator(tree.get_root(), false);
+        SceneError err;
+        CHECK(tree.change_scene_now(dummy_scene, &err));
+        tap(tree, "back");
+        CHECK(tree.is_quitting());
+    }
+
+    std::remove(dummy_scene);
+    std::remove(test_menu);
+}
+
+void click_at(SceneTree& tree, Vec2 pos) {
+    PointerState& p = tree.input().pointer();
+    p.kind = PointerKind::Mouse;
+    p.position = pos;
+    p.down = true;
+    p.pressure = 1.0f;
+    tree.advance(tree.get_physics_delta());
+    p.down = false;
+    p.pressure = 0.0f;
+    tree.advance(tree.get_physics_delta());
+}
+
+void test_input_scene_exit() {
+    const NodeRegistry reg = make_registry();
+
+    // 1. Launched from menu: Back action and on-screen MENU button both return to menu.
+    {
+        SceneTree tree;
+        tree.registry = &reg;
+        tree.res_root = ".";
+        add_back_navigator(tree.get_root(), true);
+
+        SceneError err;
+        CHECK(tree.change_scene_now("res://scenes/menu.scene", &err));
+        // Item 3 is "Input Test".
+        tap(tree, "move_down");
+        tap(tree, "move_down");
+        tap(tree, "move_down");
+        tap(tree, "fire");
+        CHECK(tree.get_nodes_in_group("lab_menu").empty());
+        CHECK(back_returns_to_menu(&tree));
+        CHECK(!tree.is_quitting());
+
+        tap(tree, "back");
+        CHECK(!tree.get_nodes_in_group("lab_menu").empty());
+        CHECK(!tree.is_quitting());
+
+        // Re-enter Input Test and exit via the on-screen MENU button.
+        tap(tree, "move_down");
+        tap(tree, "move_down");
+        tap(tree, "move_down");
+        tap(tree, "fire");
+        CHECK(tree.get_nodes_in_group("lab_menu").empty());
+        CHECK(back_returns_to_menu(&tree));
+
+        click_at(tree, {650.0f, 46.0f});
+        CHECK(!tree.get_nodes_in_group("lab_menu").empty());
+        CHECK(!tree.is_quitting());
+    }
+
+    // 2. Launched standalone: on-screen QUIT button quits.
+    {
+        SceneTree tree;
+        tree.registry = &reg;
+        tree.res_root = ".";
+        add_back_navigator(tree.get_root(), false);
+
+        SceneError err;
+        CHECK(tree.change_scene_now("res://scenes/input.scene", &err));
+        CHECK(!back_returns_to_menu(&tree));
+        CHECK(!tree.is_quitting());
+
+        click_at(tree, {650.0f, 46.0f});
+        CHECK(tree.is_quitting());
+    }
+}
+
+void test_side_yard_win_condition() {
+    const NodeRegistry reg = make_registry();
+    SceneTree tree;
+    tree.registry = &reg;
+    tree.res_root = ".";
+
+    SceneError err;
+    CHECK(tree.change_scene_now("res://scenes/side.scene", &err));
+    tree.advance(tree.get_physics_delta());
+
+    const auto players = tree.get_nodes_in_group("players");
+    CHECK(players.size() == 1);
+    Node2D* player = players.empty() ? nullptr : players.front()->as_node2d();
+    Match* match = find_match(&tree);
+    Score* score = find_score(&tree);
+    Node* current_scene = tree.get_current_scene();
+    Node2D* patroller = (current_scene && current_scene->get_node("Patroller"))
+                            ? current_scene->get_node("Patroller")->as_node2d()
+                            : nullptr;
+    CHECK(player != nullptr);
+    CHECK(match != nullptr);
+    CHECK(score != nullptr);
+    CHECK(patroller != nullptr);
+    if (!player || !match || !score || !patroller) return;
+
+    // Regular Pickup1 (+10) keeps the match going.
+    player->position = {360.0f, 310.0f};
+    tree.advance(tree.get_physics_delta());
+    tree.advance(tree.get_physics_delta());
+    CHECK(score->score == 10);
+    CHECK(match->phase == Match::Phase::Playing);
+
+    // LeafPile behind the fence (+50) wins the yard and freezes the patroller.
+    player->position = {1320.0f, 380.0f};
+    tree.advance(tree.get_physics_delta());
+    tree.advance(tree.get_physics_delta());
+    CHECK(score->score == 60);
+    CHECK(match->phase == Match::Phase::Won);
+    CHECK(match->banner() == "YARD CLEAR");
+
+    const Vec2 frozen_pos = patroller->position;
+    for (int i = 0; i < 30; ++i) {
+        tree.advance(tree.get_physics_delta());
+    }
+    CHECK(patroller->position.x == frozen_pos.x);
+    CHECK(patroller->position.y == frozen_pos.y);
+}
+
+void test_side_yard_pause_menu() {
+    const NodeRegistry reg = make_registry();
+
+    // 1. Launched from menu -> Side Yard (entry index 2): pause, resume, restart, main menu.
+    {
+        SceneTree tree;
+        tree.registry = &reg;
+        tree.res_root = ".";
+        add_back_navigator(tree.get_root(), true);
+
+        SceneError err;
+        CHECK(tree.change_scene_now("res://scenes/menu.scene", &err));
+        tap(tree, "move_down");
+        tap(tree, "move_down");
+        tap(tree, "fire");
+        CHECK(tree.get_nodes_in_group("lab_menu").empty());
+        CHECK(!tree.get_nodes_in_group("pause_menu").empty());
+
+        // Let the runner settle onto the ground first.
+        for (int i = 0; i < 30; ++i) {
+            tree.advance(tree.get_physics_delta());
+        }
+        auto find_player = [&]() -> CharacterBody2D* {
+            const auto players = tree.get_nodes_in_group("players");
+            return players.empty() ? nullptr : static_cast<CharacterBody2D*>(players.front());
+        };
+        CharacterBody2D* player = find_player();
+        Node* scene = tree.get_current_scene();
+        Node2D* patroller = (scene && scene->get_node("Patroller"))
+                                ? scene->get_node("Patroller")->as_node2d()
+                                : nullptr;
+        CHECK(player != nullptr && patroller != nullptr);
+        if (!player || !patroller) return;
+        CHECK(player->velocity.y == 0.0f);
+
+        // Open pause with "pause" and confirm simulation stays frozen across ticks.
+        tap(tree, "pause");
+        CHECK(tree.paused);
+        CHECK(!tree.is_quitting());
+        CHECK(tree.get_nodes_in_group("lab_menu").empty());
+        const Vec2 paused_player_pos = player->position;
+        const Vec2 paused_patroller_pos = patroller->position;
+        for (int i = 0; i < 20; ++i) {
+            tree.advance(tree.get_physics_delta());
+        }
+        CHECK(player->position.x == paused_player_pos.x && player->position.y == paused_player_pos.y);
+        CHECK(patroller->position.x == paused_patroller_pos.x &&
+              patroller->position.y == paused_patroller_pos.y);
+
+        // Pressing "back" while paused resumes instead of leaving for the menu.
+        tap(tree, "back");
+        CHECK(!tree.paused);
+        CHECK(tree.get_nodes_in_group("lab_menu").empty());
+
+        // Opening pause via "back", then confirming RESUME with fire + jump held
+        // must not trigger a jump on the resume tick.
+        tap(tree, "back");
+        CHECK(tree.paused);
+        tree.input().press("fire");
+        tree.input().press("jump");
+        tree.advance(tree.get_physics_delta());
+        CHECK(!tree.paused);
+        CHECK(player->velocity.y == 0.0f);
+        CHECK(player->position.y == paused_player_pos.y);
+        tree.input().release("fire");
+        tree.input().release("jump");
+        tree.advance(tree.get_physics_delta());
+
+        // Collect Pickup1 (+10), then choose RESTART (row 1).
+        player->position = {360.0f, 310.0f};
+        tree.advance(tree.get_physics_delta());
+        tree.advance(tree.get_physics_delta());
+        CHECK(find_score(&tree) && find_score(&tree)->score == 10);
+
+        tap(tree, "pause");
+        CHECK(tree.paused);
+        tap(tree, "move_down");
+        tap(tree, "fire");
+        CHECK(!tree.paused);
+        CHECK(find_score(&tree) && find_score(&tree)->score == 0);
+
+        // Choose MAIN MENU (row 2) to return to menu.scene.
+        tap(tree, "pause");
+        CHECK(tree.paused);
+        tap(tree, "move_down");
+        tap(tree, "move_down");
+        tap(tree, "fire");
+        CHECK(!tree.paused);
+        CHECK(!tree.get_nodes_in_group("lab_menu").empty());
+        CHECK(!tree.is_quitting());
+    }
+
+    // 2. Launched standalone: 3 options (click row 2 QUIT quits); after winning, "back" quits directly.
+    {
+        SceneTree tree;
+        tree.registry = &reg;
+        tree.res_root = ".";
+        add_back_navigator(tree.get_root(), false);
+
+        SceneError err;
+        CHECK(tree.change_scene_now("res://scenes/side.scene", &err));
+        tree.advance(tree.get_physics_delta());
+        tap(tree, "pause");
+        CHECK(tree.paused);
+        click_at(tree, {360.0f, 296.0f});
+        CHECK(!tree.paused);
+        CHECK(tree.is_quitting());
+    }
+    {
+        SceneTree tree;
+        tree.registry = &reg;
+        tree.res_root = ".";
+        add_back_navigator(tree.get_root(), false);
+
+        SceneError err;
+        CHECK(tree.change_scene_now("res://scenes/side.scene", &err));
+        tree.advance(tree.get_physics_delta());
+        const auto players = tree.get_nodes_in_group("players");
+        CHECK(!players.empty());
+        if (!players.empty()) {
+            players.front()->as_node2d()->position = {1320.0f, 380.0f};
+            tree.advance(tree.get_physics_delta());
+            tree.advance(tree.get_physics_delta());
+        }
+        CHECK(find_match(&tree) && find_match(&tree)->phase == Match::Phase::Won);
+        tap(tree, "back");
+        CHECK(!tree.paused);
+        CHECK(tree.is_quitting());
+    }
+}
+
+}  // namespace
+
+int main() {
+    test_menu_wrap_and_quit_entry();
+    test_menu_launch_and_back_navigation();
+    test_input_scene_exit();
+    test_side_yard_win_condition();
+    test_side_yard_pause_menu();
+    if (g_failures > 0) {
+        std::printf("%d failures\n", g_failures);
+        return 1;
+    }
+    std::printf("all menu tests passed\n");
+    return 0;
+}

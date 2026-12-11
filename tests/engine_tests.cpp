@@ -735,6 +735,93 @@ void test_instancing_and_changing_scenes() {
     std::remove("test_level.scene");
 }
 
+void test_scene_tree_pause() {
+    Log log;
+    SceneTree tree;
+
+    // Pausable parent with Inherit, WhenPaused, and Always children.
+    Node* parent = tree.get_root()->add_child<Probe>("Parent", &log);
+    parent->process_mode = Node::ProcessMode::Pausable;
+    auto* inherit_child = parent->add_child<Probe>("Inherit", &log);
+    auto* paused_child = parent->add_child<Probe>("WhenPaused", &log);
+    paused_child->process_mode = Node::ProcessMode::WhenPaused;
+    auto* always_child = parent->add_child<Probe>("Always", &log);
+    always_child->process_mode = Node::ProcessMode::Always;
+
+    // 1. Unpaused: Pausable + Inherit + Always run; WhenPaused does not.
+    tree.advance(tree.get_physics_delta());
+    CHECK(parent->can_process());
+    CHECK(inherit_child->can_process());
+    CHECK(!paused_child->can_process());
+    CHECK(always_child->can_process());
+    CHECK(static_cast<Probe*>(parent)->physics_calls == 1);
+    CHECK(static_cast<Probe*>(inherit_child)->physics_calls == 1);
+    CHECK(static_cast<Probe*>(paused_child)->physics_calls == 0);
+    CHECK(static_cast<Probe*>(always_child)->physics_calls == 1);
+    CHECK(static_cast<Probe*>(inherit_child)->process_calls == 1);
+    CHECK(static_cast<Probe*>(paused_child)->process_calls == 0);
+    CHECK(static_cast<Probe*>(always_child)->process_calls == 1);
+
+    // 2. Paused: WhenPaused + Always run even under a Pausable parent; Inherit freezes.
+    tree.paused = true;
+    tree.advance(tree.get_physics_delta());
+    CHECK(!parent->can_process());
+    CHECK(!inherit_child->can_process());
+    CHECK(paused_child->can_process());
+    CHECK(always_child->can_process());
+    CHECK(static_cast<Probe*>(parent)->physics_calls == 1);
+    CHECK(static_cast<Probe*>(inherit_child)->physics_calls == 1);
+    CHECK(static_cast<Probe*>(paused_child)->physics_calls == 1);
+    CHECK(static_cast<Probe*>(always_child)->physics_calls == 2);
+    CHECK(static_cast<Probe*>(inherit_child)->process_calls == 1);
+    CHECK(static_cast<Probe*>(paused_child)->process_calls == 1);
+    CHECK(static_cast<Probe*>(always_child)->process_calls == 2);
+
+    // 3. Area2D overlaps freeze while paused and fire once resumed.
+    auto* area_a = tree.get_root()->add_child<Area2D>("AreaA");
+    area_a->collision_layer = 1;
+    area_a->collision_mask = 2;
+    area_a->add_child<CollisionShape2D>(Shape2D::circle(10));
+    auto* area_b = tree.get_root()->add_child<Area2D>("AreaB");
+    area_b->collision_layer = 2;
+    area_b->collision_mask = 0;
+    area_b->add_child<CollisionShape2D>(Shape2D::circle(10));
+    int entered = 0;
+    area_a->area_entered.connect([&](Area2D*) { ++entered; });
+
+    tree.advance(tree.get_physics_delta());
+    CHECK(entered == 0);
+    tree.paused = false;
+    tree.advance(tree.get_physics_delta());
+    CHECK(entered == 1);
+
+    // 4. process_mode property parsing and scene-change unpause reset.
+    Value v;
+    std::string err;
+    CHECK(parse_value("\"when_paused\"", &v, &err) && inherit_child->set("process_mode", v));
+    CHECK(inherit_child->process_mode == Node::ProcessMode::WhenPaused);
+    CHECK(parse_value("\"always\"", &v, &err) && inherit_child->set("process_mode", v));
+    CHECK(inherit_child->process_mode == Node::ProcessMode::Always);
+    CHECK(parse_value("\"pausable\"", &v, &err) && inherit_child->set("process_mode", v));
+    CHECK(inherit_child->process_mode == Node::ProcessMode::Pausable);
+    CHECK(parse_value("\"inherit\"", &v, &err) && inherit_child->set("process_mode", v));
+    CHECK(inherit_child->process_mode == Node::ProcessMode::Inherit);
+    CHECK(parse_value("\"bogus\"", &v, &err) && !inherit_child->set("process_mode", v));
+
+    write_file("test_pause_scene.scene", "[node name=\"S\" type=\"Node\"]\nprocess_mode = \"when_paused\"\n");
+    NodeRegistry registry;
+    register_engine_types(registry);
+    tree.registry = &registry;
+    tree.res_root = ".";
+    tree.paused = true;
+    SceneError scene_err;
+    CHECK(tree.change_scene_now("res://test_pause_scene.scene", &scene_err));
+    CHECK(!tree.paused);
+    CHECK(tree.get_current_scene() &&
+          tree.get_current_scene()->process_mode == Node::ProcessMode::WhenPaused);
+    std::remove("test_pause_scene.scene");
+}
+
 void test_headless_run() {
     Log log;  // outlives the tree, which logs exits when destroyed
     SceneTree tree;
@@ -960,6 +1047,7 @@ int main() {
     test_sprite_frames();
     test_sprite_from_scene();
     test_instancing_and_changing_scenes();
+    test_scene_tree_pause();
     if (g_failures == 0) {
         std::printf("all engine tests passed\n");
         return 0;

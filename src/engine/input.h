@@ -24,6 +24,7 @@ enum class GamepadButton : uint8_t {
     DpadDown,
     DpadLeft,
     DpadRight,
+    Guide,
     Count,
 };
 

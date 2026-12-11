@@ -63,6 +63,8 @@ public:
     // Draw every collision shape on top of the world (Godot's "Visible
     // Collision Shapes" debug option).
     bool debug_collisions = false;
+    // Freezes Pausable physics, overlaps, and _process() until cleared.
+    bool paused = false;
 
     Camera2D* get_current_camera() const { return current_camera_; }
     void set_current_camera(Camera2D* camera) { current_camera_ = camera; }

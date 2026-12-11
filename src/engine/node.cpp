@@ -106,9 +106,47 @@ void Node::queue_free() {
     tree_->queue_delete(this);
 }
 
+bool Node::can_process_when(bool tree_paused) const {
+    ProcessMode mode = process_mode;
+    const Node* cur = parent_;
+    while (mode == ProcessMode::Inherit && cur) {
+        mode = cur->process_mode;
+        cur = cur->parent_;
+    }
+    if (mode == ProcessMode::Inherit) mode = ProcessMode::Pausable;
+    switch (mode) {
+        case ProcessMode::Always: return true;
+        case ProcessMode::WhenPaused: return tree_paused;
+        case ProcessMode::Pausable:
+        case ProcessMode::Inherit: return !tree_paused;
+    }
+    return !tree_paused;
+}
+
+bool Node::can_process() const { return can_process_when(tree_ && tree_->paused); }
+
 bool Node::_set(std::string_view key, const Value& value) {
-    (void)key;
-    (void)value;
+    if (key == "process_mode") {
+        std::string s;
+        if (!value.get(&s)) return false;
+        if (s == "inherit") {
+            process_mode = ProcessMode::Inherit;
+            return true;
+        }
+        if (s == "pausable") {
+            process_mode = ProcessMode::Pausable;
+            return true;
+        }
+        if (s == "when_paused") {
+            process_mode = ProcessMode::WhenPaused;
+            return true;
+        }
+        if (s == "always") {
+            process_mode = ProcessMode::Always;
+            return true;
+        }
+        return false;
+    }
     return false;
 }
 
@@ -146,14 +184,14 @@ void Node::propagate_exit_tree() {
     tree_ = nullptr;
 }
 
-void Node::propagate_physics_process(double delta) {
-    _physics_process(delta);
-    for (Node* c : child_snapshot()) c->propagate_physics_process(delta);
+void Node::propagate_physics_process(double delta, bool tree_paused) {
+    if (can_process_when(tree_paused)) _physics_process(delta);
+    for (Node* c : child_snapshot()) c->propagate_physics_process(delta, tree_paused);
 }
 
-void Node::propagate_process(double delta) {
-    _process(delta);
-    for (Node* c : child_snapshot()) c->propagate_process(delta);
+void Node::propagate_process(double delta, bool tree_paused) {
+    if (can_process_when(tree_paused)) _process(delta);
+    for (Node* c : child_snapshot()) c->propagate_process(delta, tree_paused);
 }
 
 void Node::propagate_draw(Canvas& canvas, const Transform2D& parent_transform) {

@@ -75,6 +75,13 @@ is; history belongs in Git.
   using a keyboard. `scenes/input.scene` shows connected controller
   identity, SDL3 button labels, and live diamond/bumper/trigger/stick
   readouts alongside pen and touch.
+- **Choosing the game (menu scene for now, decided 2026-12-10):**
+  `pocket_lab` registers all games and provides a built-in `scenes/menu.scene`
+  picker (including a `QUIT` option), which `scripts/port/PocketLab.sh`
+  launches by default on the handheld. `Select` / `Esc` returns to the menu
+  from a launched game and quits from the menu (or when a scene is launched
+  directly via `--scene NAME`). Revisit separate executables per game if
+  games diverge in compile-time options.
 
 ## Open
 
@@ -100,13 +107,15 @@ is; history belongs in Git.
   between devices needs WebSockets or WebRTC; a simulated in-process link
   needs neither.
 - **Art:** code-rendered, hand-drawn, or mixed.
-- **Public or private:** private for now.
+- **Public or private:** currently private; the author intends to do what is
+  necessary to prepare Pocket Lab for public release (including so it can
+  serve as a companion lab for the multiplayer networking writing). Remains
+  private until the publication review is completed,
+  the license for `video-toolkit`'s rendered still sheets is settled, and
+  private references, local paths, and private game notes are removed or isolated.
 - **Product line short name** for the 2D game domain. Ideas so
   far: Sandtable, Muster, Theatre, Kriegsspiel; avoid names echoing
   existing titles (Battle-, -front, -field, -zone).
-- **Choosing the game:** one executable per game (each its own handheld
-  port, with `pocket_lab` kept as the lab that registers everything), or
-  one executable choosing the game at runtime.
 - **YAML parser:** CMake has an opt-in `yaml-cpp` build for the runtime game file.
   The upstream `yaml-cpp-0.9.0` release is affected by
   [CVE-2026-75432](https://security-tracker.debian.org/tracker/CVE-2026-75432).
@@ -363,10 +372,10 @@ features are the **platform**, and each game (**Town Sweep**, later
 uses and sets their parameters. Variability is introduced **a bit at a
 time**, only when a game needs it; nothing is extracted ahead of need.
 
-**Domain: real-time 2D games.** Combined arms remains the first
-implementation track (Town Sweep, then Command Seat), with Wheels Up 2D
-alongside Command Seat, Battle Victory, and the roguelike candidate as
-active scope drivers in [product line scoping](docs/PLE-SCOPING.md).
+**Domain: real-time 2D games.** Combined arms is an implementation
+track (Town Sweep, then Command Seat), with Wheels Up 2D alongside
+Command Seat, Battle Victory, the roguelike candidate and Time to Spare
+as scope drivers in [product line scoping](docs/PLE-SCOPING.md).
 Roguelike-style
 mechanics such as dungeon generation, loot and wielding are in scope,
 but a roguelike must adapt them to real-time fixed ticks. Rogue 5.4 is a
@@ -388,6 +397,14 @@ compares solo vehicles, separate driver and gunner seats, and enterable
 stationary turrets. Multiplayer is a design target: the server resolves
 seat and control changes using the same rules as standalone play. This
 analysis does not change the implementation order.
+
+**Terrain materials:** tarmac, gravel, mud, ice, snowbanks and off-road
+ground are one authoritative terrain-material concern that drives both
+surface physics (traction, lateral grip, drag) and pathfinding (passability
+and edge costs), modulated by mover kind or equipment (e.g. tyres, tracks,
+on-foot, or airborne bypass). See [terrain materials](docs/TERRAIN-MATERIALS.md).
+Time to Spare's ice stage is the first playable consumer; shared kit
+extraction waits until a second consumer (such as Command Seat) needs it.
 
 ### Working design principles
 
@@ -608,19 +625,118 @@ field tiles, and steering behaviors is kept in separate research notes.
   background loop (`town-sweep-loop`) and victory fanfare (`town-sweep-win`).
   `engine-loop.wav` (continuous tank engine sound) is deferred to a second pass.
 
+## Deterministic playback and trace validation (proposed slices)
+
+### Why we are doing these slices
+
+- **Two-way loop with the netcode writing:** The next multiplayer networking
+  article focuses on trace debugging and deterministic playback. Building
+  focused slices here tests practical claims against a real C++20 game
+  loop so advice is earned in code rather than recalled from memory, and
+  supplies clean distilled snippets and real trace excerpts.
+- **Payoff for Pocket Lab itself:** Gives the engine repeatable bug
+  reproduction for live play sessions and establishes a trace-validation
+  foundation that later netcode slices (prediction, rollback, replication)
+  can use to catch broken state restores.
+- **Design rule:** Keep the implementation plain C++20, small, and
+  orthogonal per [design principles](docs/DESIGN-PRINCIPLES.md).
+
+### Proposed slices
+
+1. **Slice 1 — Per-tick input recording and replay:**
+   - Record and replay per-tick `Input` action strengths and `PointerState`
+     (`down`, `position`) at the `SceneTree::step_physics()` boundary—not
+     in `Platform::begin_frame()`, which runs at variable render-frame
+     rate while `step_physics()` runs zero, one, or multiple times per
+     frame.
+   - Add CLI flags (`--record-input FILE`, `--replay-input FILE`) and a
+     CTest confirming a recorded run reproduces the exact final headless
+     state.
+2. **Slice 2 — Compact binary trace stream and live validation mode:**
+   - Add a small engine module (`src/engine/trace.h` and `src/engine/trace.cpp`)
+     with `Off`, `Record`, and `Validate` modes, using compact 1- or 2-byte
+     literal markers (avoiding string bloat in the hot stream) plus
+     fixed-width typed values (`uint32_t`, `int32_t`, raw `float` bits).
+   - In `Validate` mode, compare each live call against the next expected
+     reference entry and report/stop on the exact first mismatch (tick,
+     entry index, expected vs. actual—formatted to human-readable text only
+     on failure or dump).
+   - Instrument Town Sweep's starter detectors—bot `xorshift32` `rng_`,
+     vehicle `position`, and vehicle `health`—with CLI flags
+     (`--record-trace FILE`, `--validate-trace FILE`) and clean-replay
+     CTests.
+3. **Slice 3 — Backtracking walkthrough and live-vs.-headless stress test:**
+   - Add a CTest with a small planted divergence (e.g., an extra
+     `next_random()` draw on one conditional branch) to verify starter
+     detectors trip and stepping compact markers earlier isolates the branch
+     split.
+   - Record a real 30–60 s windowed SDL Town Sweep play session (variable
+     render rate, keyboard and/or pointer steering) and validate it
+     `--headless` at fixed 60 Hz to expose any real hidden non-determinism.
+
+### Open design choices (before starting)
+
+- **Pacing:** Implement Slice 1 on its own first, or Slices 1 + 2 together
+  so we immediately have a working record/validate loop.
+- **Marker tag width:** 2-byte (`uint16_t`) tags supporting permanent enum
+  IDs plus 2-character scratch codes in one format, vs. 1-byte (`uint8_t`)
+  markers.
+
+### Questions and learnings to note for possible inclusion in the article
+
+When implementing and running each slice, keep brief notes on surprises,
+open questions, and concrete measurements that may belong in the article:
+
+- **What actually broke live-vs.-headless replay first** (e.g.,
+  render-frame vs. tick-boundary leakage, `apply_pending_scene()` in
+  `SceneTree::advance()`, pointer sampling timing, or bit-exact float
+  comparisons such as `-0.0` or `NaN`).
+- **Measured trace size and overhead:** bytes/tick and bytes/minute in a
+  Town Sweep run using 1–2 byte markers vs. strings, plus runtime impact
+  when `Off` vs. `Record`/`Validate`.
+- **Stream-shift behavior and ergonomics:** how live validation reports
+  an extra or missing marker, and any friction when dropping temporary
+  backtracking markers into code paths.
+- **Article candidates:** note any clean 5–15 line distilled code shapes
+  and ~6-line real mismatch excerpts worth carrying back into the article
+  draft (stripping project plumbing and stating omitted context in one
+  line).
+
+## Time to Spare (Slice 1 — Multi-surface stages)
+
+[Time to Spare](games/time_to_spare/README.md) is a top-down rally game.
+Slice 1 is in place: three playable stages (`Tarmac`, `Gravel`, `Ice`) in
+`time_to_spare.scene`, a 3×3 `(TerrainMaterial, TyreKind)` handling matrix
+(`Street`, `Gravel`, `Spiked`), localized surface patch overrides,
+surface-derived tyre tracks/spray, following camera with lead/shake, and a
+32-heading rally car sprite sheet exported from `video-toolkit`. Players can
+cycle tyres (`T` / `L`) and stages (`N` / `North`) directly to playtest.
+Driving feel and par timers still need hand playtesting. The First Playable
+roadmap continues with Slice 2 (run progression `Tarmac → Gravel → Ice`,
+Time Bank, and Service Park shop without soft-lock safety yet), Slice 3
+(race pacing & rally audio), and Slice 4 (title screen, balance & handheld
+check). Keep rally rules and terrain-material handling in the game until a
+concrete second consumer justifies extracting a shared kit interface.
+
 ## Next
+
+- Time to Spare: hand playtest Slice 1 across Tarmac, Gravel and Ice, then
+  build Slice 2 (Time Bank and Service Park tyre shop).
 
 1. Play the waves by hand and tune them (wave contents, delays and gaps
    are in `games/town_sweep/scenes/townsweep.scene`; unit settings are in
    its `units/` subdirectory).
    Then: bonus star / dropped powerups from waves, a tile map, camera
    smoothing, or the first netcode experiment.
-2. Handheld build: the `handheld-arm64` preset builds the SDL2 platform
+2. **Deterministic playback and trace validation (Slices 1–3 above):**
+   settle the pacing and marker-width choices, build the slices in order,
+   and log questions and concrete learnings for the trace-debugging article.
+3. Handheld build: the `handheld-arm64` preset builds the SDL2 platform
    in WSL (Ubuntu 24.04) and `scripts/package_port.sh` packages it; not
    yet run on the device. On the RG34XXSP: the first line of
    `pocket_lab.log` (SDL version, Mali video driver, accelerated
    renderer), the glibc version (the build needs 2.38), the 720×480
    screen, and the gamepad mapping.
-3. Web build (deferred: the native build already gets the pen): install
+4. Web build (deferred: the native build already gets the pen): install
    Emscripten (emsdk), add a `web` preset using Emscripten's SDL3 port,
    and adapt the main loop for the browser.

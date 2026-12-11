@@ -26,8 +26,9 @@ Decisions and the order of work stay in [PLAN.md](../PLAN.md) ("Product
 line direction"). [Product line scoping](PLE-SCOPING.md) maps games
 and reference projects (drivers) to candidate platform features and
 game-owned policy.
-Focused analyses of single areas: [weapons](WEAPONS.md) and
-[vehicles and seats](VEHICLES-AND-SEATS.md). System designs are
+Focused analyses of single areas: [weapons](WEAPONS.md),
+[vehicles and seats](VEHICLES-AND-SEATS.md), and
+[terrain materials](TERRAIN-MATERIALS.md). System designs are
 reviewed against the [design principles](DESIGN-PRINCIPLES.md).
 
 ## Terms
@@ -86,7 +87,7 @@ still fine; don't rewrite one into the other just for consistency.
 
 ## Scope
 
-**In:** small real-time 2D games in two families, targeting the
+**In:** small real-time 2D games in three families, targeting the
 handheld, Chromebook and web:
 
 - **Combined arms:** units fight over terrain; vehicle movement, teams,
@@ -104,11 +105,18 @@ handheld, Chromebook and web:
   A Pocket Lab adaptation would use the same real-time simulation as
   the other games; it would port mechanics, not Rogue's turn scheduler.
   No such game is implemented here.
+- **Racing:** Time to Spare is a single-player rally against the clock,
+  with changing surfaces and equipment bought using saved time. Its first
+  playable ice-stage slice (`games/time_to_spare/`) is in place; its
+  surfaces (`tarmac`, `gravel`, `mud`, `ice`, snowbank) motivate terrain
+  materials as a cross-family platform concern, while rally handling,
+  stage rules, and progression remain game-owned until another consumer
+  supports sharing them.
 
-**Out:** turn-based simulation, Leaf Leap (a platformer outside these two
+**Out:** turn-based simulation, Leaf Leap (a platformer outside these
 families), and 3D games.
 
-## Commonality and variability across families
+## Commonality and variability in the combat-oriented families
 
 | Concern | Combined-arms examples | Roguelike example |
 |---|---|---|
@@ -119,11 +127,14 @@ families), and 3D games.
 | Equipment | Fixed guns, slots, independent mounts, or temporary rewards | Carry an item, wield one, or throw one from the pack; wielding can be blocked |
 | Progress | Match goals, waves, lives or respawns | Dungeon depth and run goals; death can end the run |
 
-Teams are common to combat in both families. Other candidates for
+Teams are common to combat in these two families. **Terrain materials**
+(`tarmac`, `gravel`, `mud`, `ice`, `rough`, `water`) span all three
+families, driving passability, pathing costs, and surface physics
+according to each game and mover/equipment profile. Other candidates for
 sharing include action intent, equipment definition versus instance
-state, combat results, and acquiring items or rewards. The families
+state, combat results, and acquiring items or rewards. All three families
 use the same simulation clock but need not share movement, dungeon
-generation, or battlefield rules.
+generation, or battlefield rules; racing does not require combat.
 
 ## Teams and stationary vehicles
 
@@ -222,7 +233,7 @@ What games in the genre show, by kind:
 | **Feed** (stacked, transient events) | **kill feed** (very common), "Flag captured", "+100", medals | none |
 | **Alert** (urgent) | "Missile lock", "Low fuel", "Base under attack", "Return to the battle area: 5" | none |
 | **World labels** (anchored in the world) | name tags, health pips, waypoints, objective markers, damage numbers | enemy health pips, spawn markers |
-| **Screens** (modal) | pre-match, respawn timer, pause, end-of-match results | the end state (banner, score, restart prompt) |
+| **Screens** (modal) | pre-match, respawn timer, pause, end-of-match results | opt-in `PauseMenu` and the end state (banner, score, restart prompt) |
 | **Debug** | FPS, collision shapes, input readouts | F1 shapes, the input scene's readout |
 
 **Axes that group them:**
@@ -310,6 +321,25 @@ In Town Sweep the attacking buggies and tanks become bot players in
 vehicles with no respawn, and the player's tank is a human player whose
 soldier never leaves it.
 
+## Terrain materials
+
+[Terrain materials: product-line domain requirements](TERRAIN-MATERIALS.md)
+records the cross-family contract for surfaces such as `tarmac`, `gravel`,
+`mud`, `ice`, `snowbank`, `rough`, and `water`:
+
+- **One authoritative surface source:** physics/locomotion, pathfinding,
+  and derived surface visuals/audio read the same terrain-material truth
+  rather than maintaining separate cost grids and grip maps.
+- **Modulated by mover and equipment:** material response depends on both
+  the surface and the unit's locomotion class or fitted gear (e.g., gravel
+  vs. spiked tyres on ice in Time to Spare; wheeled vs. tracked vs. foot
+  on mud/rough in Command Seat; airborne units bypassing ground materials
+  while flying in Wheels Up 2D and Battle Victory).
+- **Independent of spatial storage:** tile grids, corridor splines
+  (`IceCourse`), overlapping regions, and road graphs can all answer the
+  same point or edge material queries. Games without surface traction
+  (such as Town Sweep) pay no configuration cost for physics tables.
+
 ## Navigation
 
 For the combined-arms games, **path planning** (finding a route) and
@@ -317,8 +347,11 @@ For the combined-arms games, **path planning** (finding a route) and
 A roguelike can use tile-based planning without continuous steering.
 
 - **Planning:** a search such as A* over a graph built from the terrain:
-  the tile grid with movement costs per tile type, the road graph, or
-  both (roads as cheap edges). Results are a list of waypoints.
+  the tile grid with movement costs derived from terrain materials per unit
+  or equipment profile, the road graph, or both (roads as cheap edges).
+  Material costs used by pathing should stay consistent with surface physics
+  (using an admissible heuristic or Dijkstra whenever an edge is cheaper
+  than its geometric length). Results are a list of waypoints.
 - **Following:** a controller-side behaviour that turns waypoints into
   the same per-tick commands a human produces (turn, drive): steer
   towards the next waypoint, slow for corners, arrive and stop, and
@@ -343,8 +376,8 @@ A roguelike can use tile-based planning without continuous steering.
 
 ## Feature model (first draft)
 
-The two families below describe scope, not runtime manifest switches.
-Real-time fixed ticks are common to both. A tile step is a movement
+The families below describe scope, not runtime manifest switches.
+Real-time fixed ticks are common to all. A tile step is a movement
 choice, not a simulation clock.
 
 ```
@@ -352,16 +385,24 @@ Pocket Lab game
 ├── Simulation (shared):         RealTimeFixedTick
 ├── Session (per game):          Standalone | Multiplayer (or; multiplayer planned)
 ├── Movement (per game):         Continuous | TileStep
+├── TerrainMaterials (optional, cross-family): see TERRAIN-MATERIALS.md
+│   ├── Spatial source (alt):    TileGrid | CorridorSpline | RegionLayers | RoadGraph
+│   ├── Effects (or):            Passability | PathingCost | SurfacePhysics | SurfaceFX
+│   ├── ModulatedBy (or):        MoverKind | Equipment
+│   └── DynamicOverrides (opt):  runtime surface changes + nav invalidation
 ├── Combat (optional):
 │   ├── Teams (shared for combat): affiliation for targeting and attribution
 │   └── Equipment:              see WEAPONS.md
 ├── CombinedArms (family)
 │   └── Battlefield features:   see detail below
-└── Roguelike (family)
-    ├── Dungeon:                 tiles, occupancy, levels or floors
-    ├── Layout source:           Authored | Generated (or both)
-    ├── Loot (optional):         Carry | Wield | Use | Throw (or)
-    └── Run rules:                progression, death and completion
+├── Roguelike (family)
+│   ├── Dungeon:                 tiles, occupancy, levels or floors
+│   ├── Layout source:           Authored | Generated (or both)
+│   ├── Loot (optional):         Carry | Wield | Use | Throw (or)
+│   └── Run rules:                progression, death and completion
+└── Racing (family)
+    └── Rally:                   stages, TerrainMaterials (SurfacePhysics + equipment grip),
+                                 clock and equipment (ice slice playable; shop/bank planned)
 ```
 
 ### Combined-arms detail
@@ -377,7 +418,7 @@ Combined-arms game
 ├── Input (or):                  Keyboard | Gamepad | Touch | Pen
 ├── Control (alternative):       DirectDrive | PointSelect (orders)
 ├── World
-│   ├── Terrain (shared):        tile types (passable, move cost, look)
+│   ├── Terrain (shared):        TerrainMaterials + spatial layout (passable, move cost, physics, look)
 │   ├── Roads (shared):          road layer + road graph (directed lanes, zone/faction costs)
 │   ├── Navigation (shared):     path planning (A*) over tile costs and/or
 │   │                            the road graph; path following to commands
@@ -427,6 +468,8 @@ Constraints: Handheld ⇒ Gamepad; PointSelect ⇒ Pointer ∨ VirtualCursor;
              ManualSlotSelection ⇒ WeaponSlots; MagazineReload ⇒ FiniteAmmo;
              Waves ⇒ WavesCleared; KillFeed ⇒ Teams ∧ DamageAttribution;
              HUD Status needs ≥1 Rules feature;
+             PathingCost ∧ SurfacePhysics ⇒ shared TerrainMaterials authority;
+             cheaper-than-Euclidean material costs ⇒ admissible heuristic or Dijkstra;
              cross-device replay ⇒ fixed-point real_t
 ```
 

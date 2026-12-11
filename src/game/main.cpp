@@ -22,6 +22,7 @@
 #include "engine/platform_headless.h"
 #include "engine/scene_file.h"
 #include "engine/scene_tree.h"
+#include "features/vehicle_combat.h"
 #include "game/common.h"
 #include "game/scenes.h"
 
@@ -103,6 +104,21 @@ int run_headless(SceneTree& tree, uint64_t frames, bool fire) {
 
 }  // namespace
 
+namespace pocket {
+
+void register_game_types(NodeRegistry& registry) {
+    register_engine_types(registry);
+    register_common_types(registry);
+    register_side_types(registry);
+    register_vehicle_combat_types(registry);
+    register_town_sweep_types(registry);
+    register_time_to_spare_types(registry);
+    register_input_types(registry);
+    register_menu_types(registry);
+}
+
+}  // namespace pocket
+
 int main(int argc, char** argv) {
     bool headless = !POCKET_WITH_SDL3 && !POCKET_WITH_SDL2;
     uint64_t frames = 120;
@@ -136,6 +152,13 @@ int main(int argc, char** argv) {
     tree.registry = &registry;
     tree.res_root = exe_dir(argv[0]);
     tree.get_root()->add_child<DebugToggles>();
+    const bool launched_from_menu =
+        scene_name == "menu" || scene_name == "menu.scene" ||
+        (scene_name.size() >= 11 &&
+         scene_name.compare(scene_name.size() - 11, 11, "/menu.scene") == 0) ||
+        (scene_name.size() >= 11 &&
+         scene_name.compare(scene_name.size() - 11, 11, "\\menu.scene") == 0);
+    add_back_navigator(tree.get_root(), launched_from_menu);
     SceneError error;
     if (!tree.change_scene_now(scene_path(scene_name, argv[0]), &error)) {
         std::fprintf(stderr, "%s\n", error.to_string().c_str());

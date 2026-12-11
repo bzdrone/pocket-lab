@@ -29,6 +29,7 @@ public:
     Signal<> landed;
 
     void hurt() {
+        if (!match_playing(get_tree())) return;
         if (Lives* lives = find_lives(get_tree())) lives->lose_life();
         position = start_;
         velocity = {};
@@ -102,6 +103,7 @@ protected:
     }
 
     void _physics_process(double delta) override {
+        if (!match_playing(get_tree())) return;
         velocity += get_gravity() * static_cast<real_t>(delta);
         if (position.x <= min_x_) direction_ = 1;
         if (position.x >= max_x_) direction_ = -1;

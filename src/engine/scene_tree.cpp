@@ -73,7 +73,8 @@ int SceneTree::advance(double elapsed) {
     }
     accumulator_ = std::max(0.0, accumulator_);
 
-    root_->propagate_process(elapsed);
+    const bool frame_paused = paused;
+    root_->propagate_process(elapsed, frame_paused);
     flush_deletes();
     apply_pending_scene();
     ++frame_;
@@ -81,8 +82,9 @@ int SceneTree::advance(double elapsed) {
 }
 
 void SceneTree::step_physics() {
-    root_->propagate_physics_process(physics_delta_);
-    physics_space_.update_areas();
+    const bool tick_paused = paused;
+    root_->propagate_physics_process(physics_delta_, tick_paused);
+    if (!tick_paused) physics_space_.update_areas();
     input_.end_physics_tick();
     flush_deletes();
     ++physics_tick_;
@@ -197,6 +199,7 @@ bool SceneTree::change_scene_now(std::string_view path, SceneError* error) {
         std::unique_ptr<Node> old = root_->remove_child(current_scene_);
         // `old` is destroyed here, with everything in it.
     }
+    paused = false;
     current_scene_path_ = std::string(path);
     current_scene_ = root_->add_child(std::move(scene));
     return true;

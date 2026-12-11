@@ -68,6 +68,41 @@ PromptGlyph prompt_for_action(std::string_view action, InputDevice device) {
         if (device == InputDevice::Gamepad) return {PromptGlyphKind::Badge, "R", 0};
         return {};
     }
+    if (action == "switch_tyres") {
+        if (device == InputDevice::Gamepad) return {PromptGlyphKind::Badge, "L", 0};
+        if (pointer_touch) return {};
+        return {PromptGlyphKind::Text, "T", 0};
+    }
+    if (action == "next_stage") {
+        if (device == InputDevice::Gamepad) return {PromptGlyphKind::FaceDiamond, "", kFaceNorth};
+        if (pointer_touch) return {};
+        return {PromptGlyphKind::Text, "N", 0};
+    }
+    if (action == "handbrake") {
+        if (device == InputDevice::Gamepad) return {PromptGlyphKind::Badge, "R", 0};
+        if (pointer_touch) return {};
+        return {PromptGlyphKind::Text, "SPACE", 0};
+    }
+    if (action == "accelerate") {
+        if (device == InputDevice::Gamepad) return {PromptGlyphKind::FaceDiamond, "", kFaceSouth};
+        if (pointer_touch) return {};
+        return {PromptGlyphKind::Text, "UP", 0};
+    }
+    if (action == "brake") {
+        if (device == InputDevice::Gamepad) return {PromptGlyphKind::FaceDiamond, "", kFaceEast};
+        if (pointer_touch) return {};
+        return {PromptGlyphKind::Text, "DOWN", 0};
+    }
+    if (action == "back") {
+        if (device == InputDevice::Gamepad) return {PromptGlyphKind::Badge, "SELECT", 0};
+        if (pointer_touch) return {};
+        return {PromptGlyphKind::Text, "ESC", 0};
+    }
+    if (action == "pause") {
+        if (device == InputDevice::Gamepad) return {PromptGlyphKind::Badge, "START", 0};
+        if (pointer_touch) return {};
+        return {PromptGlyphKind::Text, "ESC", 0};
+    }
     return {};
 }
 

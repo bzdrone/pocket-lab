@@ -1,0 +1,478 @@
+#include <algorithm>
+#include <cstdio>
+#include <string>
+#include <vector>
+
+#include "engine/camera_2d.h"
+#include "engine/canvas.h"
+#include "engine/input_prompts.h"
+#include "engine/scene_file.h"
+#include "engine/scene_tree.h"
+#include "engine/value.h"
+#include "game/common.h"
+#include "game/scenes.h"
+
+namespace pocket {
+
+namespace {
+
+constexpr real_t kCardX = 56.0f;
+constexpr real_t kCardY0 = 78.0f;
+constexpr real_t kCardW = 608.0f;
+constexpr real_t kCardH = 56.0f;
+constexpr real_t kCardGap = 10.0f;
+
+constexpr Color kBg{18, 23, 32, 255};
+constexpr Color kAccent{120, 235, 255, 255};
+constexpr Color kQuitAccent{255, 110, 96, 255};
+constexpr Color kSand{241, 236, 223, 255};
+constexpr Color kMuted{150, 168, 188, 255};
+constexpr Color kCardFill{22, 29, 41, 255};
+constexpr Color kCardSelectedFill{30, 41, 59, 255};
+constexpr Color kCardBorder{56, 70, 92, 255};
+
+constexpr real_t kPausePanelW = 360.0f;
+constexpr real_t kPauseRowH = 44.0f;
+constexpr real_t kPauseRowGap = 8.0f;
+constexpr real_t kPauseRowPadX = 24.0f;
+constexpr real_t kPauseHeaderH = 68.0f;
+constexpr real_t kPauseFooterH = 40.0f;
+constexpr Color kPauseScrim{8, 11, 18, 175};
+
+// One selectable row in scenes/menu.scene.
+// Properties: title, subtitle, scene, quit.
+class MenuEntry : public Node {
+public:
+    MenuEntry() : Node("MenuEntry") { add_to_group("menu_entries"); }
+
+    std::string title;
+    std::string subtitle;
+    std::string scene;
+    bool quit = false;
+
+protected:
+    bool _set(std::string_view key, const Value& value) override {
+        if (key == "title") return value.get(&title);
+        if (key == "subtitle") return value.get(&subtitle);
+        if (key == "scene") return value.get(&scene);
+        if (key == "quit") return value.get(&quit);
+        return Node::_set(key, value);
+    }
+};
+
+// Built-in 720x480 game and test-scene picker for Pocket Lab.
+class LabMenu : public Node {
+public:
+    LabMenu() : Node("LabMenu") { add_to_group("lab_menu"); }
+
+protected:
+    void _ready() override {
+        if (SceneTree* tree = get_tree()) {
+            pointer_was_down_ = tree->input().pointer().down;
+        }
+    }
+
+    void _physics_process(double delta) override {
+        (void)delta;
+        SceneTree* tree = get_tree();
+        const std::vector<MenuEntry*> entries = collect_entries(tree);
+        if (entries.empty()) return;
+
+        const int count = static_cast<int>(entries.size());
+        selected_ = ((selected_ % count) + count) % count;
+
+        const Input& input = tree->input();
+        if (input.is_action_just_pressed("move_up")) {
+            selected_ = (selected_ + count - 1) % count;
+        }
+        if (input.is_action_just_pressed("move_down")) {
+            selected_ = (selected_ + 1) % count;
+        }
+
+        const bool pointer_down = input.pointer().down;
+        const bool pointer_tapped = pointer_down && !pointer_was_down_;
+        pointer_was_down_ = pointer_down;
+        if (pointer_tapped) {
+            const Vec2 pos = input.pointer().position;
+            if (pos.x >= kCardX && pos.x <= kCardX + kCardW) {
+                for (int i = 0; i < count; ++i) {
+                    const real_t cy = kCardY0 + static_cast<real_t>(i) * (kCardH + kCardGap);
+                    if (pos.y >= cy && pos.y <= cy + kCardH) {
+                        selected_ = i;
+                        activate(tree, *entries[static_cast<size_t>(i)]);
+                        return;
+                    }
+                }
+            }
+        }
+
+        if (input.is_action_just_pressed("fire") || input.is_action_just_pressed("restart")) {
+            activate(tree, *entries[static_cast<size_t>(selected_)]);
+        }
+    }
+
+    void _draw(Canvas& canvas) override {
+        SceneTree* tree = get_tree();
+        const Vec2 screen = tree->viewport_size;
+        const InputDevice device = tree->input().active_device();
+        const std::vector<MenuEntry*> entries = collect_entries(tree);
+
+        canvas.fill_rect({0, 0}, screen, kBg);
+        canvas.fill_rect({0, 0}, {screen.x, 4}, kAccent);
+
+        canvas.draw_text({kCardX, 14}, "POCKET LAB", kSand, 4);
+        canvas.draw_text({kCardX, 54}, "SELECT A GAME OR TEST SCENE", kMuted, 1);
+
+        for (size_t i = 0; i < entries.size(); ++i) {
+            const MenuEntry& entry = *entries[i];
+            const bool selected = static_cast<int>(i) == selected_;
+            const real_t cy = kCardY0 + static_cast<real_t>(i) * (kCardH + kCardGap);
+            const Color accent = entry.quit ? kQuitAccent : kAccent;
+            canvas.fill_rect({kCardX, cy}, {kCardW, kCardH}, selected ? kCardSelectedFill : kCardFill);
+            canvas.stroke_rect({kCardX, cy}, {kCardW, kCardH}, selected ? accent : kCardBorder);
+
+            if (selected) {
+                canvas.fill_rect({kCardX, cy}, {5, kCardH}, accent);
+            }
+
+            std::string heading = selected ? ("> " + entry.title) : ("  " + entry.title);
+            const Color title_col = selected ? (entry.quit ? kQuitAccent : kSand) : Color{190, 204, 220, 255};
+            canvas.draw_text({kCardX + 14.0f, cy + 11.0f}, heading, title_col, 2);
+            if (!entry.subtitle.empty()) {
+                canvas.draw_text({kCardX + 46.0f, cy + 35.0f}, entry.subtitle,
+                                 selected ? (entry.quit ? kSand : kAccent) : kMuted, 1);
+            }
+        }
+
+        // Bottom device-aware prompt bar, above the 20-px platform footer.
+        const real_t py = 420.0f;
+        if (device == InputDevice::Touch || device == InputDevice::Pen) {
+            const std::string_view msg = "TAP AN OPTION";
+            const real_t w = 8.0f * static_cast<real_t>(msg.size());
+            canvas.draw_text({(screen.x - w) * 0.5f, py}, msg, kMuted, 1);
+            return;
+        }
+
+        const PromptGlyph confirm = prompt_for_action("fire", device);
+        const PromptGlyph back = prompt_for_action("back", device);
+        const std::string_view move_hint =
+            device == InputDevice::Gamepad ? "D-PAD MOVE   " : "UP/DOWN MOVE   ";
+        const real_t total_w =
+            measure_prompt_line(move_hint, confirm, " SELECT   ", 1) +
+            measure_prompt_line("", back, " QUIT", 1);
+        real_t x = (screen.x - total_w) * 0.5f;
+        draw_prompt_line(canvas, {x, py}, move_hint, confirm, " SELECT   ", 1, kMuted, kSand);
+        x += measure_prompt_line(move_hint, confirm, " SELECT   ", 1);
+        draw_prompt_line(canvas, {x, py}, "", back, " QUIT", 1, kMuted, kSand);
+    }
+
+private:
+    static std::vector<MenuEntry*> collect_entries(const SceneTree* tree) {
+        std::vector<MenuEntry*> out;
+        if (!tree) return out;
+        for (Node* node : tree->get_nodes_in_group("menu_entries")) {
+            out.push_back(static_cast<MenuEntry*>(node));
+        }
+        return out;
+    }
+
+    static void activate(SceneTree* tree, const MenuEntry& entry) {
+        if (!tree) return;
+        if (entry.quit) {
+            tree->quit();
+        } else if (!entry.scene.empty()) {
+            tree->change_scene_to_file(entry.scene);
+        }
+    }
+
+    int selected_ = 0;
+    bool pointer_was_down_ = true;
+};
+
+// Root-level handler for the "back" action (Esc / Select / Guide): returns to
+// the menu from a launched game when started from menu.scene, and quits otherwise.
+class BackNavigator : public Node {
+public:
+    explicit BackNavigator(bool return_to_menu)
+        : Node("BackNavigator"), return_to_menu_(return_to_menu) {
+        process_mode = ProcessMode::Always;
+        add_to_group("back_navigator");
+    }
+
+    bool return_to_menu() const { return return_to_menu_; }
+
+protected:
+    void _physics_process(double delta) override {
+        (void)delta;
+        SceneTree* tree = get_tree();
+        if (!tree || !tree->input().is_action_just_pressed("back")) return;
+        // PauseMenu owns "back" during play and while paused; once the match
+        // has ended (or in scenes without a PauseMenu), "back" exits directly.
+        if (!tree->get_nodes_in_group("pause_menu").empty() &&
+            (tree->paused || match_playing(tree))) {
+            return;
+        }
+        trigger_back(tree);
+    }
+
+private:
+    bool return_to_menu_ = false;
+};
+
+// Opt-in scene overlay that pauses SceneTree simulation and offers
+// Resume / Restart / Main Menu (when launched from menu) / Quit.
+// Properties: start_paused (default false).
+class PauseMenu : public Node {
+public:
+    PauseMenu() : Node("PauseMenu") {
+        process_mode = ProcessMode::Always;
+        add_to_group("pause_menu");
+        CanvasLayer* overlay_layer = add_child<CanvasLayer>();
+        overlay_layer->layer = 100;
+        overlay_layer->add_child<Overlay>(this);
+    }
+
+protected:
+    bool _set(std::string_view key, const Value& value) override {
+        if (key == "start_paused") return value.get(&start_paused_);
+        return Node::_set(key, value);
+    }
+
+    void _ready() override {
+        if (SceneTree* tree = get_tree()) {
+            pointer_was_down_ = tree->input().pointer().down;
+            if (start_paused_) {
+                tree->paused = true;
+                selected_ = 0;
+            }
+        }
+    }
+
+    void _exit_tree() override {
+        if (SceneTree* tree = get_tree(); tree && tree->paused) {
+            tree->paused = false;
+        }
+    }
+
+    void _physics_process(double delta) override {
+        (void)delta;
+        SceneTree* tree = get_tree();
+        if (!tree) return;
+
+        const Input& input = tree->input();
+        const bool pointer_down = input.pointer().down;
+        const bool pointer_tapped = pointer_down && !pointer_was_down_;
+        pointer_was_down_ = pointer_down;
+
+        const bool toggle =
+            input.is_action_just_pressed("pause") || input.is_action_just_pressed("back");
+
+        if (!tree->paused) {
+            if (toggle && match_playing(tree)) {
+                tree->paused = true;
+                selected_ = 0;
+            }
+            return;
+        }
+
+        if (toggle) {
+            tree->paused = false;
+            return;
+        }
+
+        const std::vector<Item> items = build_items(tree);
+        const int count = static_cast<int>(items.size());
+        selected_ = ((selected_ % count) + count) % count;
+
+        if (input.is_action_just_pressed("move_up")) {
+            selected_ = (selected_ + count - 1) % count;
+        }
+        if (input.is_action_just_pressed("move_down")) {
+            selected_ = (selected_ + 1) % count;
+        }
+
+        if (pointer_tapped) {
+            const Layout layout = compute_layout(tree->viewport_size, count);
+            const Vec2 pos = input.pointer().position;
+            if (pos.x >= layout.row_x && pos.x <= layout.row_x + layout.row_w) {
+                for (int i = 0; i < count; ++i) {
+                    const real_t ry = layout.row_y(i);
+                    if (pos.y >= ry && pos.y <= ry + kPauseRowH) {
+                        selected_ = i;
+                        activate(tree, items[static_cast<size_t>(i)].action);
+                        return;
+                    }
+                }
+            }
+        }
+
+        if (input.is_action_just_pressed("fire") || input.is_action_just_pressed("restart")) {
+            activate(tree, items[static_cast<size_t>(selected_)].action);
+        }
+    }
+
+private:
+    enum class Action : uint8_t { Resume, Restart, MainMenu, Quit };
+
+    struct Item {
+        Action action;
+        const char* label;
+        bool is_quit;
+    };
+
+    struct Layout {
+        real_t panel_x;
+        real_t panel_y;
+        real_t panel_h;
+        real_t row_x;
+        real_t row_w;
+        real_t row_y(int index) const {
+            return panel_y + kPauseHeaderH + static_cast<real_t>(index) * (kPauseRowH + kPauseRowGap);
+        }
+    };
+
+    class Overlay : public Node {
+    public:
+        explicit Overlay(PauseMenu* owner) : Node("Overlay"), owner_(owner) {}
+
+    protected:
+        void _draw(Canvas& canvas) override { owner_->draw_overlay(canvas); }
+
+    private:
+        PauseMenu* owner_;
+    };
+
+    static std::vector<Item> build_items(const SceneTree* tree) {
+        std::vector<Item> items;
+        items.push_back({Action::Resume, "RESUME", false});
+        items.push_back({Action::Restart, "RESTART", false});
+        if (back_returns_to_menu(tree)) {
+            items.push_back({Action::MainMenu, "MAIN MENU", false});
+        }
+        items.push_back({Action::Quit, "QUIT", true});
+        return items;
+    }
+
+    static Layout compute_layout(Vec2 viewport, int count) {
+        const real_t rows_h = static_cast<real_t>(count) * kPauseRowH +
+                              static_cast<real_t>(std::max(0, count - 1)) * kPauseRowGap;
+        const real_t panel_h = kPauseHeaderH + rows_h + kPauseFooterH;
+        const real_t panel_x = (viewport.x - kPausePanelW) * 0.5f;
+        const real_t panel_y = (viewport.y - 20.0f - panel_h) * 0.5f;
+        return {panel_x, panel_y, panel_h, panel_x + kPauseRowPadX, kPausePanelW - 2.0f * kPauseRowPadX};
+    }
+
+    static void activate(SceneTree* tree, Action action) {
+        if (!tree) return;
+        tree->paused = false;
+        switch (action) {
+            case Action::Resume:
+                break;
+            case Action::Restart:
+                tree->reload_current_scene();
+                break;
+            case Action::MainMenu:
+                trigger_back(tree);
+                break;
+            case Action::Quit:
+                tree->quit();
+                break;
+        }
+    }
+
+    void draw_overlay(Canvas& canvas) const {
+        const SceneTree* tree = get_tree();
+        if (!tree || !tree->paused) return;
+
+        const Vec2 screen = tree->viewport_size;
+        const InputDevice device = tree->input().active_device();
+        const std::vector<Item> items = build_items(tree);
+        const int count = static_cast<int>(items.size());
+        const Layout layout = compute_layout(screen, count);
+
+        canvas.fill_rect({0, 0}, screen, kPauseScrim);
+        canvas.fill_rect({layout.panel_x, layout.panel_y}, {kPausePanelW, layout.panel_h}, kBg);
+        canvas.stroke_rect({layout.panel_x, layout.panel_y}, {kPausePanelW, layout.panel_h},
+                           kCardBorder);
+        canvas.fill_rect({layout.panel_x, layout.panel_y}, {kPausePanelW, 4}, kAccent);
+
+        const std::string_view heading = "PAUSED";
+        const real_t heading_w = 32.0f * static_cast<real_t>(heading.size());
+        canvas.draw_text({layout.panel_x + (kPausePanelW - heading_w) * 0.5f, layout.panel_y + 18.0f},
+                         heading, kSand, 4);
+
+        for (int i = 0; i < count; ++i) {
+            const Item& item = items[static_cast<size_t>(i)];
+            const bool selected = i == selected_;
+            const real_t ry = layout.row_y(i);
+            const Color accent = item.is_quit ? kQuitAccent : kAccent;
+            canvas.fill_rect({layout.row_x, ry}, {layout.row_w, kPauseRowH},
+                             selected ? kCardSelectedFill : kCardFill);
+            canvas.stroke_rect({layout.row_x, ry}, {layout.row_w, kPauseRowH},
+                               selected ? accent : kCardBorder);
+            if (selected) {
+                canvas.fill_rect({layout.row_x, ry}, {5, kPauseRowH}, accent);
+            }
+            const std::string row_text =
+                std::string(selected ? "> " : "  ") + item.label;
+            const Color title_col =
+                selected ? (item.is_quit ? kQuitAccent : kSand) : Color{190, 204, 220, 255};
+            canvas.draw_text({layout.row_x + 14.0f, ry + 14.0f}, row_text, title_col, 2);
+        }
+
+        const real_t fy = layout.panel_y + layout.panel_h - 24.0f;
+        if (device == InputDevice::Touch || device == InputDevice::Pen) {
+            const std::string_view msg = "TAP AN OPTION";
+            const real_t msg_w = 8.0f * static_cast<real_t>(msg.size());
+            canvas.draw_text({layout.panel_x + (kPausePanelW - msg_w) * 0.5f, fy}, msg, kMuted, 1);
+            return;
+        }
+
+        const PromptGlyph confirm = prompt_for_action("fire", device);
+        const PromptGlyph resume = prompt_for_action("back", device);
+        const real_t select_w = measure_prompt_line("", confirm, " SELECT   ", 1);
+        const real_t total_w = select_w + measure_prompt_line("", resume, " RESUME", 1);
+        const real_t fx = layout.panel_x + (kPausePanelW - total_w) * 0.5f;
+        draw_prompt_line(canvas, {fx, fy}, "", confirm, " SELECT   ", 1, kMuted, kSand);
+        draw_prompt_line(canvas, {fx + select_w, fy}, "", resume, " RESUME", 1, kMuted, kSand);
+    }
+
+    int selected_ = 0;
+    bool start_paused_ = false;
+    bool pointer_was_down_ = true;
+};
+
+}  // namespace
+
+void register_menu_types(NodeRegistry& registry) {
+    registry.add<LabMenu>("LabMenu");
+    registry.add<MenuEntry>("MenuEntry");
+}
+
+void register_pause_menu_type(NodeRegistry& registry) {
+    registry.add<PauseMenu>("PauseMenu");
+}
+
+void add_back_navigator(Node* root, bool return_to_menu) {
+    if (root) root->add_child<BackNavigator>(return_to_menu);
+}
+
+bool back_returns_to_menu(const SceneTree* tree) {
+    if (!tree || !tree->get_nodes_in_group("lab_menu").empty()) return false;
+    for (const Node* node : tree->get_nodes_in_group("back_navigator")) {
+        if (static_cast<const BackNavigator*>(node)->return_to_menu()) return true;
+    }
+    return false;
+}
+
+void trigger_back(SceneTree* tree) {
+    if (!tree) return;
+    if (back_returns_to_menu(tree)) {
+        tree->debug_collisions = false;
+        tree->change_scene_to_file("res://scenes/menu.scene");
+    } else {
+        tree->quit();
+    }
+}
+
+}  // namespace pocket

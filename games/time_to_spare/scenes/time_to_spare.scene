@@ -1,0 +1,42 @@
+; Time to Spare: Multi-surface rally stages (1: Tarmac, 2: Gravel, 3: Ice).
+[scene format=1]
+
+[node name="TimeToSpare" type="Level"]
+gravity = Vector2(0, 0)
+
+[node name="Match" type="Match" parent="."]
+win_text = "STAGE CLEAR"
+lose_text = "TIME UP"
+auto_reload = false
+
+[node name="Course" type="RallyCourse" parent="."]
+stage = 1
+road_half_width = 52
+verge_width = 36
+
+[node name="Effects" type="RallyEffects" parent="."]
+
+[node name="Car" type="RallyCar" parent="."]
+tyre = "street"
+start_distance = 260
+
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Car"]
+shape = Circle(14)
+
+[node name="Sprite" type="Sprite2D" parent="Car"]
+texture = "res://assets/sprites/time-to-spare-car-40.png"
+hframes = 32
+vframes = 2
+frame = 0
+
+[node name="Camera2D" type="Camera2D" parent="."]
+limit_left = 0
+limit_top = 0
+limit_right = 3440
+limit_bottom = 1040
+
+[node name="Stage" type="RallyStage" parent="."]
+
+[node name="HudLayer" type="CanvasLayer" parent="."]
+
+[node name="RallyHud" type="RallyHud" parent="HudLayer"]

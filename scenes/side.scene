@@ -13,6 +13,7 @@
 gravity = Vector2(0, 1960)
 
 [node name="Match" type="Match" parent="."]
+win_text = "YARD CLEAR"
 
 [node name="Score" type="Score" parent="."]
 
@@ -65,6 +66,7 @@ position = Vector2(840, 220)
 [node name="LeafPile" type="Pickup" parent="."]
 position = Vector2(1320, 380)
 value = 50
+wins_match = true
 
 ; Before the player, so touch sets the actions before it reads them; in
 ; a CanvasLayer, so its touch zones draw in screen space.
@@ -107,3 +109,5 @@ limit_bottom = 480
 [node name="Hud" type="Hud" parent="HudLayer"]
 hint_action = "debug_collisions"
 hint = "SHAPES"
+
+[node name="PauseMenu" type="PauseMenu" parent="."]

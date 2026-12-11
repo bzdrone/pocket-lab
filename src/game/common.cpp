@@ -45,6 +45,18 @@ void Match::end(Phase result) {
     }
 }
 
+void Match::reset() {
+    phase = Phase::Playing;
+    banner_.clear();
+    banner_time_ = 0;
+    ended_time_ = 0;
+    if (!music_.empty()) {
+        get_tree()->audio().play_music(music_, music_gain_, true);
+    } else if (!win_music_.empty()) {
+        get_tree()->audio().stop_music();
+    }
+}
+
 void Match::announce(std::string text, double seconds) {
     banner_ = std::move(text);
     banner_time_ = seconds;
@@ -62,7 +74,7 @@ void Match::_physics_process(double delta) {
     if (is_playing()) return;
     ended_time_ += delta;
     // A moment's pause first, so a held key or a last shot doesn't skip it.
-    if (ended_time_ > 1.0 && (input.is_action_just_pressed("restart") || tapped)) {
+    if (auto_reload && ended_time_ > 1.0 && (input.is_action_just_pressed("restart") || tapped)) {
         get_tree()->reload_current_scene();
     }
 }
@@ -70,6 +82,7 @@ void Match::_physics_process(double delta) {
 bool Match::_set(std::string_view key, const Value& value) {
     if (key == "win_text") return value.get(&win_text_);
     if (key == "lose_text") return value.get(&lose_text_);
+    if (key == "auto_reload") return value.get(&auto_reload);
     if (key == "music") return value.get(&music_);
     if (key == "music_gain") {
         real_t g = 0;
@@ -216,15 +229,19 @@ Pickup::Pickup() : Area2D("Pickup") {
 
 bool Pickup::_set(std::string_view key, const Value& value) {
     if (key == "value") return value.get(&value_);
+    if (key == "wins_match") return value.get(&wins_match_);
     return Area2D::_set(key, value);
 }
 
 void Pickup::_ready() {
     body_entered.connect([this](Node2D* body) {
-        if (!body->is_in_group("players") || is_queued_for_deletion()) return;
+        if (!body->is_in_group("players") || is_queued_for_deletion() || !match_playing(get_tree())) return;
         add_score(get_tree(), value_);
         get_tree()->audio().play("res://assets/sfx/item-get.wav", 0.55f);
         collected.emit(value_);
+        if (wins_match_) {
+            if (Match* match = find_match(get_tree())) match->win();
+        }
         queue_free();
     });
 }
@@ -234,8 +251,14 @@ void Pickup::_process(double delta) { time_ += delta; }
 void Pickup::_draw(Canvas& canvas) {
     // Bob gently; drawing only, the collision shape stays put.
     real_t bob = static_cast<real_t>(std::sin(time_ * 4.0)) * 3;
-    canvas.fill_circle({0, bob}, 9, Color{240, 170, 50, 255});
-    canvas.fill_circle({-3, bob - 3}, 3, Color{255, 230, 150, 255});
+    if (wins_match_) {
+        canvas.stroke_circle({0, bob}, 15, Color{255, 240, 170, 220});
+        canvas.fill_circle({0, bob}, 11, Color{240, 170, 50, 255});
+        canvas.fill_circle({-3, bob - 3}, 4, Color{255, 230, 150, 255});
+    } else {
+        canvas.fill_circle({0, bob}, 9, Color{240, 170, 50, 255});
+        canvas.fill_circle({-3, bob - 3}, 3, Color{255, 230, 150, 255});
+    }
 }
 
 namespace {
@@ -369,6 +392,7 @@ void register_common_types(NodeRegistry& registry) {
     registry.add<TouchControls>("TouchControls");
     registry.add<Hud>("Hud");
     registry.add<DebugToggles>("DebugToggles");
+    register_pause_menu_type(registry);
 }
 
 }  // namespace pocket

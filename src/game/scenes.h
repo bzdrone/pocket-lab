@@ -6,12 +6,23 @@
 
 namespace pocket {
 
+class Node;
 class NodeRegistry;
+class SceneTree;
 
 void register_common_types(NodeRegistry& registry);   // common.h
 void register_side_types(NodeRegistry& registry);     // Runner, Patroller, Backdrop
 void register_town_sweep_types(NodeRegistry& registry);  // Streets and waves
+void register_time_to_spare_types(NodeRegistry& registry);  // Time to Spare rally
 void register_input_types(NodeRegistry& registry);    // PenTrail, InputReadout
+void register_menu_types(NodeRegistry& registry);     // LabMenu, MenuEntry
+void register_pause_menu_type(NodeRegistry& registry);  // PauseMenu
+
+// Root-level handler for "back" (Esc / Select / Menu): returns to menu when
+// launched from menu, or quits otherwise.
+void add_back_navigator(Node* root, bool return_to_menu);
+bool back_returns_to_menu(const SceneTree* tree);
+void trigger_back(SceneTree* tree);
 
 // The engine's types, shared features and all lab scenes.
 void register_game_types(NodeRegistry& registry);

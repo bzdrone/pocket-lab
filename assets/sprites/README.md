@@ -40,3 +40,20 @@ changes, then update this file.
     ochre gables, 3 parking lot, 4 town park, 5 slate flat + orange
     gable + tree, 6 crimson gable + olive shop, 7 steel-blue depot + tan
     gable annex.
+
+## time-to-spare-car-40.png
+
+- **Kind:** code-rendered (drawn by code; no generative model).
+- **Source:** [video-toolkit](https://github.com/bzdrone/video-toolkit) (working tree on top of commit `fea0ed4`),
+  still set `stills/2026-12-10-time-to-spare-sprites`, page `sheet`, format
+  `car40` (`npm run still -- time-to-spare-sprites sheet car40`).
+- **SHA-256:** `d5622599402174d3203a134260619a61b7d1143cfa7a6947f50806e7390763f3`
+- **License:** the author's own work, rendered from video-toolkit's MIT
+  code.
+- **Layout** (from the still set's README): 1920 × 120, 32 columns × 2 rows
+  of 60 × 60 cells, pivot at each cell's centre.
+  - Columns are headings: column *i* faces *i* × 11.25° clockwise from
+    facing right; column = `round(heading / (2π / 32)) mod 32`.
+  - Rows: 0 rally car (bonnet lamps lit, light frost dusting), 1 rally car
+    braking (tail lights lit).
+  - Drop shadows fall bottom-right in every column.

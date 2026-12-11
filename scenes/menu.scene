@@ -1,0 +1,29 @@
+; Built-in Pocket Lab game and test-scene picker.
+[scene format=1]
+
+[node name="Menu" type="LabMenu"]
+
+[node name="TimeToSpare" type="MenuEntry" parent="."]
+title = "TIME TO SPARE"
+subtitle = "TOP-DOWN RALLY (TARMAC / GRAVEL / ICE)"
+scene = "res://scenes/time_to_spare.scene"
+
+[node name="TownSweep" type="MenuEntry" parent="."]
+title = "TOWN SWEEP"
+subtitle = "TOP-DOWN TANK WAVES"
+scene = "res://scenes/townsweep.scene"
+
+[node name="Side" type="MenuEntry" parent="."]
+title = "SIDE YARD"
+subtitle = "SIDE-VIEW PLATFORMER TEST SCENE"
+scene = "res://scenes/side.scene"
+
+[node name="Input" type="MenuEntry" parent="."]
+title = "INPUT TEST"
+subtitle = "GAMEPAD, PEN, TOUCH AND MOUSE READOUT"
+scene = "res://scenes/input.scene"
+
+[node name="Quit" type="MenuEntry" parent="."]
+title = "QUIT"
+subtitle = "EXIT POCKET LAB"
+quit = true

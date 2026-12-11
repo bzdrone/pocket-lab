@@ -67,9 +67,11 @@ public:
     Match() : Node("Match") { add_to_group("match"); }
 
     Phase phase = Phase::Playing;
+    bool auto_reload = true;
     bool is_playing() const { return phase == Phase::Playing; }
     void win() { end(Phase::Won); }
     void lose() { end(Phase::Lost); }
+    void reset();
 
     // A large message across the screen for `seconds` (negative: until
     // the scene restarts).
@@ -215,7 +217,8 @@ private:
 };
 
 // A collectable: adds `value` to the score when a player touches it,
-// then frees itself. Makes its own circle shape. Properties: value.
+// then frees itself. Makes its own circle shape. Properties: value,
+// wins_match (default false).
 class Pickup : public Area2D {
 public:
     Pickup();
@@ -230,6 +233,7 @@ protected:
 
 private:
     int value_ = 10;
+    bool wins_match_ = false;
     double time_ = 0;
 };
 
@@ -269,7 +273,7 @@ private:
 // F1 toggles the collision-shape view in every scene.
 class DebugToggles : public Node {
 public:
-    DebugToggles() : Node("DebugToggles") {}
+    DebugToggles() : Node("DebugToggles") { process_mode = ProcessMode::Always; }
 
 protected:
     void _physics_process(double delta) override;

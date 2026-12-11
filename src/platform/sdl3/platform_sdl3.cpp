@@ -199,6 +199,7 @@ bool Sdl3Platform::init(const char* title, std::string res_root, int window_scal
                 SDL_MINOR_VERSION, SDL_MICRO_VERSION, SDL_GetCurrentVideoDriver(),
                 SDL_GetRendererName(renderer_));
     last_ticks_ns_ = SDL_GetTicksNS();
+    key_down_.assign(SDL_SCANCODE_COUNT, 0);
     return true;
 }
 
@@ -214,12 +215,19 @@ constexpr KeyAction kKeyActions[] = {
     {SDL_SCANCODE_LEFT, "move_left"},   {SDL_SCANCODE_A, "move_left"},
     {SDL_SCANCODE_RIGHT, "move_right"}, {SDL_SCANCODE_D, "move_right"},
     {SDL_SCANCODE_UP, "move_up"},       {SDL_SCANCODE_W, "move_up"},
+    {SDL_SCANCODE_UP, "accelerate"},    {SDL_SCANCODE_W, "accelerate"},
     {SDL_SCANCODE_UP, "jump"},          {SDL_SCANCODE_W, "jump"},
     {SDL_SCANCODE_SPACE, "jump"},       {SDL_SCANCODE_DOWN, "move_down"},
+    {SDL_SCANCODE_DOWN, "brake"},       {SDL_SCANCODE_S, "brake"},
     {SDL_SCANCODE_SPACE, "fire"},       {SDL_SCANCODE_Z, "fire"},
-    {SDL_SCANCODE_J, "fire"},           {SDL_SCANCODE_R, "restart"},
-    {SDL_SCANCODE_RETURN, "restart"},
-    {SDL_SCANCODE_S, "move_down"},      {SDL_SCANCODE_F1, "debug_collisions"},
+    {SDL_SCANCODE_J, "fire"},           {SDL_SCANCODE_SPACE, "handbrake"},
+    {SDL_SCANCODE_LSHIFT, "handbrake"}, {SDL_SCANCODE_RSHIFT, "handbrake"},
+    {SDL_SCANCODE_T, "switch_tyres"},   {SDL_SCANCODE_TAB, "switch_tyres"},
+    {SDL_SCANCODE_N, "next_stage"},     {SDL_SCANCODE_R, "restart"},
+    {SDL_SCANCODE_P, "pause"},          {SDL_SCANCODE_RETURN, "restart"},
+    {SDL_SCANCODE_S, "move_down"},
+    {SDL_SCANCODE_F1, "debug_collisions"},
+    {SDL_SCANCODE_ESCAPE, "back"},
 };
 
 struct ButtonAction {
@@ -237,16 +245,37 @@ constexpr ButtonAction kButtonActions[] = {
     {SDL_GAMEPAD_BUTTON_DPAD_DOWN, "move_down"},
     {SDL_GAMEPAD_BUTTON_SOUTH, "jump"},
     {SDL_GAMEPAD_BUTTON_SOUTH, "fire"},
+    {SDL_GAMEPAD_BUTTON_SOUTH, "accelerate"},
     {SDL_GAMEPAD_BUTTON_EAST, "fire"},
+    {SDL_GAMEPAD_BUTTON_EAST, "brake"},
     {SDL_GAMEPAD_BUTTON_WEST, "fire"},
+    {SDL_GAMEPAD_BUTTON_WEST, "handbrake"},
+    {SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, "handbrake"},
+    {SDL_GAMEPAD_BUTTON_NORTH, "next_stage"},
+    {SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, "switch_tyres"},
     {SDL_GAMEPAD_BUTTON_START, "restart"},
+    {SDL_GAMEPAD_BUTTON_START, "pause"},
+    {SDL_GAMEPAD_BUTTON_BACK, "back"},
+    {SDL_GAMEPAD_BUTTON_GUIDE, "back"},
+};
+
+constexpr const char* kPlatformActions[] = {
+    "move_left",    "move_right", "move_up",    "move_down",  "jump",
+    "fire",         "accelerate", "brake",      "handbrake",  "switch_tyres",
+    "next_stage",   "restart",    "pause",      "debug_collisions", "back",
 };
 
 constexpr float kStickDeadzone = 0.35f;
+constexpr float kTriggerDeadzone = 0.05f;
 
 float stick_strength(float value, bool positive) {
     float v = positive ? value : -value;
     return v > kStickDeadzone ? 1.0f : 0.0f;
+}
+
+float trigger_strength(float value) {
+    if (value <= kTriggerDeadzone) return 0.0f;
+    return std::clamp((value - kTriggerDeadzone) / (1.0f - kTriggerDeadzone), 0.0f, 1.0f);
 }
 
 const char* sdl3_button_label_name(SDL_GamepadButtonLabel label) {
@@ -297,6 +326,7 @@ bool map_sdl3_button(Uint8 button, GamepadButton* out) {
         case SDL_GAMEPAD_BUTTON_DPAD_DOWN: *out = GamepadButton::DpadDown; return true;
         case SDL_GAMEPAD_BUTTON_DPAD_LEFT: *out = GamepadButton::DpadLeft; return true;
         case SDL_GAMEPAD_BUTTON_DPAD_RIGHT: *out = GamepadButton::DpadRight; return true;
+        case SDL_GAMEPAD_BUTTON_GUIDE: *out = GamepadButton::Guide; return true;
         default: return false;
     }
 }
@@ -319,15 +349,18 @@ void Sdl3Platform::handle_event(Input& input, SDL_Event& event) {
                 saw_explicit_input_ = true;
                 input.set_active_device(InputDevice::KeyboardMouse);
             }
-            if (event.key.scancode == SDL_SCANCODE_ESCAPE && event.key.down) {
-                quit_requested_ = true;
-            } else if (!event.key.repeat) {
-                for (const KeyAction& k : kKeyActions) {
-                    if (k.key == event.key.scancode) {
-                        input.set_action_strength(k.action, event.key.down ? 1 : 0);
-                    }
+            if (!event.key.repeat) {
+                const size_t sc = static_cast<size_t>(event.key.scancode);
+                if (sc < key_down_.size()) {
+                    key_down_[sc] = event.key.down ? 1 : 0;
+                    sync_actions(input);
                 }
             }
+            break;
+
+        case SDL_EVENT_WINDOW_FOCUS_LOST:
+            std::fill(key_down_.begin(), key_down_.end(), 0);
+            sync_actions(input);
             break;
 
         case SDL_EVENT_GAMEPAD_ADDED:
@@ -357,6 +390,7 @@ void Sdl3Platform::handle_event(Input& input, SDL_Event& event) {
                             input.set_active_device(InputDevice::KeyboardMouse);
                         }
                     }
+                    sync_actions(input);
                 }
             }
             break;
@@ -376,14 +410,7 @@ void Sdl3Platform::handle_event(Input& input, SDL_Event& event) {
                 saw_explicit_input_ = true;
                 input.set_active_device(InputDevice::Gamepad);
             }
-            if (event.gbutton.button == SDL_GAMEPAD_BUTTON_BACK && event.gbutton.down) {
-                quit_requested_ = true;  // Select quits
-            }
-            for (const ButtonAction& b : kButtonActions) {
-                if (b.button == event.gbutton.button) {
-                    input.set_action_strength(b.action, event.gbutton.down ? 1 : 0);
-                }
-            }
+            sync_actions(input);
             break;
         }
         case SDL_EVENT_GAMEPAD_AXIS_MOTION: {
@@ -399,14 +426,10 @@ void Sdl3Platform::handle_event(Input& input, SDL_Event& event) {
             switch (event.gaxis.axis) {
                 case SDL_GAMEPAD_AXIS_LEFTX:
                     pad_state.left_stick.x = v;
-                    input.set_action_strength("move_left", stick_strength(v, false));
-                    input.set_action_strength("move_right", stick_strength(v, true));
                     active_motion = std::fabs(v) > kStickDeadzone;
                     break;
                 case SDL_GAMEPAD_AXIS_LEFTY:
                     pad_state.left_stick.y = v;
-                    input.set_action_strength("move_up", stick_strength(v, false));
-                    input.set_action_strength("move_down", stick_strength(v, true));
                     active_motion = std::fabs(v) > kStickDeadzone;
                     break;
                 case SDL_GAMEPAD_AXIS_RIGHTX:
@@ -419,15 +442,16 @@ void Sdl3Platform::handle_event(Input& input, SDL_Event& event) {
                     break;
                 case SDL_GAMEPAD_AXIS_LEFT_TRIGGER:
                     pad_state.left_trigger = std::max(0.0f, v);
-                    active_motion = pad_state.left_trigger > 0.25f;
+                    active_motion = pad_state.left_trigger > 0.10f;
                     break;
                 case SDL_GAMEPAD_AXIS_RIGHT_TRIGGER:
                     pad_state.right_trigger = std::max(0.0f, v);
-                    active_motion = pad_state.right_trigger > 0.25f;
+                    active_motion = pad_state.right_trigger > 0.10f;
                     break;
                 default:
                     break;
             }
+            sync_actions(input);
             if (active_motion) {
                 saw_explicit_input_ = true;
                 input.set_active_device(InputDevice::Gamepad);
@@ -541,6 +565,50 @@ bool Sdl3Platform::begin_frame(Input& input, double& elapsed) {
     // catch up more than a quarter of a second.
     elapsed = std::min(elapsed, 0.25);
     return true;
+}
+
+void Sdl3Platform::sync_actions(Input& input) {
+    constexpr size_t kActionCount = sizeof(kPlatformActions) / sizeof(kPlatformActions[0]);
+    if (prev_action_strength_.size() != kActionCount) {
+        prev_action_strength_.assign(kActionCount, 0.0f);
+    }
+    const GamepadState& pad = input.gamepad();
+    for (size_t i = 0; i < kActionCount; ++i) {
+        const std::string_view name = kPlatformActions[i];
+        real_t strength = 0.0f;
+        for (const KeyAction& k : kKeyActions) {
+            const size_t sc = static_cast<size_t>(k.key);
+            if (name == k.action && sc < key_down_.size() && key_down_[sc] != 0) {
+                strength = 1.0f;
+            }
+        }
+        if (pad.connected) {
+            for (const ButtonAction& b : kButtonActions) {
+                if (name != b.action) continue;
+                GamepadButton gb{};
+                if (map_sdl3_button(static_cast<Uint8>(b.button), &gb) && pad.is_pressed(gb)) {
+                    strength = 1.0f;
+                }
+            }
+            if (name == "move_left") {
+                strength = std::max(strength, stick_strength(pad.left_stick.x, false));
+            } else if (name == "move_right") {
+                strength = std::max(strength, stick_strength(pad.left_stick.x, true));
+            } else if (name == "move_up") {
+                strength = std::max(strength, stick_strength(pad.left_stick.y, false));
+            } else if (name == "move_down") {
+                strength = std::max(strength, stick_strength(pad.left_stick.y, true));
+            } else if (name == "accelerate") {
+                strength = std::max(strength, trigger_strength(pad.right_trigger));
+            } else if (name == "brake") {
+                strength = std::max(strength, trigger_strength(pad.left_trigger));
+            }
+        }
+        if (strength != prev_action_strength_[i]) {
+            input.set_action_strength(name, strength);
+            prev_action_strength_[i] = strength;
+        }
+    }
 }
 
 int Sdl3Platform::load_clip(std::string_view path) {

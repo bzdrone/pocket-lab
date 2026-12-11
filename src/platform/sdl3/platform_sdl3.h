@@ -46,6 +46,7 @@ public:
 
 private:
     void handle_event(Input& input, SDL_Event& event);
+    void sync_actions(Input& input);
     int load_clip(std::string_view path);
     void play_sound(std::string_view path, real_t gain);
     void apply_music(const MusicCommand& cmd);
@@ -73,6 +74,8 @@ private:
     std::vector<SDL_Gamepad*> gamepads_;
     uint32_t active_gamepad_id_ = 0;
     bool saw_explicit_input_ = false;
+    std::vector<uint8_t> key_down_;
+    std::vector<real_t> prev_action_strength_;
 };
 
 }  // namespace pocket

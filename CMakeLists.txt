@@ -57,7 +57,7 @@ if(POCKET_WITH_YAML_CPP)
     FetchContent_MakeAvailable(pocket_yaml_cpp)
 endif()
 
-add_library(pocket_game_common STATIC src/game/common.cpp)
+add_library(pocket_game_common STATIC src/game/common.cpp src/game/menu_scene.cpp)
 target_link_libraries(pocket_game_common PUBLIC pocket_engine)
 
 add_library(pocket_navigation STATIC src/features/navigation.cpp)
@@ -70,7 +70,9 @@ add_executable(pocket_lab
     src/game/main.cpp
     src/game/input_scene.cpp
     src/game/side_scene.cpp
-    games/town_sweep/town_sweep.cpp)
+    games/town_sweep/town_sweep.cpp
+    games/time_to_spare/time_to_spare.cpp)
+target_include_directories(pocket_lab PRIVATE ${CMAKE_SOURCE_DIR})
 target_link_libraries(pocket_lab PRIVATE pocket_game_common pocket_vehicle_combat)
 
 # Scenes and assets go next to the executable, as they will in a packaged
@@ -80,6 +82,8 @@ add_custom_target(pocket_scenes ALL
         ${CMAKE_SOURCE_DIR}/scenes ${CMAKE_BINARY_DIR}/scenes
     COMMAND ${CMAKE_COMMAND} -E copy_directory
         ${CMAKE_SOURCE_DIR}/games/town_sweep/scenes ${CMAKE_BINARY_DIR}/scenes
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+        ${CMAKE_SOURCE_DIR}/games/time_to_spare/scenes ${CMAKE_BINARY_DIR}/scenes
     COMMAND ${CMAKE_COMMAND} -E copy_directory
         ${CMAKE_SOURCE_DIR}/assets ${CMAKE_BINARY_DIR}/assets
     COMMENT "Copying scenes and assets")
@@ -186,6 +190,18 @@ add_executable(combat_tests
     games/town_sweep/town_sweep.cpp)
 target_link_libraries(combat_tests PRIVATE pocket_game_common pocket_vehicle_combat)
 add_test(NAME combat_tests COMMAND combat_tests)
+add_executable(rally_tests
+    tests/rally_tests.cpp
+    games/time_to_spare/time_to_spare.cpp)
+target_include_directories(rally_tests PRIVATE ${CMAKE_SOURCE_DIR})
+target_link_libraries(rally_tests PRIVATE pocket_game_common)
+add_test(NAME rally_tests COMMAND rally_tests)
+add_executable(menu_tests
+    tests/menu_tests.cpp
+    src/game/input_scene.cpp
+    src/game/side_scene.cpp)
+target_link_libraries(menu_tests PRIVATE pocket_game_common)
+add_test(NAME menu_tests COMMAND menu_tests)
 # The headless runs end at known positions; a change means the scenes or
 # the physics behave differently.
 add_test(NAME headless_side COMMAND pocket_lab --headless --scene side --frames 120)
@@ -205,3 +221,5 @@ add_test(NAME headless_townsweep_lose COMMAND pocket_lab --headless --scene town
 set_tests_properties(headless_townsweep_lose PROPERTIES
     PASS_REGULAR_EXPRESSION "lives 0, health 100, wave 1/4, lost")
 add_test(NAME headless_input COMMAND pocket_lab --headless --scene input --frames 10)
+add_test(NAME headless_time_to_spare COMMAND pocket_lab --headless --scene time_to_spare --frames 10)
+add_test(NAME headless_menu COMMAND pocket_lab --headless --scene menu --frames 10)

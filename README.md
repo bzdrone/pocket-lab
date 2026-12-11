@@ -51,6 +51,7 @@ cmake --build --preset native-debug    # build
 ctest --preset native-debug            # run the tests
 ./build/native-release/pocket_lab      # open the window (after a release build)
 ./build/native-release/pocket_lab --scene townsweep
+./build/native-release/pocket_lab --scene time_to_spare  # multi-surface rally (Slice 1)
 ./build/native-debug/pocket_lab --headless --scene side   # no window, scripted input
 ./build/native-debug/pocket_lab --headless --scene townsweep --frames 1800 --fire  # ...only holding fire
 ```
@@ -153,9 +154,12 @@ Copy `build/port/PocketLab.sh` and `build/port/pocketlab/` to
 lists on the device; Pocket Lab appears under Ports. The launcher writes
 `pocketlab/pocket_lab.log`, whose first line shows the SDL version, video
 driver and renderer (with "accelerated" when the GPU draws), and lists
-gamepads, including any SDL could not map. Controls: d-pad or left stick
-moves, south button jumps and fires, east and west buttons fire, Start
-restarts, Select quits.
+gamepads, including any SDL could not map. `PocketLab.sh` opens the
+`menu` picker by default so you can choose a game or quit. Controls:
+d-pad or left stick moves, south button jumps/fires/accelerates/selects,
+east and west buttons fire/brake/handbrake, Start restarts (or pauses in
+scenes with `PauseMenu`), and Select or Menu (Guide) pauses or returns to
+the menu from a launched game and quits from the menu.
 
 The libstdc++ and libgcc are linked statically, so the binary needs only
 the device's C library and SDL2: glibc 2.38 or later when built on Ubuntu
@@ -243,13 +247,19 @@ areas, white tops on one-way platforms) and Town Sweep's road graph.
 The bottom line shows the video driver and how many pen, touch and mouse
 events have arrived.
 
-- **`side`** (default): a side-on yard twice the screen's width, with
+- **`menu`**: built-in game and test-scene picker (`Time to Spare`, `Town Sweep`,
+  `Side Yard`, `Input Test`, and `Quit`). Default entry point for `PocketLab.sh`
+  on the handheld; `Select`, `Menu` (Guide), or `Esc` returns here from a
+  launched game and quits from the menu.
+- **`side`** (default for `pocket_lab` CLI): a side-on yard twice the screen's width, with
   the camera following the player. Move with the arrows or A/D, jump
-  with Space, W or Up. The shed and garage roofs are jump-through; the
-  fence is too tall to jump from the ground, so the way past it is off
-  the garage roof. A patroller on the garage roof costs a life. On a
-  touch screen, touch the top band to jump and hold the left or right
-  half to move.
+  with Space, W or Up, and pause with `Esc`, `P`, `Start`, `Select`, or
+  `Menu` (Guide) (`PauseMenu` is opt-in per scene). The shed and garage
+  roofs are jump-through; the fence is too tall to jump from the ground,
+  so the way past it is off the garage roof to reach the leaf pile orb
+  and clear the yard (`"YARD CLEAR"`). A patroller on the garage roof
+  costs a life. On a touch screen, touch the top band to jump and hold
+  the left or right half to move.
 - **`townsweep`**: a fixed top-down view over a grid of city blocks, parks,
   parking lots and a central plaza. Left/right turn the tank, up/down
   drive it, Space, Z or J fire. Four waves of enemy tanks and buggies
@@ -261,11 +271,18 @@ events have arrived.
   Enter or a tap plays again. Hold the mouse, pen or a finger down and
   the tank steers towards it. No gravity: the same physics, in floating
   mode.
+- **`time_to_spare`**: Slice 1 of the top-down rally game: three stages
+  (Tarmac, Gravel, Ice) against par timers with car-relative arcade steering,
+  handbrake, following camera, live `T` / `L` tyre cycling (`Street`, `Gravel`,
+  `Spiked`), and `N` / `North` stage switching. See
+  [its README](games/time_to_spare/README.md).
 - **`input`**: draw with a pen, the mouse or a finger, or plug in a
   gamepad. Dot size follows pressure and colour follows tilt; the pen's
   eraser end clears it. The readout shows the pointer's kind, position,
   pressure, tilt and eraser state, plus connected gamepad name, SDL3
   face labels, 4-button diamond, bumpers, triggers, D-pad and sticks.
+  Exit via `Esc`, `Select` / `Menu` (Guide), or the on-screen `MENU` /
+  `QUIT` button.
   Use it to check what a new device or controller passes through.
 
 SDL chooses X11 on the Chromebook by default. To try Wayland:
@@ -280,9 +297,10 @@ SDL chooses X11 on the Chromebook by default. To try Wayland:
 | `src/platform/sdl3/` | The SDL3 platform: window, input, drawing |
 | `src/platform/sdl2/` | The SDL2 platform for the Knulli handheld: window, keys and gamepad, drawing |
 | `src/features/` | Vehicle combat, teams, weapons, healing, damage attribution, and graph navigation |
-| `src/game/` | Lab entry point, common game nodes, and side and input scene code |
+| `src/game/` | Lab entry point, menu picker, common game nodes, and side and input scene code |
 | `games/town_sweep/` | Town Sweep's streets, wave rules, powerups, scenes, and runtime configuration files |
-| `scenes/` | Lab scenes: `side` and `input` |
+| `games/time_to_spare/` | Time to Spare multi-surface rally slice and scenes |
+| `scenes/` | Lab scenes: `menu`, `side`, and `input` |
 | `assets/` | Images and other files scenes use (`res://assets/...`), with provenance |
 | `tests/` | Engine and combat tests (`engine_tests`, `combat_tests`) |
 | `docs/` | Product line analysis (`PLE-DOMAIN.md`), scoping (`PLE-SCOPING.md`), and design principles |
@@ -294,7 +312,8 @@ in C++ and inspired by Godot,
 on SDL3. It has a scene tree, signals, input, drawing in local
 coordinates, cameras and screen-space layers, and a light physics layer
 that serves side-on and top-down games alike, with scenes loaded from
-text files. No game yet: three test scenes. See [PLAN.md](PLAN.md).
+text files. The lab has three test scenes and Time to Spare's multi-surface
+rally slice; no standalone game is finished yet. See [PLAN.md](PLAN.md).
 
 ## AI assistance
 

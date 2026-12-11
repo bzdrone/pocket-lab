@@ -14,12 +14,19 @@
 #include "engine/node2d.h"
 #include "engine/scene_file.h"
 #include "engine/scene_tree.h"
-#include "features/vehicle_combat.h"
 #include "game/scenes.h"
 
 namespace pocket {
 
 namespace {
+
+constexpr Vec2 kExitButtonPos{592.0f, 32.0f};
+constexpr Vec2 kExitButtonSize{120.0f, 30.0f};
+
+bool in_exit_button(Vec2 pos) {
+    return pos.x >= kExitButtonPos.x && pos.x <= kExitButtonPos.x + kExitButtonSize.x &&
+           pos.y >= kExitButtonPos.y && pos.y <= kExitButtonPos.y + kExitButtonSize.y;
+}
 
 const char* kind_name(PointerKind kind) {
     switch (kind) {
@@ -40,6 +47,7 @@ protected:
         (void)delta;
         const PointerState& p = get_tree()->input().pointer();
         if (!p.down) return;
+        if (!p.eraser && in_exit_button(p.position)) return;
         if (p.eraser) {
             dots_.clear();
             return;
@@ -73,11 +81,31 @@ public:
     InputReadout() : Node("InputReadout") {}
 
 protected:
+    void _ready() override {
+        if (SceneTree* tree = get_tree()) {
+            pointer_was_down_ = tree->input().pointer().down;
+        }
+    }
+
+    void _physics_process(double delta) override {
+        (void)delta;
+        SceneTree* tree = get_tree();
+        if (!tree) return;
+        const PointerState& p = tree->input().pointer();
+        const bool pointer_down = p.down;
+        const bool pointer_tapped = pointer_down && !pointer_was_down_;
+        pointer_was_down_ = pointer_down;
+        if (pointer_tapped && in_exit_button(p.position)) {
+            trigger_back(tree);
+        }
+    }
+
     void _draw(Canvas& canvas) override {
         const Input& input = get_tree()->input();
         const PointerState& p = input.pointer();
         const GamepadState& pad = input.gamepad();
         const InputDevice device = input.active_device();
+        const bool to_menu = back_returns_to_menu(get_tree());
 
         const Color hint{150, 160, 180, 255};
         const Color text{220, 230, 240, 255};
@@ -93,7 +121,14 @@ protected:
             const std::string_view sv(active_buf);
             canvas.draw_text({712 - 16 * static_cast<real_t>(sv.size()), 8}, sv, accent, 2);
         }
-        canvas.draw_text({8, 28}, "eraser clears; Esc or Select quits", hint, 2);
+        canvas.draw_text({8, 28},
+                         to_menu ? "eraser clears; Esc/Select: menu" : "eraser clears; Esc/Select: quit",
+                         hint, 2);
+        const Color exit_border = to_menu ? Color{120, 235, 255, 255} : Color{255, 110, 96, 255};
+        canvas.fill_rect(kExitButtonPos, kExitButtonSize, Color{30, 41, 59, 235});
+        canvas.stroke_rect(kExitButtonPos, kExitButtonSize, exit_border);
+        canvas.draw_text({kExitButtonPos.x + 28.0f, kExitButtonPos.y + 7.0f},
+                         to_menu ? "MENU" : "QUIT", text, 2);
         char line[128];
         std::snprintf(line, sizeof line, "%-5s %s  x%5.1f y%5.1f", kind_name(p.kind),
                       p.down ? "down" : "up  ", static_cast<double>(p.position.x),
@@ -197,6 +232,7 @@ protected:
             {GamepadButton::West, "WEST"},           {GamepadButton::North, "NORTH"},
             {GamepadButton::LeftShoulder, "L"},      {GamepadButton::RightShoulder, "R"},
             {GamepadButton::Start, "START"},         {GamepadButton::Back, "BACK"},
+            {GamepadButton::Guide, "GUIDE"},
             {GamepadButton::DpadUp, "DPAD_U"},       {GamepadButton::DpadDown, "DPAD_D"},
             {GamepadButton::DpadLeft, "DPAD_L"},     {GamepadButton::DpadRight, "DPAD_R"},
         };
@@ -242,6 +278,9 @@ protected:
         draw_prompt_glyph(canvas, {374, 414}, {PromptGlyphKind::Badge, "R", 0}, 2, text, accent);
         draw_prompt_glyph(canvas, {408, 414}, {PromptGlyphKind::Badge, "START", 0}, 2, text, accent);
     }
+
+private:
+    bool pointer_was_down_ = true;
 };
 
 }  // namespace
@@ -249,15 +288,6 @@ protected:
 void register_input_types(NodeRegistry& registry) {
     registry.add<PenTrail>("PenTrail");
     registry.add<InputReadout>("InputReadout");
-}
-
-void register_game_types(NodeRegistry& registry) {
-    register_engine_types(registry);
-    register_common_types(registry);
-    register_side_types(registry);
-    register_vehicle_combat_types(registry);
-    register_town_sweep_types(registry);
-    register_input_types(registry);
 }
 
 }  // namespace pocket

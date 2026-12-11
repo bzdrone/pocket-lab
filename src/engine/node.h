@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -78,6 +79,16 @@ public:
     bool set(std::string_view key, const Value& value) { return _set(key, value); }
 
     // --- Tree membership and freeing ---
+    enum class ProcessMode : uint8_t {
+        Inherit,
+        Pausable,
+        WhenPaused,
+        Always,
+    };
+
+    ProcessMode process_mode = ProcessMode::Inherit;
+    bool can_process() const;
+
     bool is_inside_tree() const { return tree_ != nullptr; }
     SceneTree* get_tree() const { return tree_; }
     void queue_free();
@@ -105,11 +116,12 @@ protected:
 private:
     friend class SceneTree;
 
+    bool can_process_when(bool tree_paused) const;
     void propagate_enter_tree(SceneTree* tree);
     void propagate_ready();
     void propagate_exit_tree();
-    void propagate_physics_process(double delta);
-    void propagate_process(double delta);
+    void propagate_physics_process(double delta, bool tree_paused);
+    void propagate_process(double delta, bool tree_paused);
     // Draws this subtree; `parent_transform` maps the parent's local
     // coordinates to screen pixels. CanvasLayer subtrees are skipped here
     // and drawn by the SceneTree afterwards.
