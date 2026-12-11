@@ -5,7 +5,7 @@
 
 [node name="TimeToSpare" type="MenuEntry" parent="."]
 title = "TIME TO SPARE"
-subtitle = "TOP-DOWN RALLY (TARMAC / GRAVEL / ICE)"
+subtitle = "TOP-DOWN RALLY (8 STAGES, 4 SURFACES)"
 scene = "res://scenes/time_to_spare.scene"
 
 [node name="TownSweep" type="MenuEntry" parent="."]

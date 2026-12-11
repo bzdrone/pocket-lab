@@ -12,29 +12,46 @@ code.
 
 ## Status (Slice 1 — Multi-surface stages)
 
-Three playable stages are in place in `time_to_spare.scene` (with live stage and
-tyre cycling for hand playtesting):
+Eight playable stages across two rounds are in place in `time_to_spare.scene`
+(with live stage and tyre cycling for hand playtesting):
+
+### Round 1 — Sprint stages
 
 1. **Stage 1 · Tarmac** (18 s par) — village sweepers, dashed center line, kerbs
    and cottages; `Street` tyres hook up cleanly.
 2. **Stage 2 · Gravel** (20 s par) — pine forest S-bends and twin ruts;
    `Gravel` tyres carve cleanly while `Street` slides wide.
-3. **Stage 3 · Ice** (22 s par) — mountain switchbacks onto a frozen lake;
-   `Spiked` tyres bite while `Street` and `Gravel` slide into snowbanks.
+3. **Stage 3 · Mud** (21 s par) — bog woods, deep ruts, and standing puddles
+   with higher rolling drag; `Mud` tyres pull cleanly while `Street` bogs
+   down.
+4. **Stage 4 · Ice** (22 s par) — mountain switchbacks onto a frozen lake;
+   `Spiked` tyres bite while other compounds slide into snowbanks.
+
+### Round 2 — Long technical stages (~2x length, hairpins & S-sections)
+
+5. **Stage 5 · Tarmac 2** (40 s par) — long alpine village route with
+   S-chicanes and double hairpins.
+6. **Stage 6 · Gravel 2** (44 s par) — long timber canyon with stacked
+   hairpins and switchback S-bends.
+7. **Stage 7 · Mud 2** (46 s par) — long peatland course with deep
+   switchbacks and S-chicanes.
+8. **Stage 8 · Ice 2** (48 s par) — long glacier hairpin climbs leading onto
+   an expanded frozen lake.
 
 Driving feel and par-time tuning still need hand playtesting.
 
-From the Pocket Lab root, after building the `windows-native` preset (or
-`native-release` on Linux):
+From the Pocket Lab root, using the `pl` workflow helper (or running the built
+executable directly):
 
 ```sh
-./build/windows-native/pocket_lab.exe --scene time_to_spare
+pl run time_to_spare
 ./build/windows-native/pocket_lab.exe --headless --scene time_to_spare --frames 60
 ```
 
-CTest includes `rally_tests` (3-stage sampling, the 3×3 terrain-material × tyre
-handling matrix, localized surface patches, tyre/stage cycling, restart,
-autopilot clears on all 3 stages, and timeout) and `headless_time_to_spare`.
+CTest includes `rally_tests` (8-stage geometry and non-overlap checks, the 4×4
+terrain-material × tyre handling matrix, localized surface patches,
+tyre/stage cycling, restart, autopilot clears on all 8 stages, and timeout) and
+`headless_time_to_spare`.
 
 ## Controls
 
@@ -44,15 +61,16 @@ autopilot clears on all 3 stages, and timeout) and `headless_time_to_spare`.
 | Accelerate | Up or W | South button (A) or Right Trigger |
 | Brake / Reverse | Down or S | East button (B) or Left Trigger |
 | Handbrake | Space or Shift | West button (X) or R bumper |
-| Swap tyres (Street ↔ Gravel ↔ Spiked) | T or Tab | L bumper |
-| Next stage (1 → 2 → 3 → 1) | N | North button (Y) |
+| Swap tyres (Street ↔ Gravel ↔ Mud ↔ Spiked) | T or Tab | L bumper |
+| Next stage (1 → … → 8 → 1) | N | North button (Y) |
 | Restart stage | R or Enter | Start |
 
 ## First Playable Roadmap
 
-- **Slice 1 (built):** Terrain materials (`Tarmac`, `Gravel`, `Ice`, `Verge`,
-  `HardBank`), localized surface patch overrides, 3×3 `(material, tyre)`
-  handling matrix, surface-derived tracks/spray, and 3 playable stages.
+- **Slice 1 (built):** Terrain materials (`Tarmac`, `Gravel`, `Mud`, `Ice`,
+  `Verge`, `HardBank`), localized surface patch overrides, 4×4 `(material, tyre)`
+  handling matrix, surface-derived tracks/spray, and 8 playable stages across
+  2 rounds.
 - **Slice 2 (next):** Run progression (`Tarmac → Gravel → Ice`), **Time Bank**,
   and **Service Park** shop where banked seconds buy tyres (arcade retry/restart
   on `TIME UP` without soft-lock safety yet).
@@ -64,7 +82,7 @@ autopilot clears on all 3 stages, and timeout) and `headless_time_to_spare`.
 ## Files
 
 - `time_to_spare.h` / `time_to_spare.cpp`: `RallyCourse`, `RallyEffects`,
-  `RallyCar`, `RallyStage`, `RallyHud`, 3×3 handling matrix, and registration.
+  `RallyCar`, `RallyStage`, `RallyHud`, 4×4 handling matrix, and registration.
 - `scenes/time_to_spare.scene`: multi-surface rally scene, copied into the
   executable's `scenes/` folder at build time.
 - `../../assets/sprites/time-to-spare-car-40.png`: 32-heading × 2-row

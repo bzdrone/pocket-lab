@@ -1,6 +1,7 @@
-// Time to Spare multi-surface rally tests: 3-stage course sampling,
-// 3x3 terrain-material x tyre handling matrix, localized surface patches,
-// tyre/stage cycling + restart, autopilot clears on all 3 stages, and timeout.
+// Time to Spare multi-surface rally tests: 8-stage geometry and non-overlap
+// checks, 4x4 terrain-material x tyre handling matrix, localized surface
+// patches, tyre/stage cycling + restart, autopilot clears on all 8 stages,
+// and timeout.
 
 #include <cmath>
 #include <cstdio>
@@ -74,14 +75,31 @@ limit_bottom = 1040
 [node name="Stage" type="RallyStage" parent="."]
 )";
 
-void test_three_stages_and_sampling() {
+real_t total_abs_turn(const RallyCourse& course) {
+    const auto& samples = course.get_samples();
+    real_t sum = 0;
+    for (size_t i = 1; i < samples.size(); ++i) {
+        real_t d = std::fmod(samples[i].heading - samples[i - 1].heading + 3.14159265f, 6.2831853f);
+        if (d < 0) d += 6.2831853f;
+        d -= 3.14159265f;
+        sum += std::fabs(d);
+    }
+    return sum;
+}
+
+void test_all_eight_stages_and_geometry() {
     RallyCourse course;
-    for (int s = 1; s <= 3; ++s) {
+    real_t lengths[RallyCourse::kStageCount + 1]{};
+    real_t turns[RallyCourse::kStageCount + 1]{};
+
+    for (int s = 1; s <= RallyCourse::kStageCount; ++s) {
         course.set_stage(s);
         CHECK(course.get_stage() == s);
         CHECK(course.get_length() > 3000.0f);
         CHECK(course.get_finish_distance() > course.get_checkpoint_distance());
         CHECK(course.get_checkpoint_distance() > course.get_start_distance());
+        lengths[s] = course.get_length();
+        turns[s] = total_abs_turn(course);
 
         const RoutePose start = course.sample_distance(course.get_start_distance());
         const CourseSample center = course.sample_point(start.position);
@@ -97,23 +115,47 @@ void test_three_stages_and_sampling() {
 
         const CourseSample bank = course.sample_point(start.position + start.normal * 120.0f);
         CHECK(bank.past_bank);
+
+        // Non-overlap invariant across distant legs of each course.
+        const auto& samples = course.get_samples();
+        real_t min_sep = 1e9f;
+        for (size_t i = 0; i < samples.size(); ++i) {
+            for (size_t j = i + 1; j < samples.size(); ++j) {
+                if (samples[j].distance - samples[i].distance <= 420.0f) continue;
+                const real_t d = (samples[j].position - samples[i].position).length();
+                if (d < min_sep) min_sep = d;
+            }
+        }
+        if (min_sep < 220.0f) {
+            std::printf("stage %d min distant separation %.1f px\n", s, static_cast<double>(min_sep));
+        }
+        CHECK(min_sep >= 220.0f);
     }
 
-    course.set_stage(1);
-    CHECK(course.get_base_material() == TerrainMaterial::Tarmac);
-    CHECK(std::fabs(course.get_par_time() - 18.0f) < 0.1f);
+    // Round 2 stages are ~2x as long and have significantly more turning (hairpins & S-sections).
+    for (int s = 1; s <= 4; ++s) {
+        CHECK(lengths[s + 4] >= 1.9f * lengths[s]);
+        CHECK(turns[s + 4] > 1.7f * turns[s]);
+    }
 
-    course.set_stage(2);
-    CHECK(course.get_base_material() == TerrainMaterial::Gravel);
-    CHECK(std::fabs(course.get_par_time() - 20.0f) < 0.1f);
-
-    course.set_stage(3);
-    CHECK(course.get_base_material() == TerrainMaterial::Ice);
-    CHECK(std::fabs(course.get_par_time() - 22.0f) < 0.1f);
-    const RoutePose fin = course.sample_distance(course.get_finish_distance());
-    const CourseSample lake = course.sample_point(fin.position);
-    CHECK(lake.on_road);
-    CHECK(lake.on_lake);
+    const TerrainMaterial expected_mats[RallyCourse::kStageCount] = {
+        TerrainMaterial::Tarmac, TerrainMaterial::Gravel, TerrainMaterial::Mud, TerrainMaterial::Ice,
+        TerrainMaterial::Tarmac, TerrainMaterial::Gravel, TerrainMaterial::Mud, TerrainMaterial::Ice,
+    };
+    const real_t expected_pars[RallyCourse::kStageCount] = {
+        18.0f, 20.0f, 21.0f, 22.0f, 40.0f, 44.0f, 46.0f, 48.0f,
+    };
+    for (int s = 1; s <= RallyCourse::kStageCount; ++s) {
+        course.set_stage(s);
+        CHECK(course.get_base_material() == expected_mats[s - 1]);
+        CHECK(std::fabs(course.get_par_time() - expected_pars[s - 1]) < 0.1f);
+        if (s == 4 || s == 8) {
+            const RoutePose fin = course.sample_distance(course.get_finish_distance());
+            const CourseSample lake = course.sample_point(fin.position);
+            CHECK(lake.on_road);
+            CHECK(lake.on_lake);
+        }
+    }
 }
 
 void test_material_tyre_handling_matrix() {
@@ -133,26 +175,41 @@ void test_material_tyre_handling_matrix() {
         return car->get_course_distance();
     };
 
-    // On Tarmac: Street > Gravel > Spiked
+    // On Tarmac (stage 1): Street > Gravel > Mud > Spiked
     const real_t tarmac_street = run_straight(1, TyreKind::Street);
     const real_t tarmac_gravel = run_straight(1, TyreKind::Gravel);
+    const real_t tarmac_mud = run_straight(1, TyreKind::Mud);
     const real_t tarmac_spiked = run_straight(1, TyreKind::Spiked);
     CHECK(tarmac_street > tarmac_gravel + 20.0f);
-    CHECK(tarmac_gravel > tarmac_spiked + 20.0f);
+    CHECK(tarmac_gravel > tarmac_mud + 10.0f);
+    CHECK(tarmac_mud > tarmac_spiked + 5.0f);
 
-    // On Gravel: Gravel > Spiked > Street
+    // On Gravel (stage 2): Gravel > Mud > Spiked > Street
     const real_t gravel_gravel = run_straight(2, TyreKind::Gravel);
+    const real_t gravel_mud = run_straight(2, TyreKind::Mud);
     const real_t gravel_spiked = run_straight(2, TyreKind::Spiked);
     const real_t gravel_street = run_straight(2, TyreKind::Street);
-    CHECK(gravel_gravel > gravel_spiked + 15.0f);
+    CHECK(gravel_gravel > gravel_mud + 8.0f);
+    CHECK(gravel_mud > gravel_spiked + 5.0f);
     CHECK(gravel_spiked > gravel_street + 20.0f);
 
-    // On Ice: Spiked > Gravel > Street
-    const real_t ice_spiked = run_straight(3, TyreKind::Spiked);
-    const real_t ice_gravel = run_straight(3, TyreKind::Gravel);
-    const real_t ice_street = run_straight(3, TyreKind::Street);
+    // On Mud (stage 3): Mud > Gravel > Spiked > Street
+    const real_t mud_mud = run_straight(3, TyreKind::Mud);
+    const real_t mud_gravel = run_straight(3, TyreKind::Gravel);
+    const real_t mud_spiked = run_straight(3, TyreKind::Spiked);
+    const real_t mud_street = run_straight(3, TyreKind::Street);
+    CHECK(mud_mud > mud_gravel + 25.0f);
+    CHECK(mud_gravel > mud_spiked + 20.0f);
+    CHECK(mud_spiked > mud_street + 20.0f);
+
+    // On Ice (stage 4): Spiked > Gravel > Mud > Street
+    const real_t ice_spiked = run_straight(4, TyreKind::Spiked);
+    const real_t ice_gravel = run_straight(4, TyreKind::Gravel);
+    const real_t ice_mud = run_straight(4, TyreKind::Mud);
+    const real_t ice_street = run_straight(4, TyreKind::Street);
     CHECK(ice_spiked > ice_gravel + 60.0f);
-    CHECK(ice_gravel > ice_street + 30.0f);
+    CHECK(ice_gravel > ice_mud + 5.0f);
+    CHECK(ice_mud > ice_street + 15.0f);
 
     auto run_corner_slip = [&](int stage, TyreKind tyre, real_t* out_vel_angle) -> real_t {
         SceneTree tree;
@@ -176,14 +233,23 @@ void test_material_tyre_handling_matrix() {
     };
 
     // Matching tyre slides less and carves corners sharper than mismatched tyres.
-    real_t g_st_ang = 0, g_gr_ang = 0, i_st_ang = 0, i_gr_ang = 0, i_sp_ang = 0;
+    real_t g_st_ang = 0, g_gr_ang = 0;
+    real_t m_st_ang = 0, m_gr_ang = 0, m_md_ang = 0;
+    real_t i_st_ang = 0, i_gr_ang = 0, i_sp_ang = 0;
     const real_t g_street = run_corner_slip(2, TyreKind::Street, &g_st_ang);
     const real_t g_gravel = run_corner_slip(2, TyreKind::Gravel, &g_gr_ang);
-    (void)run_corner_slip(3, TyreKind::Street, &i_st_ang);
-    const real_t i_gravel = run_corner_slip(3, TyreKind::Gravel, &i_gr_ang);
-    const real_t i_spiked = run_corner_slip(3, TyreKind::Spiked, &i_sp_ang);
+    const real_t m_street = run_corner_slip(3, TyreKind::Street, &m_st_ang);
+    const real_t m_gravel = run_corner_slip(3, TyreKind::Gravel, &m_gr_ang);
+    const real_t m_mud = run_corner_slip(3, TyreKind::Mud, &m_md_ang);
+    (void)run_corner_slip(4, TyreKind::Street, &i_st_ang);
+    const real_t i_gravel = run_corner_slip(4, TyreKind::Gravel, &i_gr_ang);
+    const real_t i_spiked = run_corner_slip(4, TyreKind::Spiked, &i_sp_ang);
     CHECK(g_street > g_gravel + 0.10f);
     CHECK(g_gr_ang > g_st_ang + 0.10f);
+    CHECK(m_street > m_mud + 0.08f);
+    CHECK(m_gravel > m_mud + 0.05f);
+    CHECK(m_md_ang > m_st_ang + 0.25f);
+    CHECK(m_md_ang > m_gr_ang + 0.08f);
     CHECK(i_gravel > i_spiked + 0.10f);
     CHECK(i_sp_ang > i_st_ang + 0.50f);
     CHECK(i_sp_ang > i_gr_ang + 0.30f);
@@ -192,7 +258,8 @@ void test_material_tyre_handling_matrix() {
 void test_surface_patch_override() {
     const NodeRegistry reg = make_registry();
 
-    auto corner_on_patch = [&](bool with_ice_patch, real_t* out_vel_angle) -> real_t {
+    auto corner_on_patch = [&](TerrainMaterial patch_mat, bool apply_patch,
+                               real_t* out_vel_angle, real_t* out_speed) -> real_t {
         SceneTree tree;
         CHECK(load_scene_text(tree, reg, kTestStageScene));
         RallyCourse* course = find_rally_course(&tree);
@@ -200,14 +267,15 @@ void test_surface_patch_override() {
         RallyCar* car = find_rally_car(&tree);
         course->set_stage(1);
         car->set_tyre(TyreKind::Street);
-        if (with_ice_patch) {
-            course->add_surface_patch(450.0f, 950.0f, TerrainMaterial::Ice);
+        if (apply_patch) {
+            course->add_surface_patch(450.0f, 950.0f, patch_mat);
         }
         st->reset_run();
         tree.input().press("accelerate");
         for (int i = 0; i < 75; ++i) tree.step_physics();  // enters ~d=560
         CHECK(car->get_current_material() ==
-              (with_ice_patch ? TerrainMaterial::Ice : TerrainMaterial::Tarmac));
+              (apply_patch ? patch_mat : TerrainMaterial::Tarmac));
+        if (out_speed) *out_speed = car->get_speed();
         tree.input().press("move_right");
         real_t peak_slip = 0;
         for (int i = 0; i < 24; ++i) {
@@ -218,11 +286,14 @@ void test_surface_patch_override() {
         return peak_slip;
     };
 
-    real_t dry_ang = 0, patch_ang = 0;
-    const real_t dry_slip = corner_on_patch(false, &dry_ang);
-    const real_t patch_slip = corner_on_patch(true, &patch_ang);
-    CHECK(patch_slip > dry_slip + 0.08f);
-    CHECK(dry_ang > patch_ang + 0.40f);
+    real_t dry_ang = 0, dry_speed = 0, ice_ang = 0, mud_ang = 0, mud_speed = 0;
+    const real_t dry_slip = corner_on_patch(TerrainMaterial::Tarmac, false, &dry_ang, &dry_speed);
+    const real_t ice_slip = corner_on_patch(TerrainMaterial::Ice, true, &ice_ang, nullptr);
+    const real_t mud_slip = corner_on_patch(TerrainMaterial::Mud, true, &mud_ang, &mud_speed);
+    CHECK(ice_slip > dry_slip + 0.08f);
+    CHECK(dry_ang > ice_ang + 0.40f);
+    CHECK(mud_slip > dry_slip + 0.06f);
+    CHECK(dry_speed > mud_speed + 30.0f);
 }
 
 void tap_action(SceneTree& tree, const char* action) {
@@ -239,41 +310,67 @@ void test_tyre_stage_cycling_and_restart() {
     RallyCourse* course = find_rally_course(&tree);
     RallyCar* car = find_rally_car(&tree);
     RallyStage* stage = find_rally_stage(&tree);
+    Camera2D* cam = tree.get_current_camera();
     CHECK(course->get_stage() == 1);
     CHECK(car->get_tyre() == TyreKind::Street);
+    CHECK(cam != nullptr);
 
-    // Cycle tyres: Street -> Gravel -> Spiked -> Street.
+    // Cycle tyres: Street -> Gravel -> Mud -> Spiked -> Street.
     tap_action(tree, "switch_tyres");
     CHECK(car->get_tyre() == TyreKind::Gravel);
+    tap_action(tree, "switch_tyres");
+    CHECK(car->get_tyre() == TyreKind::Mud);
+    tap_action(tree, "switch_tyres");
+    CHECK(car->get_tyre() == TyreKind::Spiked);
+    tap_action(tree, "switch_tyres");
+    CHECK(car->get_tyre() == TyreKind::Street);
 
+    tap_action(tree, "switch_tyres");
+    tap_action(tree, "switch_tyres");
     tap_action(tree, "switch_tyres");
     CHECK(car->get_tyre() == TyreKind::Spiked);
 
-    // Switch stage: 1 -> 2 -> 3 -> 1, preserving tyre and resetting timer/position.
+    // Switch through all 8 stages: 1 -> 2 -> ... -> 8 -> 1, preserving tyre and updating camera limits.
     tree.input().press("accelerate");
     for (int i = 0; i < 30; ++i) tree.step_physics();
     CHECK(car->get_course_distance() > 270.0f);
 
-    tap_action(tree, "next_stage");
-    CHECK(course->get_stage() == 2);
-    CHECK(car->get_tyre() == TyreKind::Spiked);
-    CHECK(std::fabs(car->get_course_distance() - 260.0f) < 1.0f);
-    CHECK(std::fabs(stage->get_time_remaining() - 20.0f) < 0.2f);
+    const real_t expected_pars[RallyCourse::kStageCount] = {
+        18.0f, 20.0f, 21.0f, 22.0f, 40.0f, 44.0f, 46.0f, 48.0f,
+    };
+    for (int s = 2; s <= RallyCourse::kStageCount; ++s) {
+        tap_action(tree, "next_stage");
+        CHECK(course->get_stage() == s);
+        CHECK(car->get_tyre() == TyreKind::Spiked);
+        CHECK(std::fabs(car->get_course_distance() - 260.0f) < 1.0f);
+        CHECK(std::fabs(stage->get_time_remaining() - expected_pars[s - 1]) < 0.2f);
+        if (cam) {
+            CHECK(std::fabs(cam->limit_right - course->get_world_max().x) < 1.0f);
+            CHECK(std::fabs(cam->limit_bottom - course->get_world_max().y) < 1.0f);
+        }
+    }
 
+    // Wrap 8 -> 1.
+    tap_action(tree, "next_stage");
+    CHECK(course->get_stage() == 1);
+    if (cam) {
+        CHECK(std::fabs(cam->limit_right - 3440.0f) < 1.0f);
+        CHECK(std::fabs(cam->limit_bottom - 1040.0f) < 1.0f);
+    }
+
+    // Restart preserves stage and Spiked tyre.
+    tap_action(tree, "next_stage");
     tap_action(tree, "next_stage");
     CHECK(course->get_stage() == 3);
-    CHECK(std::fabs(stage->get_time_remaining() - 22.0f) < 0.2f);
-
-    // Restart preserves stage 3 and Spiked tyre.
     for (int i = 0; i < 30; ++i) tree.step_physics();
     tap_action(tree, "restart");
     CHECK(course->get_stage() == 3);
     CHECK(car->get_tyre() == TyreKind::Spiked);
     CHECK(std::fabs(car->get_course_distance() - 260.0f) < 1.0f);
-    CHECK(stage->get_time_remaining() > 21.8f);
+    CHECK(stage->get_time_remaining() > 20.8f);
 }
 
-void test_win_all_three_stages_and_timeout_loss() {
+void test_win_all_eight_stages_and_timeout_loss() {
     const NodeRegistry reg = make_registry();
 
     // Loss on timeout.
@@ -287,9 +384,12 @@ void test_win_all_three_stages_and_timeout_loss() {
         CHECK(stage->get_time_remaining() == 0.0f);
     }
 
-    // Win each of the 3 stages with an autopilot on its matching tyre.
-    const TyreKind matching[3] = {TyreKind::Street, TyreKind::Gravel, TyreKind::Spiked};
-    for (int s = 1; s <= 3; ++s) {
+    // Win all 8 stages with an autopilot on its matching tyre.
+    const TyreKind matching[RallyCourse::kStageCount] = {
+        TyreKind::Street, TyreKind::Gravel, TyreKind::Mud, TyreKind::Spiked,
+        TyreKind::Street, TyreKind::Gravel, TyreKind::Mud, TyreKind::Spiked,
+    };
+    for (int s = 1; s <= RallyCourse::kStageCount; ++s) {
         SceneTree tree;
         CHECK(load_scene_text(tree, reg, kTestStageScene));
         Match* match = find_match(&tree);
@@ -300,20 +400,23 @@ void test_win_all_three_stages_and_timeout_loss() {
         car->set_tyre(matching[s - 1]);
         stage->reset_run();
 
-        tree.input().press("accelerate");
         const int max_ticks = static_cast<int>(course->get_par_time() * 60.0f);
         for (int i = 0; i < max_ticks && match->is_playing(); ++i) {
             const real_t lookahead =
-                std::min(course->get_length(), car->get_course_distance() + 90.0f);
+                std::min(course->get_length(), car->get_course_distance() + 85.0f);
             const RoutePose target = course->sample_distance(lookahead);
             const Vec2 to_target = target.position - car->position;
             const real_t desired = std::atan2(to_target.y, to_target.x);
             real_t diff = std::fmod(desired - car->get_heading() + 3.14159265f, 6.2831853f);
             if (diff < 0) diff += 6.2831853f;
             diff -= 3.14159265f;
+            tree.input().set_action_strength("accelerate", std::fabs(diff) > 0.60f ? 0.35f : 1.0f);
             tree.input().set_action_strength("move_left", diff < -0.06f ? 1.0f : 0.0f);
             tree.input().set_action_strength("move_right", diff > 0.06f ? 1.0f : 0.0f);
             tree.step_physics();
+        }
+        if (match->phase != Match::Phase::Won || stage->get_time_to_spare() <= 3.0f) {
+            std::printf("stage %d spare=%.2f\n", s, static_cast<double>(stage->get_time_to_spare()));
         }
         CHECK(match->phase == Match::Phase::Won);
         CHECK(stage->has_crossed_checkpoint());
@@ -380,11 +483,11 @@ void test_keyboard_and_trigger_throttle_parity() {
 }  // namespace
 
 int main() {
-    test_three_stages_and_sampling();
+    test_all_eight_stages_and_geometry();
     test_material_tyre_handling_matrix();
     test_surface_patch_override();
     test_tyre_stage_cycling_and_restart();
-    test_win_all_three_stages_and_timeout_loss();
+    test_win_all_eight_stages_and_timeout_loss();
     test_real_scene_headless();
     test_keyboard_and_trigger_throttle_parity();
     if (g_failures > 0) {

@@ -14,9 +14,16 @@ namespace pocket {
 
 class Sprite2D;
 
-enum class TerrainMaterial : uint8_t { Tarmac = 0, Gravel = 1, Ice = 2, Verge = 3, HardBank = 4 };
+enum class TerrainMaterial : uint8_t {
+    Tarmac = 0,
+    Gravel = 1,
+    Mud = 2,
+    Ice = 3,
+    Verge = 4,
+    HardBank = 5
+};
 
-enum class TyreKind : uint8_t { Street = 0, Gravel = 1, Spiked = 2 };
+enum class TyreKind : uint8_t { Street = 0, Gravel = 1, Mud = 2, Spiked = 3 };
 
 struct SurfaceHandling {
     real_t max_speed = 0;
@@ -57,10 +64,13 @@ struct CourseSample {
     bool on_lake = false;
 };
 
-// Multi-surface rally course (Stage 1: Tarmac, Stage 2: Gravel, Stage 3: Ice)
-// with optional localized road material patches. Joins group "rally_course".
+// Multi-surface rally course across 2 rounds (Round 1: 1 Tarmac, 2 Gravel,
+// 3 Mud, 4 Ice; Round 2: 5..8 longer hairpin and S-section stages) with
+// optional localized road material patches. Joins group "rally_course".
 class RallyCourse : public Node2D {
 public:
+    static constexpr int kStageCount = 8;
+
     RallyCourse();
 
     void set_stage(int stage_number);
@@ -82,6 +92,8 @@ public:
     real_t get_start_distance() const { return start_distance_; }
     real_t get_checkpoint_distance() const { return checkpoint_distance_; }
     real_t get_finish_distance() const { return finish_distance_; }
+    Vec2 get_world_min() const { return world_min_; }
+    Vec2 get_world_max() const { return world_max_; }
     const std::vector<RoutePose>& get_samples() const { return samples_; }
 
 protected:
@@ -127,6 +139,8 @@ private:
     real_t total_length_ = 0;
 
     bool has_lake_ = false;
+    Vec2 world_min_{0, 0};
+    Vec2 world_max_{3440, 1040};
     Vec2 lake_center_{2720, 620};
     Vec2 lake_radii_{490, 235};
 

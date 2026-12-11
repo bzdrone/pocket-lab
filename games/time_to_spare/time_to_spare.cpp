@@ -33,6 +33,7 @@ constexpr Color kRed{255, 61, 51, 255};
 constexpr Color kGreen{79, 211, 107, 255};
 constexpr Color kIceCyan{120, 235, 255, 255};
 constexpr Color kGravelTan{184, 156, 108, 255};
+constexpr Color kMudAccent{196, 138, 86, 255};
 constexpr Color kStreetTint{196, 210, 226, 255};
 
 // Stage 1 — Tarmac (village).
@@ -57,7 +58,18 @@ constexpr Color kGravelRoad{184, 156, 108, 255};
 constexpr Color kGravelEdge{154, 127, 82, 255};
 constexpr Color kGravelRut{141, 113, 72, 255};
 
-// Stage 3 — Ice (mountain pass & frozen lake).
+// Stage 3 & 7 — Mud (bog woods).
+constexpr Color kBog{72, 86, 52, 255};
+constexpr Color kBogPatch{58, 70, 42, 255};
+constexpr Color kMudVerge{82, 66, 46, 255};
+constexpr Color kMudEdge{74, 52, 34, 255};
+constexpr Color kMudRoad{104, 74, 48, 255};
+constexpr Color kMudRut{68, 46, 28, 255};
+constexpr Color kMudPuddle{84, 96, 86, 170};
+constexpr Color kBogTreeDark{52, 74, 42, 255};
+constexpr Color kBogTreeMid{70, 96, 54, 255};
+
+// Stage 4 & 8 — Ice (mountain pass & frozen lake).
 constexpr Color kSnow{238, 243, 247, 255};
 constexpr Color kSnowShade{211, 223, 233, 255};
 constexpr Color kSnowShadow{185, 201, 215, 255};
@@ -74,26 +86,36 @@ constexpr Color kPineMid{62, 102, 70, 255};
 constexpr Color kRock{122, 134, 146, 255};
 constexpr Color kRockLight{166, 178, 190, 255};
 
-// 3 x 3 (material x tyre) handling matrix:
-//   rows: 0 = Tarmac, 1 = Gravel, 2 = Ice
-//   cols: 0 = Street, 1 = Gravel, 2 = Spiked
-constexpr SurfaceHandling kHandlingMatrix[3][3] = {
+// 4 x 4 (material x tyre) handling matrix:
+//   rows: 0 = Tarmac, 1 = Gravel, 2 = Mud, 3 = Ice
+//   cols: 0 = Street, 1 = Gravel, 2 = Mud, 3 = Spiked
+constexpr SurfaceHandling kHandlingMatrix[4][4] = {
     // Tarmac
     {
         {350.0f, 320.0f, 420.0f, 110.0f, 13.0f, 3.50f, 3.20f, 14.0f, 3.8f, 0.45f, 5},  // Street
         {320.0f, 265.0f, 330.0f, 100.0f, 8.50f, 2.60f, 2.95f, 11.0f, 2.4f, 0.55f, 3},  // Gravel
+        {295.0f, 235.0f, 280.0f, 95.0f,  6.50f, 2.15f, 2.80f, 9.5f,  2.2f, 0.70f, 2},  // Mud
         {285.0f, 220.0f, 260.0f, 90.0f,  5.50f, 2.00f, 2.75f, 9.0f,  3.0f, 0.75f, 2},  // Spiked
     },
     // Gravel
     {
         {285.0f, 195.0f, 210.0f, 85.0f,  3.20f, 1.20f, 2.60f, 7.0f,  4.2f, 0.70f, 2},  // Street
         {335.0f, 300.0f, 390.0f, 105.0f, 10.5f, 2.90f, 3.20f, 12.5f, 2.2f, 0.50f, 5},  // Gravel
+        {315.0f, 275.0f, 345.0f, 100.0f, 8.80f, 2.55f, 3.05f, 11.2f, 1.9f, 0.60f, 4},  // Mud
         {305.0f, 255.0f, 320.0f, 95.0f,  7.50f, 2.30f, 2.95f, 10.5f, 2.8f, 0.65f, 3},  // Spiked
+    },
+    // Mud
+    {
+        {215.0f, 115.0f, 140.0f, 65.0f,  1.30f, 0.60f, 2.25f, 5.2f,  5.5f, 1.45f, 1},  // Street
+        {270.0f, 195.0f, 230.0f, 85.0f,  4.40f, 1.50f, 2.65f, 8.2f,  3.8f, 1.05f, 3},  // Gravel
+        {318.0f, 285.0f, 360.0f, 100.0f, 9.60f, 2.70f, 3.15f, 12.0f, 2.0f, 0.75f, 5},  // Mud
+        {245.0f, 155.0f, 185.0f, 75.0f,  2.60f, 1.05f, 2.40f, 6.2f,  4.6f, 1.25f, 2},  // Spiked
     },
     // Ice
     {
         {235.0f, 95.0f,  100.0f, 70.0f,  0.75f, 0.35f, 1.95f, 3.2f,  4.8f, 0.25f, 0},  // Street
         {265.0f, 145.0f, 155.0f, 80.0f,  1.35f, 0.55f, 2.35f, 4.5f,  4.2f, 0.35f, 1},  // Gravel
+        {250.0f, 125.0f, 130.0f, 75.0f,  1.15f, 0.45f, 2.20f, 4.0f,  4.4f, 0.30f, 1},  // Mud
         {325.0f, 290.0f, 380.0f, 105.0f, 11.5f, 3.20f, 3.10f, 13.0f, 2.4f, 0.55f, 5},  // Spiked
     },
 };
@@ -125,7 +147,19 @@ constexpr ControlCorner kGravelCorners[] = {
     {{3440, 440}, 0},
 };
 
-// Stage 3: Ice — two tight switchbacks opening onto a frozen lake.
+// Stage 3: Mud — bog woods S-bends and heavy rutted corners.
+constexpr ControlCorner kMudCorners[] = {
+    {{0, 520}, 0},
+    {{760, 520}, 200},
+    {{1060, 820}, 190},
+    {{1620, 820}, 180},
+    {{1620, 260}, 190},
+    {{2260, 260}, 180},
+    {{2580, 760}, 210},
+    {{3440, 560}, 0},
+};
+
+// Stage 4: Ice — two tight switchbacks opening onto a frozen lake.
 constexpr ControlCorner kIceCorners[] = {
     {{0, 260}, 0},
     {{980, 260}, 160},
@@ -134,6 +168,92 @@ constexpr ControlCorner kIceCorners[] = {
     {{1640, 280}, 170},
     {{2240, 620}, 340},
     {{3440, 620}, 0},
+};
+
+// Stage 5: Tarmac 2 — long alpine village circuit with chicane S-bends and hairpins.
+constexpr ControlCorner kTarmac2Corners[] = {
+    {{0, 280}, 0},
+    {{960, 280}, 180},
+    {{1340, 620}, 170},
+    {{1860, 620}, 160},
+    {{2220, 280}, 160},
+    {{2960, 280}, 145},
+    {{2960, 660}, 145},
+    {{2320, 660}, 145},
+    {{2320, 1080}, 145},
+    {{3340, 1080}, 170},
+    {{3680, 1420}, 170},
+    {{4320, 1420}, 150},
+    {{4320, 960}, 150},
+    {{3820, 960}, 150},
+    {{3820, 480}, 150},
+    {{4540, 480}, 170},
+    {{4860, 740}, 190},
+    {{5600, 740}, 0},
+};
+
+// Stage 6: Gravel 2 — long timber canyon with double hairpins and S-switchbacks.
+constexpr ControlCorner kGravel2Corners[] = {
+    {{0, 1360}, 0},
+    {{840, 1360}, 170},
+    {{1200, 980}, 160},
+    {{1200, 640}, 145},
+    {{660, 640}, 145},
+    {{660, 260}, 145},
+    {{1840, 260}, 155},
+    {{1840, 760}, 150},
+    {{2340, 760}, 160},
+    {{2680, 1140}, 160},
+    {{2680, 1420}, 145},
+    {{3440, 1420}, 145},
+    {{3440, 980}, 145},
+    {{4260, 980}, 145},
+    {{4260, 620}, 145},
+    {{3660, 620}, 145},
+    {{3660, 260}, 145},
+    {{4860, 260}, 150},
+    {{4860, 760}, 165},
+    {{5800, 760}, 0},
+};
+
+// Stage 7: Mud 2 — long peatland stage with deep switchbacks and S-chicanes.
+constexpr ControlCorner kMud2Corners[] = {
+    {{0, 460}, 0},
+    {{820, 460}, 175},
+    {{1160, 860}, 165},
+    {{1620, 860}, 145},
+    {{1620, 1380}, 145},
+    {{2300, 1380}, 145},
+    {{2300, 340}, 145},
+    {{3040, 340}, 145},
+    {{3040, 860}, 150},
+    {{3440, 1240}, 150},
+    {{3960, 1240}, 145},
+    {{3960, 740}, 145},
+    {{4540, 740}, 145},
+    {{4540, 320}, 145},
+    {{5080, 320}, 155},
+    {{5080, 860}, 170},
+    {{5800, 860}, 0},
+};
+
+// Stage 8: Ice 2 — long glacier switchbacks leading onto a vast frozen lake.
+constexpr ControlCorner kIce2Corners[] = {
+    {{0, 300}, 0},
+    {{860, 300}, 150},
+    {{860, 880}, 150},
+    {{1480, 880}, 150},
+    {{1480, 300}, 150},
+    {{2120, 300}, 150},
+    {{2120, 1360}, 150},
+    {{2780, 1360}, 150},
+    {{2780, 820}, 155},
+    {{3240, 440}, 155},
+    {{3760, 440}, 150},
+    {{3760, 1340}, 150},
+    {{4380, 1340}, 165},
+    {{4640, 920}, 280},
+    {{5800, 920}, 0},
 };
 
 Node* first_in_group(SceneTree* tree, const char* group) {
@@ -216,6 +336,7 @@ Color road_color_for_material(TerrainMaterial material) {
     switch (material) {
         case TerrainMaterial::Tarmac: return kAsphalt;
         case TerrainMaterial::Gravel: return kGravelRoad;
+        case TerrainMaterial::Mud: return kMudRoad;
         case TerrainMaterial::Ice: return kPacked;
         case TerrainMaterial::Verge: return kTarmacVerge;
         case TerrainMaterial::HardBank: return kSnowShadow;
@@ -229,10 +350,12 @@ const SurfaceHandling& get_surface_handling(TerrainMaterial material, TyreKind t
     int mat_idx = 0;
     if (material == TerrainMaterial::Gravel) {
         mat_idx = 1;
-    } else if (material == TerrainMaterial::Ice) {
+    } else if (material == TerrainMaterial::Mud) {
         mat_idx = 2;
+    } else if (material == TerrainMaterial::Ice) {
+        mat_idx = 3;
     }
-    const int tyre_idx = std::clamp(static_cast<int>(tyre), 0, 2);
+    const int tyre_idx = std::clamp(static_cast<int>(tyre), 0, 3);
     return kHandlingMatrix[mat_idx][tyre_idx];
 }
 
@@ -240,6 +363,7 @@ const char* get_tyre_name(TyreKind tyre) {
     switch (tyre) {
         case TyreKind::Street: return "STREET";
         case TyreKind::Gravel: return "GRAVEL";
+        case TyreKind::Mud: return "MUD";
         case TyreKind::Spiked: return "SPIKED";
     }
     return "STREET";
@@ -249,6 +373,7 @@ const char* get_material_name(TerrainMaterial material) {
     switch (material) {
         case TerrainMaterial::Tarmac: return "TARMAC";
         case TerrainMaterial::Gravel: return "GRAVEL";
+        case TerrainMaterial::Mud: return "MUD";
         case TerrainMaterial::Ice: return "ICE";
         case TerrainMaterial::Verge: return "VERGE";
         case TerrainMaterial::HardBank: return "BANK";
@@ -260,6 +385,7 @@ TyreKind get_recommended_tyre(TerrainMaterial material) {
     switch (material) {
         case TerrainMaterial::Tarmac: return TyreKind::Street;
         case TerrainMaterial::Gravel: return TyreKind::Gravel;
+        case TerrainMaterial::Mud: return TyreKind::Mud;
         case TerrainMaterial::Ice: return TyreKind::Spiked;
         case TerrainMaterial::Verge:
         case TerrainMaterial::HardBank: return TyreKind::Gravel;
@@ -273,14 +399,14 @@ RallyCourse::RallyCourse() : Node2D("RallyCourse") {
 }
 
 void RallyCourse::set_stage(int stage_number) {
-    const int clamped = ((stage_number - 1) % 3 + 3) % 3 + 1;
+    const int clamped = ((stage_number - 1) % kStageCount + kStageCount) % kStageCount + 1;
     if (clamped == stage_ && !samples_.empty()) return;
     stage_ = clamped;
     surface_patches_.clear();
     rebuild_course();
 }
 
-void RallyCourse::next_stage() { set_stage(stage_ % 3 + 1); }
+void RallyCourse::next_stage() { set_stage(stage_ % kStageCount + 1); }
 
 void RallyCourse::add_surface_patch(real_t start_dist, real_t end_dist, TerrainMaterial material) {
     if (end_dist <= start_dist) return;
@@ -291,11 +417,16 @@ void RallyCourse::clear_surface_patches() { surface_patches_.clear(); }
 
 const char* RallyCourse::get_stage_title() const {
     switch (stage_) {
-        case 1: return "STAGE 1 . TARMAC";
-        case 2: return "STAGE 2 . GRAVEL";
-        case 3: return "STAGE 3 . ICE";
+        case 1: return "STG 1 . TARMAC";
+        case 2: return "STG 2 . GRAVEL";
+        case 3: return "STG 3 . MUD";
+        case 4: return "STG 4 . ICE";
+        case 5: return "STG 5 . TARMAC 2";
+        case 6: return "STG 6 . GRAVEL 2";
+        case 7: return "STG 7 . MUD 2";
+        case 8: return "STG 8 . ICE 2";
     }
-    return "STAGE 1 . TARMAC";
+    return "STG 1 . TARMAC";
 }
 
 TerrainMaterial RallyCourse::material_at_distance(real_t d) const {
@@ -312,22 +443,67 @@ void RallyCourse::rebuild_course() {
     const ControlCorner* corners = kTarmacCorners;
     int corner_count = static_cast<int>(sizeof(kTarmacCorners) / sizeof(kTarmacCorners[0]));
     has_lake_ = false;
-    if (stage_ == 1) {
-        base_material_ = TerrainMaterial::Tarmac;
-        par_time_ = 18.0f;
-        corners = kTarmacCorners;
-        corner_count = static_cast<int>(sizeof(kTarmacCorners) / sizeof(kTarmacCorners[0]));
-    } else if (stage_ == 2) {
-        base_material_ = TerrainMaterial::Gravel;
-        par_time_ = 20.0f;
-        corners = kGravelCorners;
-        corner_count = static_cast<int>(sizeof(kGravelCorners) / sizeof(kGravelCorners[0]));
-    } else {
-        base_material_ = TerrainMaterial::Ice;
-        par_time_ = 22.0f;
-        has_lake_ = true;
-        corners = kIceCorners;
-        corner_count = static_cast<int>(sizeof(kIceCorners) / sizeof(kIceCorners[0]));
+    world_min_ = {0, 0};
+    world_max_ = {3440, 1040};
+    switch (stage_) {
+        case 1:
+            base_material_ = TerrainMaterial::Tarmac;
+            par_time_ = 18.0f;
+            corners = kTarmacCorners;
+            corner_count = static_cast<int>(sizeof(kTarmacCorners) / sizeof(kTarmacCorners[0]));
+            break;
+        case 2:
+            base_material_ = TerrainMaterial::Gravel;
+            par_time_ = 20.0f;
+            corners = kGravelCorners;
+            corner_count = static_cast<int>(sizeof(kGravelCorners) / sizeof(kGravelCorners[0]));
+            break;
+        case 3:
+            base_material_ = TerrainMaterial::Mud;
+            par_time_ = 21.0f;
+            corners = kMudCorners;
+            corner_count = static_cast<int>(sizeof(kMudCorners) / sizeof(kMudCorners[0]));
+            break;
+        case 4:
+            base_material_ = TerrainMaterial::Ice;
+            par_time_ = 22.0f;
+            has_lake_ = true;
+            lake_center_ = {2720, 620};
+            lake_radii_ = {490, 235};
+            corners = kIceCorners;
+            corner_count = static_cast<int>(sizeof(kIceCorners) / sizeof(kIceCorners[0]));
+            break;
+        case 5:
+            base_material_ = TerrainMaterial::Tarmac;
+            par_time_ = 40.0f;
+            world_max_ = {5600, 1680};
+            corners = kTarmac2Corners;
+            corner_count = static_cast<int>(sizeof(kTarmac2Corners) / sizeof(kTarmac2Corners[0]));
+            break;
+        case 6:
+            base_material_ = TerrainMaterial::Gravel;
+            par_time_ = 44.0f;
+            world_max_ = {5800, 1680};
+            corners = kGravel2Corners;
+            corner_count = static_cast<int>(sizeof(kGravel2Corners) / sizeof(kGravel2Corners[0]));
+            break;
+        case 7:
+            base_material_ = TerrainMaterial::Mud;
+            par_time_ = 46.0f;
+            world_max_ = {5800, 1680};
+            corners = kMud2Corners;
+            corner_count = static_cast<int>(sizeof(kMud2Corners) / sizeof(kMud2Corners[0]));
+            break;
+        default:
+            base_material_ = TerrainMaterial::Ice;
+            par_time_ = 48.0f;
+            world_max_ = {5800, 1680};
+            has_lake_ = true;
+            lake_center_ = {5040, 920};
+            lake_radii_ = {560, 290};
+            corners = kIce2Corners;
+            corner_count = static_cast<int>(sizeof(kIce2Corners) / sizeof(kIce2Corners[0]));
+            break;
     }
 
     std::vector<Vec2> dense;
@@ -405,9 +581,15 @@ void RallyCourse::build_scenery() {
     props_.clear();
     uint32_t rng = 0x51a79e31u ^ (static_cast<uint32_t>(stage_) * 0x9e3779b9u);
 
+    const real_t world_w = std::max(320.0f, world_max_.x - world_min_.x);
+    const real_t world_h = std::max(240.0f, world_max_.y - world_min_.y);
+    const real_t area_scale = (world_w * world_h) / (3440.0f * 1040.0f);
+
     // Terrain contour / field patches.
-    for (int i = 0; i < 60; ++i) {
-        const Vec2 pos{80.0f + rand_unit(rng) * 3280.0f, 60.0f + rand_unit(rng) * 920.0f};
+    const int patch_count = static_cast<int>(std::lround(60.0f * area_scale));
+    for (int i = 0; i < patch_count; ++i) {
+        const Vec2 pos{world_min_.x + 80.0f + rand_unit(rng) * (world_w - 160.0f),
+                       world_min_.y + 60.0f + rand_unit(rng) * (world_h - 120.0f)};
         if (is_point_on_lake(pos)) continue;
         const CourseSample cs = sample_point(pos);
         if (std::fabs(cs.signed_offset) < road_half_width_ + 18.0f) continue;
@@ -419,27 +601,31 @@ void RallyCourse::build_scenery() {
         });
     }
 
-    // Chevron turn signs on the outside of sharp bends (Gravel & Ice).
-    if (stage_ == 2 || stage_ == 3) {
-        const real_t d_step = total_length_ / 14.0f;
-        for (real_t d = 520.0f; d < finish_distance_ - 220.0f; d += d_step) {
+    // Chevron turn signs on the outside of sharp bends.
+    if (stage_ >= 5 || base_material_ != TerrainMaterial::Tarmac) {
+        real_t last_chevron_d = -300.0f;
+        for (real_t d = 460.0f; d < finish_distance_ - 180.0f; d += 30.0f) {
+            if (d - last_chevron_d < 200.0f) continue;
             const RoutePose a = sample_distance(d - 30.0f);
             const RoutePose b = sample_distance(d + 30.0f);
             const real_t turn = wrap_angle(b.heading - a.heading);
-            if (std::fabs(turn) < 0.24f) continue;
+            if (std::fabs(turn) < 0.22f) continue;
             const RoutePose mid = sample_distance(d);
             const real_t outside = turn >= 0 ? -1.0f : 1.0f;
             const Vec2 pos = mid.position + mid.normal * (outside * (road_half_width_ + 22.0f));
             props_.push_back(SceneryProp{pos, {}, 10.0f, 2, {}, {}});
+            last_chevron_d = d;
         }
     }
 
     // Stage-specific scenery outside the verge clearance.
     const real_t clearance = road_half_width_ + verge_width_ + 32.0f;
-    if (stage_ == 1) {
-        // Village cottages along the tarmac route.
-        for (int i = 0; i < 22; ++i) {
-            const Vec2 pos{140.0f + rand_unit(rng) * 3160.0f, 100.0f + rand_unit(rng) * 840.0f};
+    if (base_material_ == TerrainMaterial::Tarmac) {
+        // Village cottages along tarmac routes.
+        const int cottage_count = static_cast<int>(std::lround(22.0f * area_scale));
+        for (int i = 0; i < cottage_count; ++i) {
+            const Vec2 pos{world_min_.x + 140.0f + rand_unit(rng) * (world_w - 280.0f),
+                           world_min_.y + 100.0f + rand_unit(rng) * (world_h - 200.0f)};
             const CourseSample cs = sample_point(pos);
             if (std::fabs(cs.signed_offset) < clearance + 28.0f) continue;
             const bool slate = rand_unit(rng) < 0.4f;
@@ -455,13 +641,15 @@ void RallyCourse::build_scenery() {
         }
     }
 
-    const int prop_count = stage_ == 1 ? 110 : 160;
+    const int base_props = base_material_ == TerrainMaterial::Tarmac ? 110 : 160;
+    const int prop_count = static_cast<int>(std::lround(static_cast<real_t>(base_props) * area_scale));
     for (int i = 0; i < prop_count; ++i) {
-        const Vec2 pos{48.0f + rand_unit(rng) * 3344.0f, 48.0f + rand_unit(rng) * 944.0f};
+        const Vec2 pos{world_min_.x + 48.0f + rand_unit(rng) * (world_w - 96.0f),
+                       world_min_.y + 48.0f + rand_unit(rng) * (world_h - 96.0f)};
         if (is_point_on_lake(pos)) continue;
         const CourseSample cs = sample_point(pos);
         if (std::fabs(cs.signed_offset) < clearance) continue;
-        const bool is_rock = (stage_ != 1) && rand_unit(rng) < 0.24f;
+        const bool is_rock = (base_material_ != TerrainMaterial::Tarmac) && rand_unit(rng) < 0.24f;
         const real_t rad = is_rock ? (8.0f + rand_unit(rng) * 7.0f) : (13.0f + rand_unit(rng) * 9.0f);
         props_.push_back(SceneryProp{pos, {}, rad, static_cast<uint8_t>(is_rock ? 1 : 0), {}, {}});
     }
@@ -550,7 +738,7 @@ CourseSample RallyCourse::sample_point(Vec2 p) const {
 bool RallyCourse::_set(std::string_view key, const Value& value) {
     if (key == "stage") {
         int s = 1;
-        if (!value.get(&s) || s < 1 || s > 3) return false;
+        if (!value.get(&s) || s < 1 || s > kStageCount) return false;
         set_stage(s);
         return true;
     }
@@ -571,12 +759,26 @@ void RallyCourse::_draw(Canvas& canvas) {
     Vec2 vis_min{}, vis_max{};
     get_visible_bounds(get_tree(), vis_min, vis_max);
 
-    const Color bg_col = stage_ == 1 ? kMeadow : (stage_ == 2 ? kForest : kSnow);
-    const Color patch_col = stage_ == 1 ? kMeadowLight : (stage_ == 2 ? kForestDark : kSnowShade);
-    const Color verge_col =
-        stage_ == 1 ? kTarmacVerge : (stage_ == 2 ? kGravelVerge : kSnowShadow);
-    const Color edge_col =
-        stage_ == 1 ? kAsphaltEdge : (stage_ == 2 ? kGravelEdge : kPackedEdge);
+    Color bg_col = kMeadow;
+    Color patch_col = kMeadowLight;
+    Color verge_col = kTarmacVerge;
+    Color edge_col = kAsphaltEdge;
+    if (base_material_ == TerrainMaterial::Gravel) {
+        bg_col = kForest;
+        patch_col = kForestDark;
+        verge_col = kGravelVerge;
+        edge_col = kGravelEdge;
+    } else if (base_material_ == TerrainMaterial::Mud) {
+        bg_col = kBog;
+        patch_col = kBogPatch;
+        verge_col = kMudVerge;
+        edge_col = kMudEdge;
+    } else if (base_material_ == TerrainMaterial::Ice) {
+        bg_col = kSnow;
+        patch_col = kSnowShade;
+        verge_col = kSnowShadow;
+        edge_col = kPackedEdge;
+    }
     const Color road_col = road_color_for_material(base_material_);
 
     // Terrain ground backdrop covering the visible camera area.
@@ -651,6 +853,16 @@ void RallyCourse::_draw(Canvas& canvas) {
                              a.normal, b.normal, 5.5f, kGravelRut);
             draw_quad_ribbon(canvas, a.position - a.normal * 16.0f, b.position - b.normal * 16.0f,
                              a.normal, b.normal, 5.5f, kGravelRut);
+        } else if (seg_mat == TerrainMaterial::Mud) {
+            draw_quad_ribbon(canvas, a.position + a.normal * 16.0f, b.position + b.normal * 16.0f,
+                             a.normal, b.normal, 7.0f, kMudRut);
+            draw_quad_ribbon(canvas, a.position - a.normal * 16.0f, b.position - b.normal * 16.0f,
+                             a.normal, b.normal, 7.0f, kMudRut);
+            if ((i % 7) < 2) {
+                const real_t side = ((i / 7) % 2 == 0) ? 10.0f : -10.0f;
+                draw_quad_ribbon(canvas, a.position + a.normal * side, b.position + b.normal * side,
+                                 a.normal, b.normal, 12.0f, kMudPuddle);
+            }
         } else if (seg_mat == TerrainMaterial::Ice) {
             draw_quad_ribbon(canvas, a.position + a.normal * 13.0f, b.position + b.normal * 13.0f,
                              a.normal, b.normal, 7.0f, kGlaze);
@@ -702,13 +914,16 @@ void RallyCourse::_draw(Canvas& canvas) {
         if (!rect_overlaps(prop.pos - pad, prop.pos + pad, vis_min, vis_max)) continue;
         if (prop.kind == 0) {
             canvas.fill_circle(prop.pos + Vec2{4, 5}, prop.radius, Color{20, 32, 48, 56});
-            if (stage_ == 1) {
+            if (base_material_ == TerrainMaterial::Tarmac) {
                 canvas.fill_circle(prop.pos, prop.radius, kLeafDark);
                 canvas.fill_circle(prop.pos - Vec2{2, 2}, prop.radius * 0.72f, kLeafMid);
+            } else if (base_material_ == TerrainMaterial::Mud) {
+                canvas.fill_circle(prop.pos, prop.radius, kBogTreeDark);
+                canvas.fill_circle(prop.pos - Vec2{2, 2}, prop.radius * 0.72f, kBogTreeMid);
             } else {
                 canvas.fill_circle(prop.pos, prop.radius, kPineDark);
                 canvas.fill_circle(prop.pos - Vec2{2, 2}, prop.radius * 0.72f, kPineMid);
-                if (stage_ == 3) {
+                if (base_material_ == TerrainMaterial::Ice) {
                     canvas.fill_circle(prop.pos - Vec2{3, 3}, prop.radius * 0.36f, kSnow);
                 }
             }
@@ -825,6 +1040,8 @@ void RallyCar::cycle_tyre() {
     if (tyre_ == TyreKind::Street) {
         tyre_ = TyreKind::Gravel;
     } else if (tyre_ == TyreKind::Gravel) {
+        tyre_ = TyreKind::Mud;
+    } else if (tyre_ == TyreKind::Mud) {
         tyre_ = TyreKind::Spiked;
     } else {
         tyre_ = TyreKind::Street;
@@ -857,6 +1074,14 @@ void RallyCar::reset_to_start() {
         course_distance_ = start_distance_;
         max_distance_ = start_distance_;
         current_material_ = course->sample_point(position).material;
+        if (Camera2D* cam = get_tree() ? get_tree()->get_current_camera() : nullptr) {
+            const Vec2 wmin = course->get_world_min();
+            const Vec2 wmax = course->get_world_max();
+            cam->limit_left = wmin.x;
+            cam->limit_top = wmin.y;
+            cam->limit_right = wmax.x;
+            cam->limit_bottom = wmax.y;
+        }
     } else {
         position = {260, 320};
         heading_ = 0;
@@ -1075,6 +1300,11 @@ void RallyCar::_physics_process(double delta) {
                 const real_t w = (slip_ratio_ > 0.22f || handbrake) ? 3.0f : 1.8f;
                 effects->add_track(prev_rear_left_, rear_left, rut_col, w);
                 effects->add_track(prev_rear_right_, rear_right, rut_col, w);
+            } else if (current_material_ == TerrainMaterial::Mud) {
+                const Color mud_rut_col{56, 38, 22, 185};
+                const real_t w = (slip_ratio_ > 0.18f || handbrake) ? 3.6f : 2.6f;
+                effects->add_track(prev_rear_left_, rear_left, mud_rut_col, w);
+                effects->add_track(prev_rear_right_, rear_right, mud_rut_col, w);
             } else {
                 if (tyre_ == TyreKind::Spiked) {
                     const Color stud_col{94, 128, 154, 175};
@@ -1089,7 +1319,10 @@ void RallyCar::_physics_process(double delta) {
         }
         effect_accum_ += delta;
         const Color verge_spray =
-            current_material_ == TerrainMaterial::Ice ? kSnow : Color{208, 186, 144, 210};
+            current_material_ == TerrainMaterial::Ice
+                ? kSnow
+                : (current_material_ == TerrainMaterial::Mud ? Color{92, 62, 38, 220}
+                                                             : Color{208, 186, 144, 210});
         if (hit_bank) {
             for (int i = 0; i < 10; ++i) {
                 const real_t ang = rand_unit(rng_) * kTwoPi;
@@ -1097,10 +1330,12 @@ void RallyCar::_physics_process(double delta) {
                 effects->spawn_spray(position, {std::cos(ang) * spd, std::sin(ang) * spd},
                                      verge_spray, 4.0f + rand_unit(rng_) * 3.0f, 0.42f);
             }
-        } else if (effect_accum_ >= 0.045 && post_speed > 55.0f &&
-                   (slip_ratio_ > 0.24f || off_road_ ||
-                    current_material_ == TerrainMaterial::Gravel ||
-                    (current_material_ == TerrainMaterial::Ice && tyre_ == TyreKind::Spiked))) {
+        } else if (effect_accum_ >= 0.045 &&
+                   ((post_speed > 55.0f &&
+                     (slip_ratio_ > 0.24f || off_road_ ||
+                      current_material_ == TerrainMaterial::Gravel ||
+                      (current_material_ == TerrainMaterial::Ice && tyre_ == TyreKind::Spiked))) ||
+                    (current_material_ == TerrainMaterial::Mud && post_speed > 45.0f))) {
             effect_accum_ = 0;
             const bool big = off_road_ || slip_ratio_ > 0.35f;
             Color spray_col = verge_spray;
@@ -1109,6 +1344,8 @@ void RallyCar::_physics_process(double delta) {
                     spray_col = Color{205, 212, 220, 170};
                 } else if (current_material_ == TerrainMaterial::Gravel) {
                     spray_col = Color{208, 186, 144, 210};
+                } else if (current_material_ == TerrainMaterial::Mud) {
+                    spray_col = Color{92, 62, 38, 220};
                 } else {
                     spray_col = kGlaze;
                 }
@@ -1117,7 +1354,8 @@ void RallyCar::_physics_process(double delta) {
             const Vec2 spray_vel = -new_fwd * (post_speed * 0.25f) + new_right * jitter;
             effects->spawn_spray(rear_left, spray_vel, spray_col, big ? 3.5f : 2.2f,
                                  big ? 0.36f : 0.24f);
-            if (big || current_material_ == TerrainMaterial::Gravel) {
+            if (big || current_material_ == TerrainMaterial::Gravel ||
+                current_material_ == TerrainMaterial::Mud) {
                 effects->spawn_spray(rear_right, spray_vel, spray_col, big ? 3.5f : 2.2f,
                                      big ? 0.36f : 0.24f);
             }
@@ -1142,6 +1380,10 @@ bool RallyCar::_set(std::string_view key, const Value& value) {
         }
         if (name == "gravel") {
             tyre_ = TyreKind::Gravel;
+            return true;
+        }
+        if (name == "mud") {
+            tyre_ = TyreKind::Mud;
             return true;
         }
         if (name == "spiked") {
@@ -1262,14 +1504,21 @@ std::string RallyStage::summary_text() const {
     const RallyCourse* course = find_rally_course(get_tree());
     const RallyCar* car = find_rally_car(get_tree());
     const int stage_num = course ? course->get_stage() : 1;
-    const char* mat =
-        course ? (course->get_base_material() == TerrainMaterial::Tarmac
-                      ? "tarmac"
-                      : (course->get_base_material() == TerrainMaterial::Gravel ? "gravel" : "ice"))
-               : "tarmac";
+    const char* mat = "tarmac";
+    if (course) {
+        switch (course->get_base_material()) {
+            case TerrainMaterial::Tarmac: mat = "tarmac"; break;
+            case TerrainMaterial::Gravel: mat = "gravel"; break;
+            case TerrainMaterial::Mud: mat = "mud"; break;
+            case TerrainMaterial::Ice: mat = "ice"; break;
+            case TerrainMaterial::Verge: mat = "verge"; break;
+            case TerrainMaterial::HardBank: mat = "bank"; break;
+        }
+    }
     const char* tyre = "street";
     if (car) {
         if (car->get_tyre() == TyreKind::Gravel) tyre = "gravel";
+        else if (car->get_tyre() == TyreKind::Mud) tyre = "mud";
         else if (car->get_tyre() == TyreKind::Spiked) tyre = "spiked";
     }
     const int pct = static_cast<int>(std::lround(get_progress() * 100.0f));
@@ -1295,17 +1544,17 @@ void RallyHud::_draw(Canvas& canvas) {
 
     const TerrainMaterial base_mat =
         course ? course->get_base_material() : TerrainMaterial::Tarmac;
-    const Color stage_accent =
-        base_mat == TerrainMaterial::Tarmac
-            ? kStreetTint
-            : (base_mat == TerrainMaterial::Gravel ? kGravelTan : kIceCyan);
+    Color stage_accent = kStreetTint;
+    if (base_mat == TerrainMaterial::Gravel) stage_accent = kGravelTan;
+    else if (base_mat == TerrainMaterial::Mud) stage_accent = kMudAccent;
+    else if (base_mat == TerrainMaterial::Ice) stage_accent = kIceCyan;
 
-    // Top-left: Stage name + progress bar (wide enough for "STAGE 2 . GRAVEL").
-    draw_panel({10, 10}, {276, 44});
-    canvas.draw_text({20, 16}, course ? course->get_stage_title() : "STAGE 1 . TARMAC", kSand, 2);
+    // Top-left: Stage name + progress bar (wide enough for "STG 6 . GRAVEL 2").
+    draw_panel({10, 10}, {280, 44});
+    canvas.draw_text({20, 16}, course ? course->get_stage_title() : "STG 1 . TARMAC", kSand, 2);
     const real_t prog = stage ? stage->get_progress() : 0.0f;
-    canvas.fill_rect({20, 39}, {256, 6}, Color{36, 44, 58, 255});
-    canvas.fill_rect({20, 39}, {256.0f * prog, 6}, stage_accent);
+    canvas.fill_rect({20, 39}, {260, 6}, Color{36, 44, 58, 255});
+    canvas.fill_rect({20, 39}, {260.0f * prog, 6}, stage_accent);
 
     // Top-centre: Countdown clock.
     const real_t rem = stage ? stage->get_time_remaining() : 0.0f;
@@ -1321,19 +1570,27 @@ void RallyHud::_draw(Canvas& canvas) {
     draw_panel(map_pos, map_size);
     if (course && !course->get_samples().empty()) {
         const auto& samples = course->get_samples();
-        const Vec2 scale{124.0f / 3440.0f, 44.0f / 1040.0f};
-        const Vec2 off{map_pos.x + 10.0f, map_pos.y + 6.0f};
-        for (size_t i = 0; i + 4 < samples.size(); i += 4) {
-            const Vec2 p0 = off + Vec2{samples[i].position.x * scale.x, samples[i].position.y * scale.y};
-            const Vec2 p1 = off + Vec2{samples[i + 4].position.x * scale.x,
-                                       samples[i + 4].position.y * scale.y};
+        const Vec2 wmin = course->get_world_min();
+        const Vec2 wmax = course->get_world_max();
+        const real_t world_w = std::max(1.0f, wmax.x - wmin.x);
+        const real_t world_h = std::max(1.0f, wmax.y - wmin.y);
+        const real_t uni = std::min(124.0f / world_w, 44.0f / world_h);
+        const Vec2 off{
+            map_pos.x + (map_size.x - world_w * uni) * 0.5f - wmin.x * uni,
+            map_pos.y + (map_size.y - world_h * uni) * 0.5f - wmin.y * uni,
+        };
+        const size_t stride = std::max<size_t>(2, samples.size() / 90);
+        for (size_t i = 0; i + 1 < samples.size(); i += stride) {
+            const size_t next = std::min(i + stride, samples.size() - 1);
+            const Vec2 p0 = off + samples[i].position * uni;
+            const Vec2 p1 = off + samples[next].position * uni;
             canvas.draw_line(p0, p1, Color{150, 175, 200, 220});
         }
         const RoutePose fin = course->sample_distance(course->get_finish_distance());
-        const Vec2 fin_p = off + Vec2{fin.position.x * scale.x, fin.position.y * scale.y};
+        const Vec2 fin_p = off + fin.position * uni;
         canvas.fill_circle(fin_p, 2.5f, kRed);
         if (car) {
-            const Vec2 car_p = off + Vec2{car->position.x * scale.x, car->position.y * scale.y};
+            const Vec2 car_p = off + car->position * uni;
             canvas.fill_circle(car_p, 3.0f, kAmber);
         }
     }
@@ -1351,8 +1608,10 @@ void RallyHud::_draw(Canvas& canvas) {
     const SurfaceHandling& handling = get_surface_handling(mat, tyre);
     const real_t slip = car ? car->get_slip_ratio() : 0.0f;
     const bool off_road = car && car->is_off_road();
-    const Color tyre_col =
-        tyre == TyreKind::Spiked ? kIceCyan : (tyre == TyreKind::Gravel ? kGravelTan : kStreetTint);
+    Color tyre_col = kStreetTint;
+    if (tyre == TyreKind::Gravel) tyre_col = kGravelTan;
+    else if (tyre == TyreKind::Mud) tyre_col = kMudAccent;
+    else if (tyre == TyreKind::Spiked) tyre_col = kIceCyan;
 
     draw_panel({10, screen.y - 98.0f}, {244, 76});
     char tyre_label[32];
@@ -1371,7 +1630,9 @@ void RallyHud::_draw(Canvas& canvas) {
     const char* grip_status = "SLIPPERY";
     Color status_col{180, 196, 212, 255};
     if (off_road) {
-        grip_status = (mat == TerrainMaterial::Ice) ? "SNOWBANK" : "OFF-ROAD";
+        grip_status = (mat == TerrainMaterial::Ice)
+                          ? "SNOWBANK"
+                          : (mat == TerrainMaterial::Mud ? "BOGGED" : "OFF-ROAD");
         status_col = kRed;
     } else if (slip > 0.35f) {
         grip_status = "LOW GRIP";
@@ -1413,53 +1674,65 @@ void RallyHud::_draw(Canvas& canvas) {
         }
     }
 
-    // Centre banner & end-of-stage overlay.
+    // In-race toast below the countdown clock, or centred end-of-stage overlay.
     if (match && !match->banner().empty()) {
-        const bool ended = !match->is_playing();
-        const real_t box_h = ended ? 126.0f : 48.0f;
-        const real_t box_y = screen.y * 0.5f - box_h * 0.5f;
-        canvas.fill_rect({0, box_y}, {screen.x, box_h}, Color{10, 14, 22, 210});
+        const std::string& banner = match->banner();
+        if (!match->is_playing()) {
+            const real_t box_h = 126.0f;
+            const real_t box_y = screen.y * 0.5f - box_h * 0.5f;
+            canvas.fill_rect({0, box_y}, {screen.x, box_h}, Color{10, 14, 22, 210});
 
-        auto centred = [&](std::string_view text, real_t y, int scale, Color color) {
-            const real_t w = 8.0f * static_cast<real_t>(scale) * static_cast<real_t>(text.size());
-            canvas.draw_text({(screen.x - w) * 0.5f, y}, text, color, scale);
-        };
+            auto centred = [&](std::string_view text, real_t y, int scale, Color color) {
+                const real_t w = 8.0f * static_cast<real_t>(scale) * static_cast<real_t>(text.size());
+                canvas.draw_text({(screen.x - w) * 0.5f, y}, text, color, scale);
+            };
 
-        const Color title_col =
-            !ended ? kSand : (match->phase == Match::Phase::Won ? kGreen : kRed);
-        centred(match->banner(), box_y + 10.0f, ended ? 4 : 3, title_col);
+            const Color title_col = (match->phase == Match::Phase::Won) ? kGreen : kRed;
+            centred(banner, box_y + 10.0f, 4, title_col);
 
-        if (ended && stage) {
-            char detail[64];
-            if (match->phase == Match::Phase::Won) {
-                std::snprintf(detail, sizeof detail, "TIME TO SPARE: +%.1fS (%s)",
-                              static_cast<double>(stage->get_time_to_spare()), get_tyre_name(tyre));
-                centred(detail, box_y + 48.0f, 2, kIceCyan);
-            } else {
-                const int pct = static_cast<int>(std::lround(stage->get_progress() * 100.0f));
-                const TyreKind rec = get_recommended_tyre(base_mat);
-                if (tyre != rec) {
-                    std::snprintf(detail, sizeof detail, "REACHED %d%% - TRY %s TYRES!", pct,
-                                  get_tyre_name(rec));
+            if (stage) {
+                char detail[64];
+                if (match->phase == Match::Phase::Won) {
+                    std::snprintf(detail, sizeof detail, "TIME TO SPARE: +%.1fS (%s)",
+                                  static_cast<double>(stage->get_time_to_spare()),
+                                  get_tyre_name(tyre));
+                    centred(detail, box_y + 48.0f, 2, kIceCyan);
                 } else {
-                    std::snprintf(detail, sizeof detail, "REACHED %d%%", pct);
+                    const int pct = static_cast<int>(std::lround(stage->get_progress() * 100.0f));
+                    const TyreKind rec = get_recommended_tyre(base_mat);
+                    if (tyre != rec) {
+                        std::snprintf(detail, sizeof detail, "REACHED %d%% - TRY %s TYRES!", pct,
+                                      get_tyre_name(rec));
+                    } else {
+                        std::snprintf(detail, sizeof detail, "REACHED %d%%", pct);
+                    }
+                    centred(detail, box_y + 48.0f, 2, kAmber);
                 }
-                centred(detail, box_y + 48.0f, 2, kAmber);
-            }
 
-            const PromptGlyph restart = prompt_for_action("restart", device);
-            const std::string_view prefix =
-                (device == InputDevice::Touch || device == InputDevice::Pen) ? "" : "PRESS ";
-            draw_prompt_line_centered(canvas, screen.x, box_y + 74.0f, prefix, restart,
-                                      " TO RETRY", 2, Color{190, 204, 220, 255}, kSand);
-            if (swap_glyph.kind != PromptGlyphKind::None) {
-                draw_prompt_line_centered(canvas, screen.x, box_y + 98.0f, "", swap_glyph,
-                                          " SWAP TYRES", 1, Color{150, 168, 188, 255}, kSand);
+                const PromptGlyph restart = prompt_for_action("restart", device);
+                const std::string_view prefix =
+                    (device == InputDevice::Touch || device == InputDevice::Pen) ? "" : "PRESS ";
+                draw_prompt_line_centered(canvas, screen.x, box_y + 74.0f, prefix, restart,
+                                          " TO RETRY", 2, Color{190, 204, 220, 255}, kSand);
+                if (swap_glyph.kind != PromptGlyphKind::None) {
+                    draw_prompt_line_centered(canvas, screen.x, box_y + 98.0f, "", swap_glyph,
+                                              " SWAP TYRES", 1, Color{150, 168, 188, 255}, kSand);
+                }
+                if (next_glyph.kind != PromptGlyphKind::None) {
+                    draw_prompt_line_centered(canvas, screen.x, box_y + 111.0f, "", next_glyph,
+                                              " NEXT STAGE", 1, Color{150, 168, 188, 255}, kSand);
+                }
             }
-            if (next_glyph.kind != PromptGlyphKind::None) {
-                draw_prompt_line_centered(canvas, screen.x, box_y + 111.0f, "", next_glyph,
-                                          " NEXT STAGE", 1, Color{150, 168, 188, 255}, kSand);
-            }
+        } else {
+            const real_t text_w = 16.0f * static_cast<real_t>(banner.size());
+            const real_t pill_w = text_w + 28.0f;
+            const real_t pill_x = (screen.x - pill_w) * 0.5f;
+            const real_t pill_y = 62.0f;
+            const bool is_cp = (banner == "CHECKPOINT");
+            const Color accent = is_cp ? kAmber : stage_accent;
+            draw_panel({pill_x, pill_y}, {pill_w, 30.0f});
+            canvas.fill_rect({pill_x, pill_y}, {pill_w, 2.0f}, accent);
+            canvas.draw_text({pill_x + 14.0f, pill_y + 7.0f}, banner, is_cp ? kAmber : kSand, 2);
         }
     }
 }

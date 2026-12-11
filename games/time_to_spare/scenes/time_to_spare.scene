@@ -1,4 +1,5 @@
-; Time to Spare: Multi-surface rally stages (1: Tarmac, 2: Gravel, 3: Ice).
+; Time to Spare: 8 multi-surface rally stages across 2 rounds
+; (Round 1: Tarmac, Gravel, Mud, Ice; Round 2: ~2x longer hairpin & S stages).
 [scene format=1]
 
 [node name="TimeToSpare" type="Level"]

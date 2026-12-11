@@ -271,11 +271,12 @@ events have arrived.
   Enter or a tap plays again. Hold the mouse, pen or a finger down and
   the tank steers towards it. No gravity: the same physics, in floating
   mode.
-- **`time_to_spare`**: Slice 1 of the top-down rally game: three stages
-  (Tarmac, Gravel, Ice) against par timers with car-relative arcade steering,
-  handbrake, following camera, live `T` / `L` tyre cycling (`Street`, `Gravel`,
-  `Spiked`), and `N` / `North` stage switching. See
-  [its README](games/time_to_spare/README.md).
+- **`time_to_spare`**: Slice 1 of the top-down rally game: eight stages
+  across two rounds (Tarmac, Gravel, Mud, Ice, plus ~2x longer Round 2
+  variants with hairpins and S-sections) against par timers with car-relative
+  arcade steering, handbrake, following camera, live `T` / `L` tyre cycling
+  (`Street`, `Gravel`, `Mud`, `Spiked`), and `N` / `North` stage switching.
+  See [its README](games/time_to_spare/README.md).
 - **`input`**: draw with a pen, the mouse or a finger, or plug in a
   gamepad. Dot size follows pressure and colour follows tilt; the pen's
   eraser end clears it. The readout shows the pointer's kind, position,
