@@ -7,7 +7,7 @@ Synthesized music loops and stingers copied from [video-toolkit](https://github.
 - **Kind:** code-rendered (synthesized in TypeScript DSP code; no generative model or external samples).
 - **Source:** [video-toolkit](https://github.com/bzdrone/video-toolkit), commit `0baacf34f60e44f63c497d5af6ad62f0748b8e15`, sound pack `sounds/2026-12-08-town-sweep-music` (`npm run sfx -- town-sweep-music`).
 - **Format:** `44100 Hz`, `16-bit signed PCM WAV`, `mono`.
-- **License:** the author's own work, synthesized from video-toolkit's MIT DSP code. Its CC BY 4.0 notice covers videos and their audio; licensing for standalone sound-pack exports is not explicitly stated and needs review before publication.
+- **License:** [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) (author's own work, credit `bzdrone`, link to `video-toolkit` and the license, indicate changes; synthesized from `video-toolkit`'s MIT DSP code).
 
 ## Files
 

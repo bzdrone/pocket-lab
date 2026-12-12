@@ -7,7 +7,7 @@ Synthesized one-shot sound effects copied from [video-toolkit](https://github.co
 - **Kind:** code-rendered (synthesized in TypeScript DSP code; no generative model or external samples).
 - **Source:** [video-toolkit](https://github.com/bzdrone/video-toolkit), commit `9661616dce3219f5c61e31260c4610b971360b0b`, sound pack `sounds/2026-12-08-town-sweep-sfx` (`npm run sfx -- town-sweep-sfx`).
 - **Format:** `44100 Hz`, `16-bit signed PCM WAV`, `mono`.
-- **License:** the author's own work, synthesized from video-toolkit's MIT DSP code. Its CC BY 4.0 notice covers videos and their audio; licensing for standalone sound-pack exports is not explicitly stated and needs review before publication.
+- **License:** [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) (author's own work, credit `bzdrone`, link to `video-toolkit` and the license, indicate changes; synthesized from `video-toolkit`'s MIT DSP code).
 
 ## Files
 

@@ -7,13 +7,14 @@ changes, then update this file.
 ## town-sweep-units-48.png
 
 - **Kind:** code-rendered (drawn by code; no generative model).
-- **Source:** [video-toolkit](https://github.com/bzdrone/video-toolkit) (working tree on top of commit `706076c`),
-  still set `stills/2026-11-30-town-sweep-sprites`, page `sheet`, format
+- **Source:** [video-toolkit](https://github.com/bzdrone/video-toolkit), commit
+  `0732161e78c798e74b44e238b9525e2ecb1a8616`, still set
+  `stills/2026-11-30-town-sweep-sprites`, page `sheet`, format
   `tank48` (`npm run still -- town-sweep-sprites sheet tank48`).
 - **SHA-256:** `f9fa62bdef0776422acf28d98c43da8678c60fcdfd6d1cc1bd1cff4705689c6c`
-- **License:** the author's own work, rendered from video-toolkit's MIT
-  code. (Video-toolkit's license section covers its code and rendered
-  videos, but doesn't yet mention rendered still sheets.)
+- **License:** [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
+  (author's own work, credit `bzdrone`, link to `video-toolkit` and the
+  license, indicate changes; rendered from `video-toolkit`'s MIT code).
 - **Layout** (from the still set's README): 1184 × 518, 16 columns × 7
   rows of 74 × 74 cells, pivot at each cell's centre.
   - Columns are headings: column *i* faces *i* × 22.5° clockwise from
@@ -27,12 +28,14 @@ changes, then update this file.
 ## town-sweep-blocks-88.png
 
 - **Kind:** code-rendered (drawn by code; no generative model).
-- **Source:** [video-toolkit](https://github.com/bzdrone/video-toolkit) (working tree on top of commit `706076c`),
-  still set `stills/2026-12-08-town-sweep-blocks`, page `sheet`, format
+- **Source:** [video-toolkit](https://github.com/bzdrone/video-toolkit), commit
+  `0732161e78c798e74b44e238b9525e2ecb1a8616`, still set
+  `stills/2026-12-08-town-sweep-blocks`, page `sheet`, format
   `block88` (`npm run still -- town-sweep-blocks sheet block88`).
 - **SHA-256:** `9e76803f5fdc8155d3b740ce62c609c35de96e227a03f3058f840c4a4d1540b6`
-- **License:** the author's own work, rendered from video-toolkit's MIT
-  code.
+- **License:** [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
+  (author's own work, credit `bzdrone`, link to `video-toolkit` and the
+  license, indicate changes; rendered from `video-toolkit`'s MIT code).
 - **Layout** (from the still set's README): 480 × 240, 4 columns × 2
   rows of 120 × 120 cells, with each 88 × 72 city block centred at the
   cell pivot `(60, 60)` and transparent margin for cast shadows.
@@ -44,12 +47,14 @@ changes, then update this file.
 ## time-to-spare-car-40.png
 
 - **Kind:** code-rendered (drawn by code; no generative model).
-- **Source:** [video-toolkit](https://github.com/bzdrone/video-toolkit) (working tree on top of commit `fea0ed4`),
-  still set `stills/2026-12-10-time-to-spare-sprites`, page `sheet`, format
+- **Source:** [video-toolkit](https://github.com/bzdrone/video-toolkit), commit
+  `6bb49678dc3ee3c867d43df74666573195ca166e`, still set
+  `stills/2026-12-10-time-to-spare-sprites`, page `sheet`, format
   `car40` (`npm run still -- time-to-spare-sprites sheet car40`).
 - **SHA-256:** `d5622599402174d3203a134260619a61b7d1143cfa7a6947f50806e7390763f3`
-- **License:** the author's own work, rendered from video-toolkit's MIT
-  code.
+- **License:** [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
+  (author's own work, credit `bzdrone`, link to `video-toolkit` and the
+  license, indicate changes; rendered from `video-toolkit`'s MIT code).
 - **Layout** (from the still set's README): 1920 × 120, 32 columns × 2 rows
   of 60 × 60 cells, pivot at each cell's centre.
   - Columns are headings: column *i* faces *i* × 11.25° clockwise from
