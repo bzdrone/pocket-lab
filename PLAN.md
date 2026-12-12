@@ -135,11 +135,13 @@ is; history belongs in Git.
   sync, browsing the online board, player/device identity changes, and replay
   verification are open. See [docs/ONLINE.md](docs/ONLINE.md#open-questions).
 - **Art:** code-rendered, hand-drawn, or mixed.
-- **Public or private:** currently private; the author intends to prepare
-  Pocket Lab for public release, including as a companion lab for the
-  author's multiplayer networking writing. It stays private until the
-  publication review passes. Private notes stay in the ignored `local/`
-  folder.
+- **Public or private:** public since 2026-12-12, after the publication
+  review passed; it is also a companion lab for the author's multiplayer
+  networking writing. Private notes stay in the ignored `local/` folder.
+  Public builds keep the `ONLINE` screen, signing in to the development
+  deployment of the game services backend (decided 2026-12-12): few
+  players are likely to find it before the service is ready for real
+  players, and its players and scores may be reset.
   (`video-toolkit`'s license for rendered still sheets and exported sound
   packs is settled as CC BY 4.0 on 2026-12-12.)
 - **Product line short name** for the 2D game domain. Ideas so

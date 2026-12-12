@@ -7,17 +7,16 @@ domain analysis. "Domain" here means the PLE domain, not a DDD model.
 
 ## Public and private
 
-The repository is private for now and is being prepared for public
-release. Private notes live in the git-ignored `local/` folder; if
-`local/AGENTS.md` exists, read it and follow it.
+The repository is public. Private notes live in the git-ignored `local/`
+folder; if `local/AGENTS.md` exists, read it and follow it.
 
-- Write tracked files and commit messages so they could be published: no
+- Write tracked files and commit messages for the public: no
   personal details, machine names, machine-specific paths, credentials,
   or references to private projects.
 - Never force-add files under `local/`; the ignore rule is a backup, not
   the boundary.
-- Do not change the repository's visibility, publish a release, or push
-  without explicit approval.
+- Do not publish a release or push without explicit approval, and check
+  every commit being pushed for private details first.
 
 ## Rules
 

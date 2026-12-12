@@ -386,7 +386,8 @@ events have arrived.
 
 Online features are optional: every game plays the same signed out, and
 signed out the game sends no requests. The `ONLINE` screen signs in as a
-guest of the game services backend's development deployment (test players only):
+guest of the game services backend's development deployment, a test service
+whose players and scores may be reset at any time:
 the game solves a small proof-of-work puzzle, gets a generated name such
 as `Pilot 1350`, and saves the sign-in in `online-credential` in the save
 directory: `%APPDATA%\PocketLab` on Windows, `pocketlab/save/` on the
