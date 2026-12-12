@@ -10,7 +10,7 @@ _pl_complete() {
   COMPREPLY=()
 
   if (( COMP_CWORD == 1 )); then
-    COMPREPLY=( $(compgen -W "build test run retro package copy copy-login help" -- "$cur") )
+    COMPREPLY=( $(compgen -W "build test run retro package package-windows copy copy-login help" -- "$cur") )
     return
   fi
 

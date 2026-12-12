@@ -91,6 +91,25 @@ make win-run                                 # build and launch townsweep
 make win-run SCENE=side RUN_ARGS="--frames 60 --headless"
 ```
 
+### Windows releases
+
+`scripts/pl package-windows` builds `windows-native` and writes
+`build/package/PocketLab-windows-REV.zip` and its `.sha256`, where REV is
+`git describe` (with `-dirty` for uncommitted changes). The zip holds the game,
+its three MinGW runtime DLLs, the scenes and assets, a player
+[README.txt](scripts/windows/README.txt), [NOTICES.txt](scripts/windows/NOTICES.txt)
+and the license texts for curl, SDL3 and the MinGW-w64 and GCC runtimes, which
+giving the build to others requires. It takes nothing else from the build
+folder: no tests, saves or credentials. A rebuilt commit gives a zip with the
+same entries and timestamps. The packager is
+[scripts/package_windows.py](scripts/package_windows.py).
+
+The [Windows release workflow](.github/workflows/windows-release.yml) does the
+same on a GitHub Windows runner with MSYS2 UCRT64, after the tests pass.
+Pushing a tag `v*` publishes the zip and its `.sha256` as a GitHub release;
+running the workflow by hand keeps them as a 14-day workflow artifact. A
+release is visible to whoever can see the repository, which must stay private.
+
 ### Workflow helper
 
 `scripts/pl` wraps the build, test, run and handheld workflows:
@@ -102,6 +121,7 @@ scripts/pl test
 scripts/pl run townsweep
 scripts/pl retro
 scripts/pl package
+scripts/pl package-windows
 scripts/pl copy //host/share/roms/ports
 scripts/pl copy-login
 ```
@@ -187,6 +207,9 @@ a BMP.
 | SDL2 (handheld) | [libsdl-org/SDL, `release-2.30.12`](https://github.com/libsdl-org/SDL/releases/tag/release-2.30.12) | `8236e01a9f758d15927624925c6043f84d8a261f` | [SDL security advisories](https://github.com/libsdl-org/SDL/security/advisories) |
 | stb_image (handheld) | [nothings/stb, `stb_image.h` v2.34](https://github.com/nothings/stb/blob/6b5799bae8a1fe3792691ef4b72ae26434c3e799/stb_image.h) (no releases) | `6b5799bae8a1fe3792691ef4b72ae26434c3e799` | [Upstream advisories](https://github.com/nothings/stb/security/advisories), [GHSL-2023 reports](https://github.com/nothings/stb/issues?q=GHSL) |
 | curl (Windows) | [curl/curl, `curl-8_24_0`](https://github.com/curl/curl/releases/tag/curl-8_24_0) | `e84766b621302deca6061aa5687a24e73bfaabbe` | [curl security advisories](https://curl.se/docs/security.html) |
+| actions/checkout (CI) | [actions/checkout, `v7.0.1`](https://github.com/actions/checkout/releases/tag/v7.0.1) | `3d3c42e5aac5ba805825da76410c181273ba90b1` | [Upstream advisories](https://github.com/actions/checkout/security/advisories) |
+| msys2/setup-msys2 (CI) | [msys2/setup-msys2, `v2.34.0`](https://github.com/msys2/setup-msys2/releases/tag/v2.34.0) | `3c51bf698df1e37b2261f53cb67797b97761185c` | [Upstream advisories](https://github.com/msys2/setup-msys2/security/advisories) |
+| actions/upload-artifact (CI) | [actions/upload-artifact, `v7.0.2`](https://github.com/actions/upload-artifact/releases/tag/v7.0.2) | `cf430e030ddbb5b0abf93d22962f4752f3646cd9` | [Upstream advisories](https://github.com/actions/upload-artifact/security/advisories) |
 | yaml-cpp (opt-in) | [jbeder/yaml-cpp, fix after `yaml-cpp-0.9.0`](https://github.com/jbeder/yaml-cpp/commit/8b2e6ba3288de15ed7a61d5c89cde2ed47327c1e) | `8b2e6ba3288de15ed7a61d5c89cde2ed47327c1e` | [Upstream advisories](https://github.com/jbeder/yaml-cpp/security/advisories), [CVE-2026-75432](https://security-tracker.debian.org/tracker/CVE-2026-75432) |
 
 curl is built only on Windows, statically, with Windows' own TLS
@@ -213,6 +236,11 @@ pinned by commit and file hash, and built with only its PNG decoder
 [src/platform/sdl2/SDL_render_debug_font.h](src/platform/sdl2/SDL_render_debug_font.h)
 is an unmodified copy of SDL 3.4.2's 8×8 debug font (zlib license, glyphs
 public domain), so debug text looks the same under SDL2.
+The three GitHub Actions run only in the
+[Windows release workflow](.github/workflows/windows-release.yml), pinned by
+full commit SHA. OSV returned no matches for any of their commits, and none
+has a published GitHub advisory (2026-12-12). The runner installs MSYS2's
+current UCRT64 GCC, CMake, Ninja and Python packages, which are not pinned.
 See [AGENTS.md](AGENTS.md#dependency-security) for the pinning and advisory
 review process.
 
@@ -268,10 +296,10 @@ The bottom line shows the video driver and how many pen, touch and mouse
 events have arrived.
 
 - **`menu`**: built-in game and test-scene picker (`Time to Spare`, `Town Sweep`,
-  `Side Yard`, `Input Test`, and `Quit`). Default entry point for `PocketLab.sh`
-  on the handheld; `Select`, `Menu` (Guide), or `Esc` returns here from a
-  launched game and quits from the menu.
-- **`side`** (default for `pocket_lab` CLI): a side-on yard twice the screen's width, with
+  `Side Yard`, `Input Test`, and `Quit`). The default scene for `pocket_lab`
+  and for `PocketLab.sh` on the handheld; `Select`, `Menu` (Guide), or `Esc`
+  returns here from a launched game and quits from the menu.
+- **`side`**: a side-on yard twice the screen's width, with
   the camera following the player. Move with the arrows or A/D, jump
   with Space, W or Up, and pause with `Esc`, `P`, `Start`, `Select`, or
   `Menu` (Guide) (`PauseMenu` is opt-in per scene). The shed and garage

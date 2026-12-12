@@ -48,6 +48,8 @@ Commands:
   run   [scene] [args..] Build and launch pocket_lab (default scene: PL_SCENE)
   retro                  Build the handheld ARM64 port (via WSL on MSYS2)
   package                Package the handheld port into build/port/
+  package-windows        Build windows-native and zip it to share, with its
+                         license notices, into build/package/ (MSYS2 only)
   copy  [ports_dir]      Package and copy the handheld port to PL_RG_PORTS
   copy-login [--replace] [ports_dir]
                          Move the sign-in prepared on the ONLINE screen
@@ -101,6 +103,20 @@ cmd_retro() {
       cmake --build --preset handheld-arm64
     )
   fi
+}
+
+cmd_package_windows() {
+  if [ "$is_msys" -ne 1 ]; then
+    echo "pl package-windows: run on Windows, from MSYS2 or Git Bash." >&2
+    return 1
+  fi
+  if ! command -v gcc >/dev/null && [ -d /c/msys64/ucrt64/bin ]; then
+    PATH="/c/msys64/ucrt64/bin:$PATH"
+  fi
+  cmd_build windows-native
+  local py=python3
+  command -v "$py" >/dev/null || py=python
+  "$py" "$ROOT/scripts/package_windows.py" "$@"
 }
 
 cmd_package() {
@@ -222,6 +238,7 @@ case "$cmd" in
   run)     cmd_run "$@" ;;
   retro)   cmd_retro ;;
   package) cmd_package ;;
+  package-windows) cmd_package_windows "$@" ;;
   copy)    cmd_copy "$@" ;;
   copy-login) cmd_copy_login "$@" ;;
   help|-h|--help) usage ;;

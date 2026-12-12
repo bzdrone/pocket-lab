@@ -1,0 +1,77 @@
+# Builds the Windows game with MSYS2 UCRT64, runs the tests, and packages it
+# with scripts/package_windows.py.
+#
+# - Pushing a tag v* publishes the zip and its .sha256 as a GitHub release.
+# - Running it by hand (Actions > Windows release > Run workflow) keeps the
+#   zip as a workflow artifact only.
+#
+# Actions are pinned by full commit SHA; their release tags are recorded in
+# the README's dependency inventory.
+name: Windows release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    permissions:
+      contents: write  # only to create the release on a tag
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0  # git describe names the zip after the tag
+          persist-credentials: false
+
+      - name: Set up MSYS2 UCRT64
+        uses: msys2/setup-msys2@3c51bf698df1e37b2261f53cb67797b97761185c  # v2.34.0
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            git
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-python
+
+      - name: Build
+        run: |
+          cmake --preset windows-native
+          cmake --build --preset windows-native
+
+      - name: Test
+        run: ctest --preset windows-native
+
+      - name: Package
+        run: python scripts/package_windows.py --out dist
+
+      - name: Keep the zip (manual runs)
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: pocket-lab-windows
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Publish the release (tags)
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release create "$env:TAG" (Get-ChildItem dist).FullName `
+            --repo "$env:GITHUB_REPOSITORY" --title "Pocket Lab $env:TAG" `
+            --notes "Windows test build. Unzip, then run pocket_lab.exe; see README.txt inside. Check the download against the .sha256 file."

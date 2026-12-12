@@ -2,7 +2,7 @@
 //
 //   pocket_lab [--scene NAME]
 //       open a window (SDL3 or SDL2 builds) on scenes/NAME.scene, next to the
-//       executable; "side" by default. NAME may also be a path to a
+//       executable; "menu" by default. NAME may also be a path to a
 //       .scene file.
 //   pocket_lab [--scene NAME] --screenshot FILE [--frames N] [--fire]
 //       open the window, save frame N (default 60) to FILE as a PNG (a BMP
@@ -153,10 +153,10 @@ void register_game_types(NodeRegistry& registry) {
 int main(int argc, char** argv) {
     bool headless = !POCKET_WITH_SDL3 && !POCKET_WITH_SDL2;
     uint64_t frames = 120;
-    std::string scene_name = "side";
+    std::string scene_name = "menu";
     std::string screenshot;
     std::string save_dir;
-    bool frames_given = false;
+    [[maybe_unused]] bool frames_given = false;  // read only by windowed builds
     bool fire = false;
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--headless") == 0) {
