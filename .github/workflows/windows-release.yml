@@ -54,7 +54,9 @@ jobs:
         run: ctest --preset windows-native
 
       - name: Package
-        run: python scripts/package_windows.py --out dist
+        # The checkout is clean, but MSYS2's Git reads the runner's CRLF
+        # checkout as modified, so name the zip without --dirty.
+        run: python scripts/package_windows.py --out dist --revision "$(git describe --tags --always)"
 
       - name: Keep the zip (manual runs)
         if: github.event_name == 'workflow_dispatch'
