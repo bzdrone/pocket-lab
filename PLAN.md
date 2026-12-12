@@ -82,6 +82,18 @@ is; history belongs in Git.
   from a launched game and quits from the menu (or when a scene is launched
   directly via `--scene NAME`). Revisit separate executables per game if
   games diverge in compile-time options.
+- **Opt-in pause (`SceneTree::paused`, `Node::ProcessMode`, and `PauseMenu`,
+  decided 2026-12-10):** `SceneTree::paused` freezes `Pausable` nodes and area
+  overlaps while `Always` / `WhenPaused` nodes still run; scenes opt in via the
+  kit `PauseMenu` node (starting with `scenes/side.scene`).
+- **Local leaderboards & online boundary (decided 2026-12-10):**
+  leaderboards store records locally first (no initial entry — automatic
+  day + month + daily run count, with offline pre-2020 `RUN #N` fallback; see
+  [docs/LEADERBOARDS.md](docs/LEADERBOARDS.md)). For Time to Spare, only full
+  Stage 1→8 playthroughs report scores, scored by net remaining banked extra
+  time after buying gear/upgrades, shown on the Stage 8 victory screen for now.
+  Online services will live in a separate game services backend with Pocket Lab acting as a client (integration
+  to be revisited later).
 - **Optional online sign-in (decided 2026-12-11):** login is optional and
   every game plays the same signed out; games read the one shared account
   (`SceneTree::online`) so scoreboards can differ when signed in. Windows
@@ -112,6 +124,12 @@ is; history belongs in Git.
 - **Networking transport:** browsers have no raw UDP, so real play
   between devices needs WebSockets or WebRTC; a simulated in-process link
   needs neither.
+- **game services client integration:** how Pocket Lab talks to the
+  game services backend for online leaderboards and cross-device sync (API
+  contract, offline handheld outbox/sync, player/device identity, transport
+  behind `Platform`, and optional deterministic replay verification) — revisit
+  later. Sign-in is decided (above); the rest is open in
+  [docs/ONLINE.md](docs/ONLINE.md#open-questions).
 - **Art:** code-rendered, hand-drawn, or mixed.
 - **Public or private:** currently private; the author intends to do what is
   necessary to prepare Pocket Lab for public release (including so it can
@@ -711,23 +729,40 @@ open questions, and concrete measurements that may belong in the article:
 ## Time to Spare (Slice 1 — Multi-surface stages)
 
 [Time to Spare](games/time_to_spare/README.md) is a top-down rally game.
-Slice 1 is in place: three playable stages (`Tarmac`, `Gravel`, `Ice`) in
-`time_to_spare.scene`, a 3×3 `(TerrainMaterial, TyreKind)` handling matrix
-(`Street`, `Gravel`, `Spiked`), localized surface patch overrides,
-surface-derived tyre tracks/spray, following camera with lead/shake, and a
-32-heading rally car sprite sheet exported from `video-toolkit`. Players can
-cycle tyres (`T` / `L`) and stages (`N` / `North`) directly to playtest.
-Driving feel and par timers still need hand playtesting. The First Playable
-roadmap continues with Slice 2 (run progression `Tarmac → Gravel → Ice`,
-Time Bank, and Service Park shop without soft-lock safety yet), Slice 3
-(race pacing & rally audio), and Slice 4 (title screen, balance & handheld
-check). Keep rally rules and terrain-material handling in the game until a
-concrete second consumer justifies extracting a shared kit interface.
+Slice 1 is in place: eight playable stages across two rounds (`Tarmac`,
+`Gravel`, `Mud`, `Ice` in Round 1, plus ~2× longer hairpin/S-section variants in
+Round 2) in `time_to_spare.scene`, a 4×4 `(TerrainMaterial, TyreKind)` handling
+matrix (`Street`, `Gravel`, `Mud`, `Spiked`), localized surface patch overrides,
+surface-derived tyre tracks/spray, following camera with lead/shake, non-blocking
+top toast banners, and a 32-heading rally car sprite sheet exported from
+`video-toolkit`. Players can cycle tyres (`T` / `L`) and stages (`N` / `North`)
+directly to playtest. Driving feel and par timers still need hand playtesting.
+
+The First Playable roadmap continues with:
+- **Slice 2 (next):** Run progression across Stages 1 → 8 (`Round 1 → Round 2`),
+  **Time Bank**, **Service Park** tyre/upgrade shop (arcade retry/restart on
+  `TIME UP` without soft-lock safety yet), and full-playthrough completion
+  when Stage 8 is beaten: the **net remaining banked extra time after buying
+  gear and upgrades** is recorded as the score on a local Top-10 leaderboard
+  shown on the Stage 8 victory screen (no initial entry — labelled
+  automatically with day, month, and full-run count for that day; see
+  [docs/LEADERBOARDS.md](docs/LEADERBOARDS.md)).
+- **Slice 3:** Race pacing (`3 - 2 - 1 - GO!`, upcoming-corner pace notes) and
+  rally audio exported from `video-toolkit/lib/time-to-spare/audio.ts`.
+- **Slice 4:** Title screen, economy/timer balance pass, and `handheld-arm64`
+  (SDL2) verification.
+
+Keep rally rules, stage progression, and terrain-material handling in
+`games/time_to_spare/` until a concrete second consumer justifies extracting a
+shared terrain interface. Local leaderboard storage comes first; game services
+client integration will be revisited later.
 
 ## Next
 
-- Time to Spare: hand playtest Slice 1 across Tarmac, Gravel and Ice, then
-  build Slice 2 (Time Bank and Service Park tyre shop).
+- Time to Spare: hand playtest Slice 1 across the 8 stages (`Tarmac`, `Gravel`,
+  `Mud`, `Ice` × 2 rounds), then build Slice 2 (Stage 1→8 progression, Time
+  Bank, Service Park, and local Stage 8 leaderboard). Revisit the game services
+  client integration when ready to connect online services.
 
 1. Play the waves by hand and tune them (wave contents, delays and gaps
    are in `games/town_sweep/scenes/townsweep.scene`; unit settings are in

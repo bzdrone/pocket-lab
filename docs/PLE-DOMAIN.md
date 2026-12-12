@@ -27,8 +27,9 @@ line direction"). [Product line scoping](PLE-SCOPING.md) maps games
 and reference projects (drivers) to candidate platform features and
 game-owned policy.
 Focused analyses of single areas: [weapons](WEAPONS.md),
-[vehicles and seats](VEHICLES-AND-SEATS.md), and
-[terrain materials](TERRAIN-MATERIALS.md). System designs are
+[vehicles and seats](VEHICLES-AND-SEATS.md),
+[terrain materials](TERRAIN-MATERIALS.md), and
+[leaderboards](LEADERBOARDS.md). System designs are
 reviewed against the [design principles](DESIGN-PRINCIPLES.md).
 
 ## Terms
@@ -233,7 +234,7 @@ What games in the genre show, by kind:
 | **Feed** (stacked, transient events) | **kill feed** (very common), "Flag captured", "+100", medals | none |
 | **Alert** (urgent) | "Missile lock", "Low fuel", "Base under attack", "Return to the battle area: 5" | none |
 | **World labels** (anchored in the world) | name tags, health pips, waypoints, objective markers, damage numbers | enemy health pips, spawn markers |
-| **Screens** (modal) | pre-match, respawn timer, pause, end-of-match results | opt-in `PauseMenu` and the end state (banner, score, restart prompt) |
+| **Screens** (modal) | pre-match, respawn timer, pause, leaderboard, end-of-match results | opt-in `PauseMenu` and the end state (banner, score, restart prompt) |
 | **Debug** | FPS, collision shapes, input readouts | F1 shapes, the input scene's readout |
 
 **Axes that group them:**
@@ -340,6 +341,21 @@ records the cross-family contract for surfaces such as `tarmac`, `gravel`,
   same point or edge material queries. Games without surface traction
   (such as Town Sweep) pay no configuration cost for physics tables.
 
+## Leaderboards and local run records
+
+[Leaderboards: product-line domain requirements](LEADERBOARDS.md) records the
+cross-family contract for persistent local high scores and run histories:
+
+- **Zero-friction identity:** entries identify runs automatically by calendar
+  date and per-day run counter (`day + month + daily #`, with a clean fallback
+  when a handheld lacks a synced clock) instead of forcing arcade initial entry.
+- **Game-owned rules and formatting:** games decide what qualifies (such as
+  beating Stage 8 with accumulated extra time in Time to Spare, vs. any finished
+  run in Town Sweep or a roguelike) and how the canonical metric displays.
+- **Isolated, crash-safe saves:** persistence stays behind the platform save
+  path outside deployed binaries/assets (`pl copy` never overwrites scores),
+  with zero overhead and test isolation for scenes that do not use it.
+
 ## Navigation
 
 For the combined-arms games, **path planning** (finding a route) and
@@ -390,6 +406,10 @@ Pocket Lab game
 │   ├── Effects (or):            Passability | PathingCost | SurfacePhysics | SurfaceFX
 │   ├── ModulatedBy (or):        MoverKind | Equipment
 │   └── DynamicOverrides (opt):  runtime surface changes + nav invalidation
+├── Leaderboards (optional, cross-family): see LEADERBOARDS.md
+│   ├── Ordering (alt):          HigherIsBetter | LowerIsBetter
+│   ├── Identity (alt):          AutoDateRunCount | CustomTag
+│   └── View (optional):         Overlay720x480 | EndScreenSummary
 ├── Combat (optional):
 │   ├── Teams (shared for combat): affiliation for targeting and attribution
 │   └── Equipment:              see WEAPONS.md
@@ -402,7 +422,8 @@ Pocket Lab game
 │   └── Run rules:                progression, death and completion
 └── Racing (family)
     └── Rally:                   stages, TerrainMaterials (SurfacePhysics + equipment grip),
-                                 clock and equipment (ice slice playable; shop/bank planned)
+                                 clock, equipment, and run leaderboard (8-stage / 4-surface slice playable;
+                                 Stage 1→8 progression, Time Bank, shop, and leaderboard planned)
 ```
 
 ### Combined-arms detail
