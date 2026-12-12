@@ -123,7 +123,7 @@ def main():
             zf.writestr(info, data)
 
     digest = hashlib.sha256(zip_path.read_bytes()).hexdigest()
-    (out / f"{name}.zip.sha256").write_text(f"{digest}  {zip_path.name}\n", encoding="ascii")
+    (out / f"{name}.zip.sha256").write_text(f"{digest}  {zip_path.name}\n", encoding="ascii", newline="\n")
     print(f"{zip_path} ({zip_path.stat().st_size} bytes, {len(files)} files)")
     print(f"SHA-256 {digest}")
 
