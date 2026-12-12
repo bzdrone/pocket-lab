@@ -726,7 +726,7 @@ open questions, and concrete measurements that may belong in the article:
   draft (stripping project plumbing and stating omitted context in one
   line).
 
-## Time to Spare (Slice 1 — Multi-surface stages)
+## Time to Spare
 
 [Time to Spare](games/time_to_spare/README.md) is a top-down rally game.
 Slice 1 is in place: eight playable stages across two rounds (`Tarmac`,
@@ -735,18 +735,17 @@ Round 2) in `time_to_spare.scene`, a 4×4 `(TerrainMaterial, TyreKind)` handling
 matrix (`Street`, `Gravel`, `Mud`, `Spiked`), localized surface patch overrides,
 surface-derived tyre tracks/spray, following camera with lead/shake, non-blocking
 top toast banners, and a 32-heading rally car sprite sheet exported from
-`video-toolkit`. Players can cycle tyres (`T` / `L`) and stages (`N` / `North`)
-directly to playtest. Driving feel and par timers still need hand playtesting.
+`video-toolkit`. Live tyre (`T` / L bumper) and stage (`N` / North button)
+cycling are available in opt-in practice scenes only.
+
+**Slice 2 is in place:** Stage 1 → 8 progression, Time Bank, Service Park tyre
+and engine purchases, and retries that preserve bank and gear. The local
+Top 10 is shown only after a full clear and ranks net banked time after
+purchases (see [docs/LEADERBOARDS.md](docs/LEADERBOARDS.md)). No retry/gear
+soft-lock protection yet; prices, par timers and driving feel need a hand
+playtest.
 
 The First Playable roadmap continues with:
-- **Slice 2 (next):** Run progression across Stages 1 → 8 (`Round 1 → Round 2`),
-  **Time Bank**, **Service Park** tyre/upgrade shop (arcade retry/restart on
-  `TIME UP` without soft-lock safety yet), and full-playthrough completion
-  when Stage 8 is beaten: the **net remaining banked extra time after buying
-  gear and upgrades** is recorded as the score on a local Top-10 leaderboard
-  shown on the Stage 8 victory screen (no initial entry — labelled
-  automatically with day, month, and full-run count for that day; see
-  [docs/LEADERBOARDS.md](docs/LEADERBOARDS.md)).
 - **Slice 3:** Race pacing (`3 - 2 - 1 - GO!`, upcoming-corner pace notes) and
   rally audio exported from `video-toolkit/lib/time-to-spare/audio.ts`.
 - **Slice 4:** Title screen, economy/timer balance pass, and `handheld-arm64`
@@ -759,9 +758,9 @@ client integration will be revisited later.
 
 ## Next
 
-- Time to Spare: hand playtest Slice 1 across the 8 stages (`Tarmac`, `Gravel`,
-  `Mud`, `Ice` × 2 rounds), then build Slice 2 (Stage 1→8 progression, Time
-  Bank, Service Park, and local Stage 8 leaderboard). Revisit the game services
+- Time to Spare: hand playtest the eight-stage run, including whether the
+  Stage 1 surplus makes the first Service Park choices work and whether retrying
+  on a poor tyre setup is fair. Then build Slice 3. Revisit the game services
   client integration when ready to connect online services.
 
 1. Play the waves by hand and tune them (wave contents, delays and gaps

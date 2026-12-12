@@ -8,10 +8,12 @@
 #include "engine/node.h"
 #include "engine/node2d.h"
 #include "engine/physics/character_body_2d.h"
+#include "features/leaderboard.h"
 #include "game/common.h"
 
 namespace pocket {
 
+class Input;
 class Sprite2D;
 
 enum class TerrainMaterial : uint8_t {
@@ -84,7 +86,8 @@ public:
     int get_stage() const { return stage_; }
     TerrainMaterial get_base_material() const { return base_material_; }
     real_t get_par_time() const { return par_time_; }
-    const char* get_stage_title() const;
+    const char* get_stage_title() const { return get_stage_title(stage_); }
+    static const char* get_stage_title(int stage);
 
     real_t get_length() const { return total_length_; }
     real_t get_road_half_width() const { return road_half_width_; }
@@ -200,6 +203,8 @@ public:
     RallyCar();
 
     void set_tyre(TyreKind kind);
+    void set_engine_upgraded(bool upgraded) { engine_upgraded_ = upgraded; }
+    bool has_engine_upgrade() const { return engine_upgraded_; }
     void cycle_tyre();
     void reset_to_start();
 
@@ -224,6 +229,7 @@ private:
     void update_camera(double delta, bool snap);
     Vec2 compute_shake_offset() const;
 
+    bool engine_upgraded_ = false;
     TyreKind tyre_ = TyreKind::Street;
     TerrainMaterial current_material_ = TerrainMaterial::Tarmac;
     real_t start_distance_ = 260;
@@ -245,13 +251,25 @@ private:
     Sprite2D* sprite_ = nullptr;
 };
 
-// Manages the stage countdown, checkpoint, finish trigger, tyre cycling, stage
-// switching, and quick in-place restart. Joins group "rally_stage".
+// Owns stage timing, the campaign economy, and completion eligibility.
+// An opt-in practice scene can skip stages and change tyres without scoring.
 class RallyStage : public HudStatus {
 public:
     RallyStage();
 
-    void reset_run();
+    enum class Phase { Racing, ServicePark, TimeUp, Results, PracticeClear };
+    static constexpr size_t kLeaderboardSize = 10;
+
+    void reset_stage();
+
+    Phase get_phase() const { return phase_; }
+    bool is_practice() const { return practice_; }
+    int64_t get_bank() const { return bank_; }  // deciseconds
+    int get_shop_selection() const { return shop_selection_; }
+    bool owns_tyre(TyreKind kind) const { return (owned_tyres_ & (1u << static_cast<unsigned>(kind))) != 0; }
+    bool owns_engine_upgrade() const { return owns_engine_upgrade_; }
+    const Placement& get_placement() const { return placement_; }
+    const std::vector<LeaderboardRow>& get_leaderboard_rows() const { return leaderboard_.get_rows(); }
 
     real_t get_time_limit() const { return time_limit_; }
     real_t get_time_remaining() const { return time_remaining_; }
@@ -268,8 +286,21 @@ protected:
     bool _set(std::string_view key, const Value& value) override;
 
 private:
+    void start_run();
+    void finish_stage(RallyCourse& course, Match* match);
+    void process_service_park(const Input& input, bool tapped);
+    void select_shop_item(int item);
     void sync_par_time();
 
+    Phase phase_ = Phase::Racing;
+    bool practice_ = false;
+    int completed_stages_ = 0;
+    int64_t bank_ = 0;
+    unsigned owned_tyres_ = 1u;  // Street is always available.
+    bool owns_engine_upgrade_ = false;
+    int shop_selection_ = 0;
+    LeaderboardStore leaderboard_{"time_to_spare", ScoreOrder::HigherIsBetter, kLeaderboardSize};
+    Placement placement_;
     bool custom_time_limit_ = false;
     real_t time_limit_ = 18.0f;
     real_t time_remaining_ = 18.0f;

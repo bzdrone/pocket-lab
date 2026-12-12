@@ -1,6 +1,7 @@
 # Leaderboards: product-line domain requirements
 
-**Status: first-pass domain analysis, not an implementation plan.**
+**Status:** domain requirements. Time to Spare is the first implementation;
+other games and entry points are candidates.
 This document analyses local leaderboards and persistent run records as a
 cross-family concern in Pocket Lab's product line; see the
 [PLE domain analysis](PLE-DOMAIN.md) for framing and terms,
@@ -41,7 +42,7 @@ separated into five orthogonal concerns:
 
 | Game or candidate | Primary metric & direction | Eligibility & label needs | Requirement it motivates |
 |---|---|---|---|
-| **Time to Spare** (playable 8-stage slice; full run loop planned) | Accumulated extra time (higher is better, e.g. deciseconds / `+42.6s`). | Only completing Stage 8 finishes and records a run; no initials — display day, month, and daily run count (`10 Dec #2`). | Completion-only gate; higher-is-better time metric; zero-input automatic identity; per-day monotonic run counter surviving Top-N eviction. |
+| **Time to Spare** (playable 8-stage run) | Accumulated extra time (higher is better, e.g. deciseconds / `+42.6s`). | Only completing Stage 8 finishes and records a run; no initials — display day, month, and daily run count (`10 Dec #2`). | Completion-only gate; higher-is-better time metric; zero-input automatic identity; per-day monotonic run counter surviving Top-N eviction. |
 | **Town Sweep** (playable scene) | Wave combat score (integer points, higher is better). | Both `"TOWN CLEAR"` wins and `"GAME OVER"` losses record a score; optional metadata such as wave reached (`W3/4`). | All-attempts submission policy alongside wins; compact extra detail column per entry. |
 | **Side Yard** (playable platformer test) | Score / pickups collected or clear time. | Opt-in only; test scene does not require persistence unless explicitly attached. | Zero-overhead opt-in: scenes without a leaderboard pay no I/O or UI cost. |
 | **Roguelike** (candidate, Rogue 5.4 reference) | Points (gold/score, higher is better), optionally ranked by dungeon depth reached. | Classic Rogue records every completed or fatal run with outcome summary (killed by monster vs. ascended) without initial prompts or with optional handle. | Richer outcome metadata tag and game-owned formatting without forcing initials. |
@@ -159,6 +160,20 @@ separated into five orthogonal concerns:
 - **Storage scope:** local persistence first (Top 10, compact day + month +
   daily run count label, with `RUN #N` fallback when the handheld clock lacks a
   synced post-2020 date).
+
+## Current implementation
+
+- `src/engine/save_data.*` provides the local date and text-save services.
+  `--headless` leaves the service unset, with no file access or live clock.
+- `src/features/leaderboard.*` persists only the Top 10 display rows, plus
+  daily counters and score frequencies. Frequencies make placement exact even
+  outside the retained rows, without saving every run's identity. The format
+  is versioned and a damaged board is treated as empty. The desktop and
+  handheld file backend expects one writer per save directory.
+- The rally owns eligibility, integer decisecond bank accounting, formatting,
+  and when to show the modal. It loads and attempts to save the board only
+  when Stage 8 is cleared in a full run. A write failure is shown on the
+  results screen; it does not spoil the run.
 
 ## Open / next discussion
 

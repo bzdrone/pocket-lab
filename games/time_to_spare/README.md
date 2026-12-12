@@ -10,10 +10,34 @@ The pre-rotated rally car sprite sheet is exported from `video-toolkit`; the
 tracks, terrain materials, verges, scenery, tyre marks and spray are drawn in
 code.
 
-## Status (Slice 1 — Multi-surface stages)
+## The rally (Slices 1–2)
 
-Eight playable stages across two rounds are in place in `time_to_spare.scene`
-(with live stage and tyre cycling for hand playtesting):
+Start on Street tyres and drive eight stages in order across two rounds. Cross the
+checkpoint and finish before the clock hits zero. Each clear deposits its
+remaining time, rounded to a tenth of a second, in the **Time Bank**. Between stages
+the **Service Park** lets you buy and fit tyres (Gravel 4.0 s, Mud 5.0 s, Spiked
+6.0 s) or fit an engine upgrade (10.0 s, +15% forward acceleration). Bought
+gear stays owned for the run. Select the fitted engine upgrade in Service Park
+to remove it (no refund); select it again to refit it for free. Refitting owned
+tyres is free too. You can always continue without buying anything.
+
+On `TIME UP`, retry the current stage with your existing bank and equipment.
+Retries don't earn extra deposits or create records. Back to the lab menu
+(or quit when launched directly) abandons the run. Clear Stage 8 to see the
+local **Top 10** ranked by the time you have left **after** purchases. Equal
+scores favour the earlier finish. A completed run consumes the next daily run
+number even below the Top 10; the results always show your placement. There
+are no initials or sign-in: records are labelled like `10 DEC #3`, or `RUN #3`
+if the clock is unavailable or reports a date before 2020. Incomplete runs do
+not write records.
+
+The file is `time_to_spare` in Pocket Lab's user save directory (or
+`--save-dir DIR`; the handheld launcher supplies its own save directory).
+Do not run two writers against the same save directory simultaneously.
+Headless runs keep any completed result in memory only. See
+[local leaderboard requirements](../../docs/LEADERBOARDS.md) for the storage contract.
+
+The stage routes are defined by the `time_to_spare.scene` course:
 
 ### Round 1 — Sprint stages
 
@@ -38,7 +62,7 @@ Eight playable stages across two rounds are in place in `time_to_spare.scene`
 8. **Stage 8 · Ice 2** (48 s par) — long glacier hairpin climbs leading onto
    an expanded frozen lake.
 
-Driving feel and par-time tuning still need hand playtesting.
+Driving feel, shop prices, and par times still need hand playtesting.
 
 From the Pocket Lab root, using the `pl` workflow helper (or running the built
 executable directly):
@@ -48,10 +72,9 @@ pl run time_to_spare
 ./build/windows-native/pocket_lab.exe --headless --scene time_to_spare --frames 60
 ```
 
-CTest includes `rally_tests` (8-stage geometry and non-overlap checks, the 4×4
-terrain-material × tyre handling matrix, localized surface patches,
-tyre/stage cycling, restart, autopilot clears on all 8 stages, and timeout) and
-`headless_time_to_spare`.
+CTest covers course geometry and handling, a complete eight-stage run with
+purchases and retry, completion-only submission, and leaderboard persistence,
+ranking, and recovery from bad saves.
 
 ## Controls
 
@@ -61,9 +84,14 @@ tyre/stage cycling, restart, autopilot clears on all 8 stages, and timeout) and
 | Accelerate | Up or W | South button (A) or Right Trigger |
 | Brake / Reverse | Down or S | East button (B) or Left Trigger |
 | Handbrake | Space or Shift | West button (X) or R bumper |
-| Swap tyres (Street ↔ Gravel ↔ Mud ↔ Spiked) | T or Tab | L bumper |
-| Next stage (1 → … → 8 → 1) | N | North button (Y) |
-| Restart stage | R or Enter | Start |
+| Restart / retry the stage, or start fresh from the results | R or Enter | Start |
+| Move in Service Park | Up / Down | D-Pad Up / Down |
+| Select in Service Park | Space or Enter | South button (A) or Start |
+
+You can also click or tap Service Park rows. For playtesting, copy the scene
+and set `practice = true` on its `RallyStage` node. Practice restores live
+`T` / L bumper tyre cycling and `N` / North button stage skipping; practice
+clears never bank time or submit records.
 
 ## First Playable Roadmap
 
@@ -71,9 +99,8 @@ tyre/stage cycling, restart, autopilot clears on all 8 stages, and timeout) and
   `Verge`, `HardBank`), localized surface patch overrides, 4×4 `(material, tyre)`
   handling matrix, surface-derived tracks/spray, and 8 playable stages across
   2 rounds.
-- **Slice 2 (next):** Run progression (`Tarmac → Gravel → Ice`), **Time Bank**,
-  and **Service Park** shop where banked seconds buy tyres (arcade retry/restart
-  on `TIME UP` without soft-lock safety yet).
+- **Slice 2 (built):** Stage 1 → 8 progression, Time Bank, Service Park, retries,
+  and the local Top 10 on the Stage 8 results screen.
 - **Slice 3:** Race pacing (`3 - 2 - 1 - GO!`, upcoming-corner pace notes) and
   rally audio exported from `video-toolkit/lib/time-to-spare/audio.ts`.
 - **Slice 4:** Title screen, economy/timer balance pass, and `handheld-arm64`

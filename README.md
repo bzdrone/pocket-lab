@@ -51,7 +51,7 @@ cmake --build --preset native-debug    # build
 ctest --preset native-debug            # run the tests
 ./build/native-release/pocket_lab      # open the window (after a release build)
 ./build/native-release/pocket_lab --scene townsweep
-./build/native-release/pocket_lab --scene time_to_spare  # multi-surface rally (Slice 1)
+./build/native-release/pocket_lab --scene time_to_spare  # eight-stage rally
 ./build/native-debug/pocket_lab --headless --scene side   # no window, scripted input
 ./build/native-debug/pocket_lab --headless --scene townsweep --frames 1800 --fire  # ...only holding fire
 ```
@@ -294,12 +294,11 @@ events have arrived.
   Enter or a tap plays again. Hold the mouse, pen or a finger down and
   the tank steers towards it. No gravity: the same physics, in floating
   mode.
-- **`time_to_spare`**: Slice 1 of the top-down rally game: eight stages
-  across two rounds (Tarmac, Gravel, Mud, Ice, plus ~2x longer Round 2
-  variants with hairpins and S-sections) against par timers with car-relative
-  arcade steering, handbrake, following camera, live `T` / `L` tyre cycling
-  (`Street`, `Gravel`, `Mud`, `Spiked`), and `N` / `North` stage switching.
-  See [its README](games/time_to_spare/README.md).
+- **`time_to_spare`**: top-down rally across eight timed stages on tarmac,
+  gravel, mud and ice. Bank the seconds left after each stage and spend them
+  on tyres or an engine upgrade between stages. Clear Stage 8 to see the
+  local Top 10 ranked by unspent time; no sign-in or initials required.
+  See [its README](games/time_to_spare/README.md) for controls and save details.
 - **`input`**: draw with a pen, the mouse or a finger, or plug in a
   gamepad. Dot size follows pressure and colour follows tilt; the pen's
   eraser end clears it. The readout shows the pointer's kind, position,
@@ -350,7 +349,7 @@ SDL chooses X11 on the Chromebook by default. To try Wayland:
 | `src/features/` | Vehicle combat, teams, weapons, healing, damage attribution, and graph navigation |
 | `src/game/` | Lab entry point, menu picker, common game nodes, and side and input scene code |
 | `games/town_sweep/` | Town Sweep's streets, wave rules, powerups, scenes, and runtime configuration files |
-| `games/time_to_spare/` | Time to Spare multi-surface rally slice and scenes |
+| `games/time_to_spare/` | Time to Spare rally stages, Time Bank, Service Park, and results |
 | `scenes/` | Lab scenes: `menu`, `side`, and `input` |
 | `assets/` | Images and other files scenes use (`res://assets/...`), with provenance |
 | `tests/` | Engine and combat tests (`engine_tests`, `combat_tests`) |
@@ -363,8 +362,8 @@ in C++ and inspired by Godot,
 on SDL3. It has a scene tree, signals, input, drawing in local
 coordinates, cameras and screen-space layers, and a light physics layer
 that serves side-on and top-down games alike, with scenes loaded from
-text files. The lab has three test scenes and Time to Spare's multi-surface
-rally slice; no standalone game is finished yet. See [PLAN.md](PLAN.md).
+text files. The lab has three test scenes and Time to Spare's eight-stage rally;
+no standalone game is finished yet. See [PLAN.md](PLAN.md).
 
 ## AI assistance
 

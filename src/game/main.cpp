@@ -9,7 +9,7 @@
 //       in SDL2 builds), quit
 //       (--fire holds fire from the start)
 //   pocket_lab ... [--save-dir DIR]
-//       keep saved data (the online sign-in) in DIR instead of the
+//       keep saved data (local records and online sign-in) in DIR instead of the
 //       per-user folder: %APPDATA%\PocketLab on Windows,
 //       $XDG_DATA_HOME/PocketLab or ~/.local/share/PocketLab elsewhere
 //   pocket_lab --headless [--scene NAME] [--frames N] [--fire]
@@ -27,6 +27,7 @@
 #include "engine/node2d.h"
 #include "engine/online/online_account.h"
 #include "engine/platform_headless.h"
+#include "engine/save_data.h"
 #include "engine/scene_file.h"
 #include "engine/scene_tree.h"
 #include "features/vehicle_combat.h"
@@ -181,7 +182,10 @@ int main(int argc, char** argv) {
 
     NodeRegistry registry;
     register_game_types(registry);
+    if (!headless && save_dir.empty()) save_dir = default_save_dir();
+    FileSaveData saves(save_dir);
     SceneTree tree;
+    if (!headless) tree.saves = &saves;
     tree.registry = &registry;
     tree.res_root = exe_dir(argv[0]);
     tree.get_root()->add_child<DebugToggles>();
@@ -202,7 +206,6 @@ int main(int argc, char** argv) {
 
     // The installation's online account. Signed out, it sends nothing; a
     // build without a transport still reads a sign-in copied to it.
-    if (save_dir.empty()) save_dir = default_save_dir();
     std::unique_ptr<HttpTransport> transport;
 #if POCKET_WITH_CURL
     auto curl = std::make_unique<CurlTransport>();

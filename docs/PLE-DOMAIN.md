@@ -422,8 +422,8 @@ Pocket Lab game
 │   └── Run rules:                progression, death and completion
 └── Racing (family)
     └── Rally:                   stages, TerrainMaterials (SurfacePhysics + equipment grip),
-                                 clock, equipment, and run leaderboard (8-stage / 4-surface slice playable;
-                                 Stage 1→8 progression, Time Bank, shop, and leaderboard planned)
+                                 clock, equipment, and local run leaderboard (8-stage run,
+                                 Time Bank, and Service Park playable)
 ```
 
 ### Combined-arms detail

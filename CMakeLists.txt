@@ -29,6 +29,7 @@ add_library(pocket_engine STATIC
     src/engine/node2d.cpp
     src/engine/platform.cpp
     src/engine/platform_headless.cpp
+    src/engine/save_data.cpp
     src/engine/scene_file.cpp
     src/engine/scene_tree.cpp
     src/engine/sprite_2d.cpp
@@ -66,6 +67,9 @@ endif()
 add_library(pocket_game_common STATIC src/game/common.cpp src/game/menu_scene.cpp)
 target_link_libraries(pocket_game_common PUBLIC pocket_engine)
 
+add_library(pocket_leaderboard STATIC src/features/leaderboard.cpp)
+target_link_libraries(pocket_leaderboard PUBLIC pocket_engine)
+
 add_library(pocket_navigation STATIC src/features/navigation.cpp)
 target_link_libraries(pocket_navigation PUBLIC pocket_engine)
 
@@ -80,7 +84,7 @@ add_executable(pocket_lab
     games/town_sweep/town_sweep.cpp
     games/time_to_spare/time_to_spare.cpp)
 target_include_directories(pocket_lab PRIVATE ${CMAKE_SOURCE_DIR})
-target_link_libraries(pocket_lab PRIVATE pocket_game_common pocket_vehicle_combat)
+target_link_libraries(pocket_lab PRIVATE pocket_game_common pocket_vehicle_combat pocket_leaderboard)
 
 # Scenes and assets go next to the executable, as they will in a packaged
 # build; "res://" paths refer to that folder.
@@ -255,8 +259,11 @@ add_executable(rally_tests
     tests/rally_tests.cpp
     games/time_to_spare/time_to_spare.cpp)
 target_include_directories(rally_tests PRIVATE ${CMAKE_SOURCE_DIR})
-target_link_libraries(rally_tests PRIVATE pocket_game_common)
+target_link_libraries(rally_tests PRIVATE pocket_game_common pocket_leaderboard)
 add_test(NAME rally_tests COMMAND rally_tests)
+add_executable(leaderboard_tests tests/leaderboard_tests.cpp)
+target_link_libraries(leaderboard_tests PRIVATE pocket_leaderboard)
+add_test(NAME leaderboard_tests COMMAND leaderboard_tests "${CMAKE_CURRENT_BINARY_DIR}/leaderboard-test-saves")
 add_executable(menu_tests
     tests/menu_tests.cpp
     src/game/input_scene.cpp

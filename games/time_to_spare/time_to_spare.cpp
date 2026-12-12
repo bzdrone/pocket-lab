@@ -35,6 +35,28 @@ constexpr Color kIceCyan{120, 235, 255, 255};
 constexpr Color kGravelTan{184, 156, 108, 255};
 constexpr Color kMudAccent{196, 138, 86, 255};
 constexpr Color kStreetTint{196, 210, 226, 255};
+constexpr Color kHudMuted{170, 186, 204, 255};
+
+constexpr int kEngineItem = 4;
+constexpr int kContinueItem = kEngineItem + 1;
+constexpr int kShopItemCount = kContinueItem + 1;
+constexpr int64_t kShopPrices[] = {0, 40, 50, 60, 100};  // deciseconds
+constexpr real_t kShopLeft = 124;
+constexpr real_t kShopWidth = 472;
+constexpr real_t kShopRowTop = 166;
+constexpr real_t kShopRowHeight = 36;
+
+std::string format_time(int64_t deciseconds) {
+    const std::string sign = deciseconds < 0 ? "-" : "";
+    return sign + std::to_string(std::abs(deciseconds / 10)) + "." +
+           std::to_string(std::abs(deciseconds % 10)) + "S";
+}
+
+std::string format_bonus(int64_t deciseconds) {
+    return (deciseconds < 0 ? "" : "+") + format_time(deciseconds);
+}
+
+int64_t to_bank_time(real_t seconds) { return std::lround(seconds * 10.0f); }
 
 // Stage 1 — Tarmac (village).
 constexpr Color kMeadow{118, 148, 84, 255};
@@ -415,8 +437,8 @@ void RallyCourse::add_surface_patch(real_t start_dist, real_t end_dist, TerrainM
 
 void RallyCourse::clear_surface_patches() { surface_patches_.clear(); }
 
-const char* RallyCourse::get_stage_title() const {
-    switch (stage_) {
+const char* RallyCourse::get_stage_title(int stage) {
+    switch (stage) {
         case 1: return "STG 1 . TARMAC";
         case 2: return "STG 2 . GRAVEL";
         case 3: return "STG 3 . MUD";
@@ -1208,7 +1230,7 @@ void RallyCar::_physics_process(double delta) {
     handbraking_ = handbrake;
 
     if (throttle > 0.05f) {
-        v_fwd += spec.accel * throttle * dt;
+        v_fwd += spec.accel * (engine_upgraded_ ? 1.15f : 1.0f) * throttle * dt;
     }
     if (brake > 0.05f) {
         if (v_fwd > 8.0f) {
@@ -1407,14 +1429,32 @@ void RallyStage::sync_par_time() {
     }
 }
 
-void RallyStage::_ready() { reset_run(); }
+void RallyStage::_ready() {
+    if (practice_) reset_stage();
+    else start_run();
+}
 
-void RallyStage::reset_run() {
+void RallyStage::start_run() {
+    completed_stages_ = 0;
+    bank_ = 0;
+    owned_tyres_ = 1u;
+    owns_engine_upgrade_ = false;
+    placement_ = {};
+    if (RallyCourse* course = find_rally_course(get_tree())) course->set_stage(1);
+    if (RallyCar* car = find_rally_car(get_tree())) {
+        car->set_tyre(TyreKind::Street);
+        car->set_engine_upgraded(false);
+    }
+    reset_stage();
+}
+
+void RallyStage::reset_stage() {
     sync_par_time();
     time_remaining_ = time_limit_;
     time_to_spare_ = 0;
     crossed_checkpoint_ = false;
     ended_time_ = 0;
+    phase_ = Phase::Racing;
     if (Match* match = find_match(get_tree())) match->reset();
     if (RallyEffects* effects = find_rally_effects(get_tree())) effects->clear();
     if (RallyCar* car = find_rally_car(get_tree())) car->reset_to_start();
@@ -1423,6 +1463,73 @@ void RallyStage::reset_run() {
 real_t RallyStage::get_progress() const {
     const RallyCar* car = find_rally_car(get_tree());
     return car ? car->get_progress() : 0.0f;
+}
+
+void RallyStage::finish_stage(RallyCourse& course, Match* match) {
+    time_to_spare_ = time_remaining_;
+    if (match) match->win();
+    if (practice_ || course.get_stage() != completed_stages_ + 1) {
+        phase_ = Phase::PracticeClear;
+        return;
+    }
+
+    bank_ += to_bank_time(time_to_spare_);
+    if (++completed_stages_ == RallyCourse::kStageCount) {
+        phase_ = Phase::Results;
+        placement_ = leaderboard_.submit(bank_, get_tree()->saves);
+    } else {
+        phase_ = Phase::ServicePark;
+        shop_selection_ = kContinueItem;
+    }
+}
+
+void RallyStage::select_shop_item(int item) {
+    if (item == kContinueItem) {
+        if (RallyCourse* course = find_rally_course(get_tree())) {
+            course->set_stage(completed_stages_ + 1);
+            reset_stage();
+            if (Match* match = find_match(get_tree())) match->announce(course->get_stage_title(), 1.2);
+        }
+        return;
+    }
+    RallyCar* car = find_rally_car(get_tree());
+    if (!car) return;
+    if (item == kEngineItem) {
+        if (!owns_engine_upgrade_) {
+            if (bank_ < kShopPrices[item]) return;
+            bank_ -= kShopPrices[item];
+            owns_engine_upgrade_ = true;
+        }
+        car->set_engine_upgraded(!car->has_engine_upgrade());
+        return;
+    }
+    const auto tyre = static_cast<TyreKind>(item);
+    if (!owns_tyre(tyre)) {
+        if (bank_ < kShopPrices[item]) return;
+        bank_ -= kShopPrices[item];
+        owned_tyres_ |= 1u << static_cast<unsigned>(item);
+    }
+    car->set_tyre(tyre);
+}
+
+void RallyStage::process_service_park(const Input& input, bool tapped) {
+    if (input.is_action_just_pressed("move_up")) {
+        shop_selection_ = (shop_selection_ + kShopItemCount - 1) % kShopItemCount;
+    } else if (input.is_action_just_pressed("move_down")) {
+        shop_selection_ = (shop_selection_ + 1) % kShopItemCount;
+    }
+    const bool on_gamepad = input.active_device() == InputDevice::Gamepad;
+    if (input.is_action_just_pressed(on_gamepad ? "accelerate" : "fire") ||
+        input.is_action_just_pressed("restart")) {
+        select_shop_item(shop_selection_);
+    } else if (tapped) {
+        const Vec2 pos = input.pointer().position;
+        if (pos.x >= kShopLeft && pos.x < kShopLeft + kShopWidth && pos.y >= kShopRowTop &&
+            pos.y < kShopRowTop + kShopRowHeight * kShopItemCount) {
+            shop_selection_ = static_cast<int>((pos.y - kShopRowTop) / kShopRowHeight);
+            select_shop_item(shop_selection_);
+        }
+    }
 }
 
 void RallyStage::_physics_process(double delta) {
@@ -1435,56 +1542,59 @@ void RallyStage::_physics_process(double delta) {
     const bool pointer_down = input.pointer().down;
     const bool tapped = pointer_down && !pointer_was_down_;
     pointer_was_down_ = pointer_down;
+    const bool restart = input.is_action_just_pressed("restart");
 
-    if (input.is_action_just_pressed("next_stage") && course) {
+    if (practice_ && input.is_action_just_pressed("next_stage") && course) {
         course->next_stage();
-        reset_run();
+        reset_stage();
         if (match) match->announce(course->get_stage_title(), 1.2);
         return;
     }
-
-    if (input.is_action_just_pressed("switch_tyres") && car) {
+    if (practice_ && input.is_action_just_pressed("switch_tyres") && car) {
         car->cycle_tyre();
         if (match && match->is_playing()) {
-            char msg[32];
-            std::snprintf(msg, sizeof msg, "%s TYRES", get_tyre_name(car->get_tyre()));
-            match->announce(msg, 1.1);
+            match->announce(std::string(get_tyre_name(car->get_tyre())) + " TYRES", 1.1);
         }
     }
 
-    const bool playing = !match || match->is_playing();
-    if (playing) {
-        if (input.is_action_just_pressed("restart")) {
-            reset_run();
-            return;
-        }
-        time_remaining_ = std::max(0.0f, time_remaining_ - static_cast<real_t>(delta));
-        if (car && course) {
-            const real_t d = car->get_course_distance();
-            if (!crossed_checkpoint_ && d >= course->get_checkpoint_distance()) {
-                crossed_checkpoint_ = true;
-                if (match) match->announce("CHECKPOINT", 1.0);
-            }
-            if (d >= course->get_finish_distance()) {
-                time_to_spare_ = time_remaining_;
-                if (match) match->win();
-                return;
-            }
-        }
-        if (time_remaining_ <= 0.0f) {
-            if (match) match->lose();
-        }
-    } else {
+    if (phase_ != Phase::Racing) {
         ended_time_ += delta;
-        if (ended_time_ > 0.6 && (input.is_action_just_pressed("restart") || tapped)) {
-            reset_run();
+        if (ended_time_ > 0.6) {
+            if (phase_ == Phase::ServicePark) process_service_park(input, tapped);
+            else if (restart || tapped) {
+                if (phase_ == Phase::Results) start_run();
+                else reset_stage();
+            }
+        }
+        return;
+    }
+
+    if (restart) {
+        reset_stage();
+        return;
+    }
+    time_remaining_ = std::max(0.0f, time_remaining_ - static_cast<real_t>(delta));
+    if (time_remaining_ <= 0.0f) {
+        phase_ = Phase::TimeUp;
+        if (match) match->lose();
+        return;
+    }
+    if (car && course) {
+        const real_t distance = car->get_course_distance();
+        if (crossed_checkpoint_ && distance >= course->get_finish_distance()) {
+            finish_stage(*course, match);
+        } else if (!crossed_checkpoint_ && distance >= course->get_checkpoint_distance() &&
+                   distance < course->get_finish_distance()) {
+            crossed_checkpoint_ = true;
+            if (match) match->announce("CHECKPOINT", 1.0);
         }
     }
 }
 
 bool RallyStage::_set(std::string_view key, const Value& value) {
+    if (key == "practice") return value.get(&practice_);
     if (key == "time_limit") {
-        if (!value.get(&time_limit_) || time_limit_ <= 1.0f) return false;
+        if (!value.get(&time_limit_) || !(time_limit_ > 1.0f && time_limit_ <= 3600.0f)) return false;
         custom_time_limit_ = true;
         time_remaining_ = time_limit_;
         return true;
@@ -1528,6 +1638,99 @@ std::string RallyStage::summary_text() const {
     return buf;
 }
 
+namespace {
+
+void draw_rally_modal(Canvas& canvas, Vec2 screen, Color accent) {
+    canvas.fill_rect({0, 0}, {screen.x, screen.y - 20}, Color{9, 13, 20, 210});
+    canvas.fill_rect({100, 24}, {520, 420}, Color{14, 19, 27, 255});
+    canvas.stroke_rect({100, 24}, {520, 420}, kHudBorder);
+    canvas.fill_rect({100, 24}, {520, 3}, accent);
+}
+
+void draw_service_park(Canvas& canvas, Vec2 screen, const RallyStage& stage, const RallyCourse& course,
+                       const RallyCar& car, InputDevice device) {
+    draw_rally_modal(canvas, screen, kAmber);
+    canvas.draw_text({124, 46}, "SERVICE PARK", kAmber, 3);
+    canvas.draw_text({124, 82}, std::string("NEXT: ") + RallyCourse::get_stage_title(course.get_stage() + 1),
+                     kSand, 2);
+    canvas.draw_text({124, 116}, "EARNED " + format_bonus(to_bank_time(stage.get_time_to_spare())),
+                     kIceCyan, 2);
+    canvas.draw_text({374, 116}, "BANK " + format_time(stage.get_bank()), kIceCyan, 2);
+    canvas.draw_text({124, 146}, "BUY ONCE. REFIT OWNED GEAR FREE.", kHudMuted, 1);
+
+    for (int i = 0; i < kShopItemCount; ++i) {
+        const real_t y = kShopRowTop + kShopRowHeight * static_cast<real_t>(i);
+        const bool selected = stage.get_shop_selection() == i;
+        std::string label;
+        std::string detail;
+        bool affordable = true;
+        if (i == kContinueItem) {
+            label = "START NEXT STAGE";
+        } else if (i == kEngineItem) {
+            label = "ENGINE +15% ACCEL";
+            if (car.has_engine_upgrade()) detail = "FITTED / REMOVE";
+            else if (stage.owns_engine_upgrade()) detail = "OWNED / REFIT";
+            else {
+                detail = format_time(kShopPrices[i]);
+                affordable = stage.get_bank() >= kShopPrices[i];
+            }
+        } else {
+            const auto tyre = static_cast<TyreKind>(i);
+            label = std::string(get_tyre_name(tyre)) + " TYRES";
+            if (car.get_tyre() == tyre) detail = "FITTED";
+            else if (stage.owns_tyre(tyre)) detail = "OWNED";
+            else {
+                detail = format_time(kShopPrices[i]);
+                affordable = stage.get_bank() >= kShopPrices[i];
+            }
+        }
+        const Vec2 pos{kShopLeft, y};
+        const Vec2 size{kShopWidth, kShopRowHeight - 4};
+        canvas.fill_rect(pos, size, selected ? Color{48, 48, 46, 255} : Color{25, 33, 45, 255});
+        if (selected) canvas.stroke_rect(pos, size, kAmber);
+        canvas.draw_text({pos.x + 12, y + 8}, label, affordable ? kSand : kHudMuted, 2);
+        if (!affordable) detail += "  LOCKED";
+        const real_t detail_width = 8.0f * static_cast<real_t>(detail.size());
+        canvas.draw_text({pos.x + size.x - 12 - detail_width, y + 12}, detail,
+                         affordable ? kIceCyan : kAmber, 1);
+    }
+    if (device == InputDevice::Touch || device == InputDevice::Pen) {
+        canvas.draw_text({124, 406}, "TAP A ROW TO SELECT", kHudMuted, 1);
+    } else {
+        const bool pad = device == InputDevice::Gamepad;
+        draw_prompt_line(canvas, {124, 404}, pad ? "D-PAD MOVE   " : "UP/DOWN MOVE   ",
+                         prompt_for_action(pad ? "accelerate" : "fire", device),
+                         " SELECT", 1, kHudMuted, kSand);
+    }
+}
+
+void draw_rally_results(Canvas& canvas, Vec2 screen, const RallyStage& stage, InputDevice device) {
+    draw_rally_modal(canvas, screen, kGreen);
+    canvas.draw_text({124, 43}, "RALLY COMPLETE", kGreen, 3);
+    canvas.draw_text({124, 77}, "TIME TO SPARE  " + format_bonus(stage.get_bank()), kIceCyan, 2);
+    const Placement& placement = stage.get_placement();
+    if (placement.rank != 0) {
+        const std::string rank = "PLACE #" + std::to_string(placement.rank);
+        canvas.draw_text({124, 106}, rank + "   " + format_run_label(placement.run), kSand, 1);
+    }
+    canvas.draw_text({136, 131}, "POS   RUN", kHudMuted, 1);
+    if (placement.save != RecordSave::Saved) {
+        canvas.draw_text({300, 131}, placement.save == RecordSave::Failed ? "NOT SAVED" : "SESSION ONLY",
+                         kAmber, 1);
+    } else if (placement.rank > RallyStage::kLeaderboardSize) {
+        canvas.draw_text({300, 131}, "OUTSIDE TOP " + std::to_string(RallyStage::kLeaderboardSize),
+                         kHudMuted, 1);
+    }
+    canvas.draw_text({508, 131}, "TOP " + std::to_string(RallyStage::kLeaderboardSize), kHudMuted, 1);
+    canvas.fill_rect({124, 145}, {472, 1}, kHudBorder);
+    draw_leaderboard_rows(canvas, {124, 150}, 472, stage.get_leaderboard_rows(), placement.run,
+                          format_bonus);
+    draw_prompt_line_centered(canvas, screen.x, 409, "", prompt_for_action("restart", device),
+                              " NEW RUN", 2, kHudMuted, kSand);
+}
+
+}  // namespace
+
 void RallyHud::_draw(Canvas& canvas) {
     SceneTree* tree = get_tree();
     const Vec2 screen = tree->viewport_size;
@@ -1536,6 +1739,15 @@ void RallyHud::_draw(Canvas& canvas) {
     const RallyStage* stage = find_rally_stage(tree);
     const RallyCar* car = find_rally_car(tree);
     const RallyCourse* course = find_rally_course(tree);
+
+    if (stage && stage->get_phase() == RallyStage::Phase::Results) {
+        draw_rally_results(canvas, screen, *stage, device);
+        return;
+    }
+    if (stage && course && car && stage->get_phase() == RallyStage::Phase::ServicePark) {
+        draw_service_park(canvas, screen, *stage, *course, *car, device);
+        return;
+    }
 
     auto draw_panel = [&](Vec2 pos, Vec2 size) {
         canvas.fill_rect(pos, size, kHudPanel);
@@ -1602,7 +1814,7 @@ void RallyHud::_draw(Canvas& canvas) {
                          Color{170, 186, 204, 240}, kSand);
     }
 
-    // Bottom-left: Tyre badge, 5-segment grip bar, swap & stage prompts (clear of bottom footer).
+    // Bottom-left: tyre and grip; swap and stage shortcuts belong to practice only.
     const TyreKind tyre = car ? car->get_tyre() : TyreKind::Street;
     const TerrainMaterial mat = car ? car->get_current_material() : base_mat;
     const SurfaceHandling& handling = get_surface_handling(mat, tyre);
@@ -1643,12 +1855,18 @@ void RallyHud::_draw(Canvas& canvas) {
     }
     canvas.draw_text({142, screen.y - 69.0f}, grip_status, status_col, 1);
 
-    const PromptGlyph swap_glyph = prompt_for_action("switch_tyres", device);
+    const bool practice = stage && stage->is_practice();
+    if (stage && !practice) {
+        draw_panel({274, screen.y - 68.0f}, {220, 46});
+        canvas.draw_text({286, screen.y - 59.0f}, "TIME BANK", kHudMuted, 1);
+        canvas.draw_text({286, screen.y - 44.0f}, format_time(stage->get_bank()), kIceCyan, 2);
+    }
+    const PromptGlyph swap_glyph = practice ? prompt_for_action("switch_tyres", device) : PromptGlyph{};
     if (swap_glyph.kind != PromptGlyphKind::None) {
         draw_prompt_line(canvas, {18, screen.y - 52.0f}, "", swap_glyph, " SWAP TYRES", 1,
                          Color{190, 205, 222, 255}, kSand);
     }
-    const PromptGlyph next_glyph = prompt_for_action("next_stage", device);
+    const PromptGlyph next_glyph = practice ? prompt_for_action("next_stage", device) : PromptGlyph{};
     if (next_glyph.kind != PromptGlyphKind::None) {
         draw_prompt_line(canvas, {18, screen.y - 37.0f}, "", next_glyph, " NEXT STAGE", 1,
                          Color{190, 205, 222, 255}, kSand);
@@ -1700,13 +1918,14 @@ void RallyHud::_draw(Canvas& canvas) {
                 } else {
                     const int pct = static_cast<int>(std::lround(stage->get_progress() * 100.0f));
                     const TyreKind rec = get_recommended_tyre(base_mat);
-                    if (tyre != rec) {
+                    if (practice && tyre != rec) {
                         std::snprintf(detail, sizeof detail, "REACHED %d%% - TRY %s TYRES!", pct,
                                       get_tyre_name(rec));
                     } else {
                         std::snprintf(detail, sizeof detail, "REACHED %d%%", pct);
                     }
                     centred(detail, box_y + 48.0f, 2, kAmber);
+                    if (!practice) centred("BANK AND GEAR KEPT", box_y + 101.0f, 1, kHudMuted);
                 }
 
                 const PromptGlyph restart = prompt_for_action("restart", device);

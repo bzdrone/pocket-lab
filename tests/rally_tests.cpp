@@ -1,7 +1,7 @@
 // Time to Spare multi-surface rally tests: 8-stage geometry and non-overlap
 // checks, 4x4 terrain-material x tyre handling matrix, localized surface
-// patches, tyre/stage cycling + restart, autopilot clears on all 8 stages,
-// and timeout.
+// patches, practice shortcuts, eight-stage campaign and purchases, timeout,
+// and completion-only submission.
 
 #include <cmath>
 #include <cstdio>
@@ -11,6 +11,7 @@
 #include "engine/camera_2d.h"
 #include "engine/node2d.h"
 #include "engine/platform_headless.h"
+#include "engine/save_data.h"
 #include "engine/scene_file.h"
 #include "engine/scene_tree.h"
 #include "game/common.h"
@@ -73,6 +74,7 @@ limit_top = 0
 limit_right = 3440
 limit_bottom = 1040
 [node name="Stage" type="RallyStage" parent="."]
+practice = true
 )";
 
 real_t total_abs_turn(const RallyCourse& course) {
@@ -169,7 +171,7 @@ void test_material_tyre_handling_matrix() {
         RallyCar* car = find_rally_car(&tree);
         course->set_stage(stage);
         car->set_tyre(tyre);
-        st->reset_run();
+        st->reset_stage();
         tree.input().press("accelerate");
         for (int i = 0; i < 120; ++i) tree.step_physics();  // 2.0 s straight throttle
         return car->get_course_distance();
@@ -219,7 +221,7 @@ void test_material_tyre_handling_matrix() {
         RallyCar* car = find_rally_car(&tree);
         course->set_stage(stage);
         car->set_tyre(tyre);
-        st->reset_run();
+        st->reset_stage();
         tree.input().press("accelerate");
         for (int i = 0; i < 75; ++i) tree.step_physics();
         tree.input().press("move_right");
@@ -270,7 +272,7 @@ void test_surface_patch_override() {
         if (apply_patch) {
             course->add_surface_patch(450.0f, 950.0f, patch_mat);
         }
-        st->reset_run();
+        st->reset_stage();
         tree.input().press("accelerate");
         for (int i = 0; i < 75; ++i) tree.step_physics();  // enters ~d=560
         CHECK(car->get_current_material() ==
@@ -370,6 +372,25 @@ void test_tyre_stage_cycling_and_restart() {
     CHECK(stage->get_time_remaining() > 20.8f);
 }
 
+void drive_stage(SceneTree& tree, const RallyCourse* course, RallyCar* car, const Match* match) {
+    const int max_ticks = static_cast<int>(course->get_par_time() * 60.0f);
+    for (int i = 0; i < max_ticks && match->is_playing(); ++i) {
+        const real_t lookahead =
+            std::min(course->get_length(), car->get_course_distance() + 85.0f);
+        const RoutePose target = course->sample_distance(lookahead);
+        const Vec2 to_target = target.position - car->position;
+        const real_t desired = std::atan2(to_target.y, to_target.x);
+        real_t diff = std::fmod(desired - car->get_heading() + 3.14159265f, 6.2831853f);
+        if (diff < 0) diff += 6.2831853f;
+        diff -= 3.14159265f;
+        tree.input().set_action_strength("accelerate", std::fabs(diff) > 0.60f ? 0.35f : 1.0f);
+        tree.input().set_action_strength("move_left", diff < -0.06f ? 1.0f : 0.0f);
+        tree.input().set_action_strength("move_right", diff > 0.06f ? 1.0f : 0.0f);
+        tree.step_physics();
+    }
+    tree.input().release_all();
+}
+
 void test_win_all_eight_stages_and_timeout_loss() {
     const NodeRegistry reg = make_registry();
 
@@ -398,30 +419,153 @@ void test_win_all_eight_stages_and_timeout_loss() {
         RallyStage* stage = find_rally_stage(&tree);
         course->set_stage(s);
         car->set_tyre(matching[s - 1]);
-        stage->reset_run();
+        stage->reset_stage();
 
-        const int max_ticks = static_cast<int>(course->get_par_time() * 60.0f);
-        for (int i = 0; i < max_ticks && match->is_playing(); ++i) {
-            const real_t lookahead =
-                std::min(course->get_length(), car->get_course_distance() + 85.0f);
-            const RoutePose target = course->sample_distance(lookahead);
-            const Vec2 to_target = target.position - car->position;
-            const real_t desired = std::atan2(to_target.y, to_target.x);
-            real_t diff = std::fmod(desired - car->get_heading() + 3.14159265f, 6.2831853f);
-            if (diff < 0) diff += 6.2831853f;
-            diff -= 3.14159265f;
-            tree.input().set_action_strength("accelerate", std::fabs(diff) > 0.60f ? 0.35f : 1.0f);
-            tree.input().set_action_strength("move_left", diff < -0.06f ? 1.0f : 0.0f);
-            tree.input().set_action_strength("move_right", diff > 0.06f ? 1.0f : 0.0f);
-            tree.step_physics();
-        }
+        drive_stage(tree, course, car, match);
         if (match->phase != Match::Phase::Won || stage->get_time_to_spare() <= 3.0f) {
             std::printf("stage %d spare=%.2f\n", s, static_cast<double>(stage->get_time_to_spare()));
         }
         CHECK(match->phase == Match::Phase::Won);
         CHECK(stage->has_crossed_checkpoint());
         CHECK(stage->get_time_to_spare() > 3.0f);
+        CHECK(stage->get_phase() == RallyStage::Phase::PracticeClear);
+        CHECK(stage->get_bank() == 0 && stage->get_leaderboard_rows().empty());
     }
+}
+
+class RallySaves : public SaveData {
+public:
+    std::string read_text(std::string_view name, size_t) const override {
+        CHECK(name == "time_to_spare");
+        ++reads;
+        return text;
+    }
+    bool write_text(std::string_view name, std::string_view data) override {
+        CHECK(name == "time_to_spare");
+        ++writes;
+        text = data;
+        return true;
+    }
+    std::string get_local_date() const override { return "2026-12-10"; }
+
+    mutable int reads = 0;
+    int writes = 0;
+    std::string text;
+};
+
+void wait_for_overlay(SceneTree& tree) {
+    for (int i = 0; i < 40; ++i) tree.step_physics();
+}
+
+void choose_item(SceneTree& tree, RallyStage& stage, int item) {
+    for (int i = 0; i < 6 && stage.get_shop_selection() != item; ++i) tap_action(tree, "move_down");
+    CHECK(stage.get_shop_selection() == item);
+    tap_action(tree, "fire");
+}
+
+void test_campaign() {
+    const NodeRegistry reg = make_registry();
+    RallySaves saves;
+    SceneTree tree;
+    tree.saves = &saves;
+    tree.registry = &reg;
+    SceneError error;
+    const bool loaded = tree.change_scene_now("res://scenes/time_to_spare.scene", &error);
+    CHECK(loaded);
+    if (!loaded) return;
+    auto* course = find_rally_course(&tree);
+    auto* car = find_rally_car(&tree);
+    auto* stage = find_rally_stage(&tree);
+    const auto* match = find_match(&tree);
+    using Phase = RallyStage::Phase;
+
+    CHECK(!stage->is_practice());
+    tap_action(tree, "switch_tyres");
+    tap_action(tree, "next_stage");
+    CHECK(course->get_stage() == 1 && car->get_tyre() == TyreKind::Street);
+    tap_action(tree, "restart");
+    CHECK(saves.reads == 0 && saves.writes == 0);
+
+    int64_t expected_bank = 0;
+    const int64_t prices[] = {0, 40, 50, 60};
+    for (int number = 1; number <= RallyCourse::kStageCount; ++number) {
+        CHECK(course->get_stage() == number);
+        drive_stage(tree, course, car, match);
+        if (match->phase != Match::Phase::Won) {
+            std::printf("campaign failed to clear stage %d\n", number);
+            CHECK(match->phase == Match::Phase::Won);
+            return;
+        }
+        expected_bank += std::lround(stage->get_time_to_spare() * 10);
+        CHECK(stage->get_bank() == expected_bank);
+        if (number == RallyCourse::kStageCount) break;
+
+        CHECK(stage->get_phase() == Phase::ServicePark && saves.reads == 0 && saves.writes == 0);
+        wait_for_overlay(tree);
+        if (number == 1 && expected_bank < 100) {
+            choose_item(tree, *stage, 4);
+            CHECK(!stage->owns_engine_upgrade() && !car->has_engine_upgrade());
+            CHECK(stage->get_bank() == expected_bank);
+        }
+        const int next_tyre = number % 4;
+        const TyreKind kind = static_cast<TyreKind>(next_tyre);
+        if (!stage->owns_tyre(kind)) expected_bank -= prices[next_tyre];
+        choose_item(tree, *stage, next_tyre);
+        CHECK(stage->owns_tyre(kind) && car->get_tyre() == kind);
+        CHECK(stage->get_bank() == expected_bank);
+        choose_item(tree, *stage, next_tyre);
+        CHECK(stage->get_bank() == expected_bank);  // refitting is free
+
+        if (number == 4) {
+            choose_item(tree, *stage, 4);
+            expected_bank -= 100;
+            CHECK(stage->owns_engine_upgrade() && car->has_engine_upgrade());
+            CHECK(stage->get_bank() == expected_bank);
+            choose_item(tree, *stage, 4);
+            CHECK(stage->owns_engine_upgrade() && !car->has_engine_upgrade());
+            CHECK(stage->get_bank() == expected_bank);  // removing gives no refund
+        } else if (number == 5) {
+            CHECK(stage->owns_engine_upgrade() && !car->has_engine_upgrade());
+            choose_item(tree, *stage, 4);
+            CHECK(car->has_engine_upgrade() && stage->get_bank() == expected_bank);
+        }
+
+        if (number == 1) {
+            // Gamepad confirms Continue with South, not the racing-mode shortcuts.
+            for (int i = 0; i < 6 && stage->get_shop_selection() != 5; ++i) {
+                tap_action(tree, "move_down");
+            }
+            CHECK(stage->get_shop_selection() == 5);
+            tree.input().set_active_device(InputDevice::Gamepad);
+            tap_action(tree, "accelerate");
+            tree.input().set_active_device(InputDevice::KeyboardMouse);
+        } else {
+            choose_item(tree, *stage, 5);
+        }
+        CHECK(stage->get_phase() == Phase::Racing);
+        if (number == 1) {
+            for (int i = 0; i < 21 * 60; ++i) tree.step_physics();
+            CHECK(stage->get_phase() == Phase::TimeUp);
+            CHECK(stage->get_bank() == expected_bank && saves.writes == 0);
+            wait_for_overlay(tree);
+            tap_action(tree, "restart");
+            CHECK(stage->get_phase() == Phase::Racing && course->get_stage() == 2);
+            CHECK(stage->get_bank() == expected_bank && car->get_tyre() == kind);
+        }
+    }
+    CHECK(stage->get_phase() == Phase::Results);
+    CHECK(saves.reads == 1 && saves.writes == 1);
+    CHECK(stage->get_placement().rank == 1 && stage->get_placement().run.index == 1);
+    const auto& rows = stage->get_leaderboard_rows();
+    CHECK(rows.size() == 1 && rows.front().score == expected_bank);
+
+    wait_for_overlay(tree);
+    CHECK(saves.writes == 1);  // staying on the results cannot resubmit
+    tap_action(tree, "restart");
+    CHECK(stage->get_phase() == Phase::Racing && course->get_stage() == 1);
+    CHECK(stage->get_bank() == 0 && car->get_tyre() == TyreKind::Street && !car->has_engine_upgrade());
+    CHECK(!stage->owns_tyre(TyreKind::Spiked) && !stage->owns_engine_upgrade());
+    CHECK(saves.writes == 1);
 }
 
 void test_real_scene_headless() {
@@ -441,6 +585,28 @@ void test_real_scene_headless() {
     const RallyCar* car = find_rally_car(&tree);
     CHECK(car != nullptr);
     CHECK(car->get_course_distance() > 290.0f);
+}
+
+void test_engine_upgrade_acceleration() {
+    const NodeRegistry reg = make_registry();
+    SceneTree tree;
+    if (!load_scene_text(tree, reg, kTestStageScene)) {
+        CHECK(false);
+        return;
+    }
+    auto* car = find_rally_car(&tree);
+    auto* stage = find_rally_stage(&tree);
+    auto launch = [&](bool upgraded) {
+        car->set_engine_upgraded(upgraded);
+        stage->reset_stage();
+        tree.input().press("accelerate");
+        for (int i = 0; i < 24; ++i) tree.step_physics();
+        return car->get_speed();
+    };
+    const real_t stock = launch(false);
+    CHECK(stock > 0);
+    CHECK(std::fabs(launch(true) - stock * 1.15f) < 0.01f);
+    CHECK(std::fabs(launch(false) - stock) < 0.01f);
 }
 
 void test_keyboard_and_trigger_throttle_parity() {
@@ -488,7 +654,9 @@ int main() {
     test_surface_patch_override();
     test_tyre_stage_cycling_and_restart();
     test_win_all_eight_stages_and_timeout_loss();
+    test_campaign();
     test_real_scene_headless();
+    test_engine_upgrade_acceleration();
     test_keyboard_and_trigger_throttle_parity();
     if (g_failures > 0) {
         std::printf("%d failures\n", g_failures);
