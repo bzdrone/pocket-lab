@@ -167,6 +167,13 @@ generation, or battlefield rules; racing does not require combat.
 Both are top-down, with terrain crossed by roads; the town is flat
 terrain where everything off-road is impassable.
 
+**The kit never depends on a game.** Dependencies point one way: games
+use the engine and kit, and nothing in `src/engine/`, `src/platform/` or
+`src/features/` includes or names a game's code. Only the launcher
+(`src/game/`) and the build register games. When shared code needs
+something from a game, the game supplies it through a setting, a node
+property or an interface the kit defines.
+
 **Domain or application, from the current code** (first pass). Anything
 in two minds stays in its own game until a second game needs it.
 
