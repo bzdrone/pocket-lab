@@ -697,15 +697,22 @@ Dijkstra maps, flow field tiles, and steering behaviors.
      The simulation still computes its values; only Slice 1 substitutes
      recorded inputs. Simulation-only and alternate comparison policies
      are separate future uses, not flags on each trace call.
-3. **Slice 3 — Backtracking walkthrough:**
-   - Add a CTest with a small planted divergence (e.g., an extra
-     `next_random()` draw on one conditional branch) to verify starter
-     detectors trip and stepping compact markers earlier isolates the branch
-     split.
-   - Record a longer windowed SDL Town Sweep play session and validate it
-     through the same event and clock wrappers. Treat headless replay and
-     different frame grouping as separate tests; specify whether the input
-     and scheduler paths are the same before interpreting a difference.
+3. **Slice 3 — Backtracking walkthrough (verified):**
+   - Hold the SDL3 input recording fixed and regenerate only the reference
+     trace when probes change. Reference and candidate must use the same
+     instrumentation. A first mismatch shows where the difference was
+     observed, not where it began.
+   - In windowed Town Sweep, upstream probes narrowed a planted scene
+     difference from tick 142 to tick 114. The local trace matched for
+     the full run, and reverting the scene change restored simulation
+     agreement. This was not an observed nondeterminism bug.
+   - `trace_backtracking` checks the same diagnostic pattern in a small
+     SDL-free simulation. It does not test headless SDL replay or agreement
+     across different frame schedules.
+   - A blind investigator used temporary markers to identify the failing
+     sample and upstream probes to identify the changed scene property.
+     Restoring that property confirmed the diagnosis. This checks one
+     planted case, not how well the workflow generalizes to real bugs.
 
 ### Questions and learnings to note for possible inclusion in the article
 
@@ -772,8 +779,8 @@ online reporting path.
    its `units/` subdirectory).
    Then: bonus star / dropped powerups from waves, a tile map, camera
    smoothing, or the first netcode experiment.
-2. **Local replay and trace validation:** use the SDL3 keyboard recording
-   and both trace streams for the Slice 3 planted-divergence walkthrough.
+2. **Local replay and trace validation:** keep the Slice 3 walkthrough
+   as a reference before testing another replay boundary or a state restore.
 3. Handheld build: the `handheld-arm64` preset builds the SDL2 platform
    in WSL (Ubuntu 24.04) and `scripts/package_port.sh` packages it; not
    yet run on the device. On the RG34XXSP: the first line of

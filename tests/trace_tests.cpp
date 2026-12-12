@@ -153,11 +153,76 @@ void test_two_streams(const std::string& prefix) {
     CHECK(std::remove(local_path.c_str()) == 0);
 }
 
+// Turn on the first tick, then drive on the second. The first position
+// sample still agrees even when the underlying heading is already wrong.
+class BacktrackingSimulation final : public Node {
+public:
+    BacktrackingSimulation(int32_t turn_rate, bool trace_heading)
+        : Node("Backtracking"), turn_rate_(turn_rate), trace_heading_(trace_heading) {}
+
+private:
+    void _physics_process(double) override {
+        if (get_tree()->get_physics_tick() == 0) heading_ += turn_rate_;
+        else position_ += heading_;
+
+        if (Trace* trace = get_tree()->sim_trace) {
+            if (trace_heading_) trace->value(heading_);
+            trace->value(position_);
+        }
+    }
+
+    int32_t turn_rate_;
+    bool trace_heading_;
+    int32_t heading_ = 0;
+    int32_t position_ = 0;
+};
+
+void test_backtracking(const std::string& path) {
+    for (bool trace_heading : {false, true}) {
+        // All runs advance the same two intervals. Only the candidate's
+        // rate changes; the reference is regenerated for each probe layout.
+        const auto run = [trace_heading](Trace& trace, int32_t turn_rate) {
+            SceneTree tree;
+            tree.sim_trace = &trace;
+            tree.get_root()->add_child<BacktrackingSimulation>(turn_rate, trace_heading);
+            CHECK(tree.advance(tree.get_physics_delta()) == 1);
+            if (!trace.has_error()) CHECK(tree.advance(tree.get_physics_delta()) == 1);
+        };
+        {
+            RecordingTrace reference;
+            CHECK(reference.open(path));
+            run(reference, 3);
+            CHECK(reference.finish());
+        }
+        {
+            ValidatingTrace candidate;
+            CHECK(candidate.open(path));
+            run(candidate, 2);
+            CHECK(!candidate.finish());
+            const std::string where = trace_heading ? "frame 0 tick 0 payload byte 0"
+                                                    : "frame 1 tick 1 payload byte 4";
+            CHECK(candidate.get_error() == where + ": expected [03 00 00 00] actual [02 00 00 00]");
+        }
+        {
+            ValidatingTrace restored;
+            CHECK(restored.open(path));
+            run(restored, 3);
+            CHECK(restored.finish());
+        }
+        CHECK(std::remove(path.c_str()) == 0);
+    }
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
-    CHECK(argc == 2);
+    CHECK(argc == 2 || argc == 3);
     const std::string prefix = argv[1];
+    if (argc == 3) {
+        CHECK(std::string{argv[2]} == "--backtracking");
+        test_backtracking(prefix + ".backtracking.trace");
+        return 0;
+    }
     test_scalar_trace(prefix + ".scalar.trace");
     test_two_streams(prefix);
     return 0;
