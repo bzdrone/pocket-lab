@@ -52,9 +52,18 @@ public:
     // Exchanges the saved refresh token for an access token and re-reads
     // the display name. Ignored unless signed in with a transport.
     void check_sign_in();
-    // Forgets the saved credential on this device. The guest still exists
-    // on the service; without the file it cannot be recovered.
+    // Forgets the saved credential on this device, and any handheld copy
+    // not yet moved. The guest still exists on the service; without the
+    // file it cannot be recovered.
     void sign_out();
+
+    // Writes a copy of the saved sign-in to get_handheld_path(), for
+    // `scripts/pl copy-login` to move to the handheld and then delete
+    // (docs/ONLINE.md, "Handheld sign-in"). For now the copy holds the
+    // same refresh token (option A). No requests; ignored unless signed in.
+    void prepare_handheld();
+    // handheld/online-credential beside the saved sign-in.
+    const std::string& get_handheld_path() const { return handheld_path_; }
 
     // Waits for any request in progress (tests).
     void wait();
@@ -67,6 +76,7 @@ private:
 
     HttpTransport* transport_;
     std::string credential_path_;
+    std::string handheld_path_;
 
     mutable std::mutex mutex_;
     State state_ = State::SignedOut;

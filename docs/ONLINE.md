@@ -2,9 +2,11 @@
 
 **Status: first-pass domain analysis.** Built (2026-12-11): optional guest
 sign-in on the Windows build (ON1–ON4, ON7, ON9), on the `ONLINE` screen,
-tested end to end against the game services backend's development deployment.
-Proposed: the score outbox and scoreboard variants (ON5, ON6) and handheld
-sign-in (ON8). See the [PLE domain analysis](PLE-DOMAIN.md) for framing and terms,
+tested end to end against the game services backend's development deployment, and
+handheld sign-in prepared on Windows and moved with `scripts/pl copy-login`
+(ON8, option A below), tested on the RG34XXSP. Proposed: the score outbox
+and scoreboard variants (ON5, ON6), and a separate handheld token (option
+B). See the [PLE domain analysis](PLE-DOMAIN.md) for framing and terms,
 [leaderboards](LEADERBOARDS.md) for local run records, and
 [design principles](DESIGN-PRINCIPLES.md) for reviewing boundaries.
 
@@ -99,9 +101,12 @@ computer, then copy the credentials.
 
 1. On Windows, the player signs in on the Online screen.
 2. The Online screen's **Prepare handheld** action writes a handheld
-   credential file to a known folder in the save directory.
+   credential file to `handheld/online-credential` in the save directory.
+   Signing out on the computer deletes a copy that was not moved yet.
 3. `scripts/pl copy-login` copies that file to the handheld's
-   `pocketlab/save/` folder, then deletes the prepared copy on Windows.
+   `pocketlab/save/` folder, checks the copy, then deletes the prepared
+   copy on Windows. It refuses to replace a sign-in for a different player
+   on the handheld unless given `--replace`, and never prints the token.
    It is separate from `pl copy`, so a build package never contains a
    credential.
 4. On start, the handheld reads `pocketlab/save/online-credential` and

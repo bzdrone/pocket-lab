@@ -10,7 +10,7 @@ _pl_complete() {
   COMPREPLY=()
 
   if (( COMP_CWORD == 1 )); then
-    COMPREPLY=( $(compgen -W "build test run retro package copy help" -- "$cur") )
+    COMPREPLY=( $(compgen -W "build test run retro package copy copy-login help" -- "$cur") )
     return
   fi
 
@@ -35,6 +35,13 @@ _pl_complete() {
       ;;
     copy)
       if (( COMP_CWORD == 2 )); then
+        COMPREPLY=( $(compgen -d -- "$cur") )
+      fi
+      ;;
+    copy-login)
+      if [[ "$cur" == -* ]]; then
+        COMPREPLY=( $(compgen -W "--replace" -- "$cur") )
+      else
         COMPREPLY=( $(compgen -d -- "$cur") )
       fi
       ;;

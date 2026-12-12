@@ -1,5 +1,6 @@
 #include "engine/online/online_account.h"
 
+#include <filesystem>
 #include <utility>
 
 #include "engine/online/game_services.h"
@@ -20,7 +21,10 @@ std::string describe_failure(const ServiceResult& result) {
 }  // namespace
 
 OnlineAccount::OnlineAccount(HttpTransport* transport, std::string credential_path)
-    : transport_(transport), credential_path_(std::move(credential_path)) {}
+    : transport_(transport), credential_path_(std::move(credential_path)) {
+    const std::filesystem::path folder = std::filesystem::path(credential_path_).parent_path();
+    handheld_path_ = (folder / "handheld" / "online-credential").string();
+}
 
 OnlineAccount::~OnlineAccount() {
     cancel_ = true;
@@ -101,7 +105,15 @@ void OnlineAccount::sign_out() {
     }
     credential_ = Credential{};
     state_ = State::SignedOut;
-    status_ = "signed out on this device";
+    status_ = delete_credential(handheld_path_) ? "signed out on this device"
+                                                : "signed out; could not delete the handheld copy";
+}
+
+void OnlineAccount::prepare_handheld() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (state_ != State::SignedIn) return;
+    status_ = write_credential(handheld_path_, credential_) ? "handheld copy ready: run pl copy-login"
+                                                            : "could not write the handheld copy";
 }
 
 void OnlineAccount::wait() {

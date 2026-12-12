@@ -158,19 +158,20 @@ protected:
 
         const InputDevice device = tree->input().active_device();
         if (device != InputDevice::Touch && device != InputDevice::Pen) {
-            draw_prompt_line_centered(canvas, screen.x, 420.0f, "", prompt_for_action("fire", device),
+            draw_prompt_line_centered(canvas, screen.x, 440.0f, "", prompt_for_action("fire", device),
                                       " SELECT", 1, kMuted, kSand);
         }
     }
 
 private:
-    enum class Action { SignIn, Check, SignOut, Back };
+    enum class Action { SignIn, Check, PrepareHandheld, SignOut, Back };
 
     std::vector<Action> get_actions(const OnlineAccount* account) const {
         if (!account || !account->has_transport()) return {Action::Back};
         switch (account->get_state()) {
             case OnlineAccount::State::SignedOut: return {Action::SignIn, Action::Back};
-            case OnlineAccount::State::SignedIn: return {Action::Check, Action::SignOut, Action::Back};
+            case OnlineAccount::State::SignedIn:
+                return {Action::Check, Action::PrepareHandheld, Action::SignOut, Action::Back};
             case OnlineAccount::State::Working: return {Action::Back};
         }
         return {Action::Back};
@@ -180,6 +181,7 @@ private:
         switch (action) {
             case Action::SignIn: return "SIGN IN AS GUEST";
             case Action::Check: return "CHECK SIGN-IN";
+            case Action::PrepareHandheld: return "PREPARE HANDHELD";
             case Action::SignOut: return confirm_sign_out_ ? "PRESS AGAIN TO SIGN OUT" : "SIGN OUT";
             case Action::Back: return "BACK";
         }
@@ -196,6 +198,9 @@ private:
             case Action::Check:
                 if (account) account->check_sign_in();
                 selected_ = 0;
+                break;
+            case Action::PrepareHandheld:
+                if (account) account->prepare_handheld();
                 break;
             case Action::SignOut:
                 if (!confirm_sign_out_) {

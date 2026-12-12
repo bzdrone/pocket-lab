@@ -271,6 +271,42 @@ void test_failures_are_messages() {
     CHECK(e.is_signed_in());
 }
 
+void test_prepare_handheld() {
+    const std::string dir = temp_dir("handheld");
+    const std::string path = dir + "/online-credential";
+    const std::string handheld = dir + "/handheld/online-credential";
+
+    // Signed out: nothing to prepare.
+    FakeTransport transport;
+    OnlineAccount out(&transport, path);
+    out.load();
+    CHECK(std::filesystem::path(out.get_handheld_path()) == std::filesystem::path(handheld));
+    out.prepare_handheld();
+    CHECK(!std::filesystem::exists(handheld));
+
+    // Signed in: the copy is the same sign-in, written without a request.
+    CHECK(write_credential(path, Credential{kService, "p_abc", "Pilot 4821", kRefresh}));
+    OnlineAccount account(&transport, path);
+    account.load();
+    account.prepare_handheld();
+    CHECK(account.get_status_message() == "handheld copy ready: run pl copy-login");
+    Credential copy;
+    CHECK(read_credential(handheld, &copy));
+    CHECK(copy.service_url == kService && copy.player_id == "p_abc" &&
+          copy.display_name == "Pilot 4821" && copy.refresh_token == kRefresh);
+    CHECK(transport.requests.empty());
+
+    // The handheld reads the moved copy as signed in.
+    OnlineAccount device(nullptr, handheld);
+    device.load();
+    CHECK(device.is_signed_in() && device.get_display_name() == "Pilot 4821");
+
+    // Signing out also removes a copy that was never moved.
+    account.sign_out();
+    CHECK(!std::filesystem::exists(path));
+    CHECK(!std::filesystem::exists(handheld));
+}
+
 }  // namespace
 
 int main() {
@@ -281,6 +317,7 @@ int main() {
     test_signed_out_is_silent();
     test_sign_in_round_trip();
     test_failures_are_messages();
+    test_prepare_handheld();
     if (g_failures == 0) std::printf("online_tests: all passed\n");
     return g_failures == 0 ? 0 : 1;
 }

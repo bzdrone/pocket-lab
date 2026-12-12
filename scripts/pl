@@ -8,6 +8,7 @@ _pl_set_preset=${PL_PRESET+x}; _pl_val_preset=${PL_PRESET-}
 _pl_set_scene=${PL_SCENE+x}; _pl_val_scene=${PL_SCENE-}
 _pl_set_rg_host=${PL_RG_HOST+x}; _pl_val_rg_host=${PL_RG_HOST-}
 _pl_set_rg_ports=${PL_RG_PORTS+x}; _pl_val_rg_ports=${PL_RG_PORTS-}
+_pl_set_save_dir=${PL_SAVE_DIR+x}; _pl_val_save_dir=${PL_SAVE_DIR-}
 
 if [ -f "$ROOT/local/pl.env" ]; then
   # shellcheck disable=SC1090
@@ -18,6 +19,7 @@ fi
 [ -n "$_pl_set_scene" ] && PL_SCENE="$_pl_val_scene"
 [ -n "$_pl_set_rg_host" ] && PL_RG_HOST="$_pl_val_rg_host"
 [ -n "$_pl_set_rg_ports" ] && PL_RG_PORTS="$_pl_val_rg_ports"
+[ -n "$_pl_set_save_dir" ] && PL_SAVE_DIR="$_pl_val_save_dir"
 
 is_msys=0
 case "$(uname -s)" in
@@ -47,6 +49,9 @@ Commands:
   retro                  Build the handheld ARM64 port (via WSL on MSYS2)
   package                Package the handheld port into build/port/
   copy  [ports_dir]      Package and copy the handheld port to PL_RG_PORTS
+  copy-login [--replace] [ports_dir]
+                         Move the sign-in prepared on the ONLINE screen
+                         (PREPARE HANDHELD) to the handheld's pocketlab/save/
   help                   Show this help
 
 Optional local/pl.env variables:
@@ -54,6 +59,8 @@ Optional local/pl.env variables:
   PL_SCENE     Default scene for `pl run` (default: townsweep)
   PL_RG_HOST   Handheld Samba host used if PL_RG_PORTS is unset
   PL_RG_PORTS  Destination ports directory (e.g. //host/share/roms/ports)
+  PL_SAVE_DIR  This computer's save directory (default: %APPDATA%\PocketLab
+               on Windows, ~/.local/share/PocketLab elsewhere), as --save-dir
 EOF
 }
 
@@ -106,18 +113,104 @@ cmd_package() {
   fi
 }
 
-cmd_copy() {
+# Prints the handheld's ports directory: the argument, PL_RG_PORTS, or
+# PL_RG_HOST's Samba share.
+resolve_ports() {
   local ports="${1:-${PL_RG_PORTS-}}"
   if [ -z "$ports" ] && [ -n "${PL_RG_HOST-}" ]; then
     ports="//${PL_RG_HOST}/share/roms/ports"
   fi
   if [ -z "$ports" ]; then
-    echo "pl copy: set PL_RG_PORTS or PL_RG_HOST in local/pl.env, or pass a destination directory." >&2
+    echo "pl: set PL_RG_PORTS or PL_RG_HOST in local/pl.env, or pass a destination directory." >&2
     return 1
   fi
   [ -d "$ports" ] || { echo "Ports directory not found: $ports" >&2; return 1; }
+  printf '%s\n' "$ports"
+}
+
+cmd_copy() {
+  local ports
+  ports="$(resolve_ports "${1-}")"
   cmd_package
   cp -r "$ROOT/build/port/PocketLab.sh" "$ROOT/build/port/pocketlab" "$ports/"
+}
+
+# This computer's save directory, as pocket_lab's default_save_dir().
+save_dir() {
+  if [ -n "${PL_SAVE_DIR-}" ]; then
+    printf '%s\n' "$PL_SAVE_DIR"
+  elif [ "$is_msys" -eq 1 ] && [ -n "${APPDATA-}" ]; then
+    printf '%s/PocketLab\n' "$(cygpath -u "$APPDATA")"
+  elif [ -n "${XDG_DATA_HOME-}" ]; then
+    printf '%s/PocketLab\n' "$XDG_DATA_HOME"
+  else
+    printf '%s/.local/share/PocketLab\n' "$HOME"
+  fi
+}
+
+# Prints one field of a credential file. Never used for the token.
+credential_field() {
+  sed -n "s/^$2 = //p" "$1" | tr -d '\r' | head -n 1
+}
+
+# Moves the handheld copy that the ONLINE screen's PREPARE HANDHELD wrote
+# to the handheld's pocketlab/save/ (docs/ONLINE.md, "Handheld sign-in").
+# The file is the guest's whole identity: it is never printed, and the
+# prepared copy is deleted once the handheld has it.
+cmd_copy_login() {
+  local replace=0
+  if [ "${1-}" = "--replace" ]; then
+    replace=1
+    shift
+  fi
+  local src save
+  save="$(save_dir)"
+  src="$save/handheld/online-credential"
+  if [ ! -f "$src" ]; then
+    echo "pl copy-login: no prepared sign-in at $src." >&2
+    echo "Sign in on this computer's ONLINE screen, then choose PREPARE HANDHELD." >&2
+    return 1
+  fi
+  if [ "$(head -n 1 "$src" | tr -d '\r')" != "pocket-lab-credential 1" ]; then
+    echo "pl copy-login: $src is not a Pocket Lab sign-in." >&2
+    return 1
+  fi
+
+  local ports game dest_dir dest
+  ports="$(resolve_ports "${1-}")"
+  game="$ports/pocketlab"
+  if [ ! -f "$game/pocket_lab" ]; then
+    echo "pl copy-login: Pocket Lab is not installed in $ports; run pl copy first." >&2
+    return 1
+  fi
+  dest_dir="$game/save"
+  dest="$dest_dir/online-credential"
+
+  local name player
+  name="$(credential_field "$src" display_name)"
+  player="$(credential_field "$src" player_id)"
+  if [ -f "$dest" ] && [ "$replace" -eq 0 ]; then
+    local old_player old_name
+    old_player="$(credential_field "$dest" player_id)"
+    old_name="$(credential_field "$dest" display_name)"
+    if [ "$old_player" != "$player" ]; then
+      echo "pl copy-login: the handheld is already signed in as ${old_name:-another player}." >&2
+      echo "Replacing it loses that guest unless another device still has it; rerun with --replace to do so." >&2
+      return 1
+    fi
+  fi
+
+  mkdir -p "$dest_dir"
+  cp "$src" "$dest.tmp"
+  if ! cmp -s "$src" "$dest.tmp"; then
+    rm -f "$dest.tmp"
+    echo "pl copy-login: the copy on the handheld did not match; nothing changed." >&2
+    return 1
+  fi
+  mv -f "$dest.tmp" "$dest"
+  rm -f "$src"
+  rmdir "$save/handheld" 2>/dev/null || true
+  echo "The handheld is signed in as $name. Removed the prepared copy on this computer."
 }
 
 cmd="${1:-help}"
@@ -130,6 +223,7 @@ case "$cmd" in
   retro)   cmd_retro ;;
   package) cmd_package ;;
   copy)    cmd_copy "$@" ;;
+  copy-login) cmd_copy_login "$@" ;;
   help|-h|--help) usage ;;
   *)
     echo "pl: unknown command '$cmd'" >&2

@@ -106,6 +106,7 @@ scripts/pl run townsweep
 scripts/pl retro
 scripts/pl package
 scripts/pl copy //host/share/roms/ports
+scripts/pl copy-login
 ```
 
 `copy` packages the existing handheld build and overwrites matching files
@@ -114,6 +115,9 @@ at the destination; it does not rebuild first. Optional `PL_PRESET`,
 ignored `local/pl.env` or the environment. The local file is sourced as
 shell code, so use only a trusted file. For Bash tab completion, source
 `scripts/pl-completion.bash` in the current shell or in `~/.bashrc`.
+`copy-login` moves a sign-in prepared on the `ONLINE` screen to the
+handheld (see [Online sign-in](#online-sign-in)); `PL_SAVE_DIR` overrides
+the computer's save directory it reads from.
 
 ### Handheld build (RG34XXSP, Knulli)
 
@@ -321,8 +325,14 @@ elsewhere, or `--save-dir DIR`. That file is the whole guest identity:
 anyone holding it can play as that player, and deleting it (or `SIGN OUT`)
 loses the guest for good. Only Windows builds can reach the service so far;
 other builds still read a copied sign-in. Games read whether a player is
-signed in, so scoreboards can differ; see [docs/ONLINE.md](docs/ONLINE.md),
-which also describes preparing a handheld sign-in on Windows.
+signed in, so scoreboards can differ; see [docs/ONLINE.md](docs/ONLINE.md).
+
+To sign in the handheld, sign in on Windows, choose `PREPARE HANDHELD`,
+then run `scripts/pl copy-login` (with the handheld's share reachable, as
+for `pl copy`). It copies the sign-in to the handheld's `pocketlab/save/`
+and deletes the prepared copy. The handheld then shares the computer's
+guest: for now both hold the same token, so signing out on one device does
+not sign out the other.
 
 SDL chooses X11 on the Chromebook by default. To try Wayland:
 `SDL_VIDEO_DRIVER=wayland ./build/native-release/pocket_lab`.
