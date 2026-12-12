@@ -16,6 +16,7 @@ namespace pocket {
 class NodeRegistry;
 class SaveData;
 class ScoreReporter;
+class Trace;
 struct SceneError;
 
 // Owns the root node and runs the main loop's two clocks, as in Godot:
@@ -125,6 +126,12 @@ public:
     // Loads the current scene's file again, from the start.
     void reload_current_scene() { change_scene_to_file(current_scene_path_); }
     bool is_quitting() const { return quitting_; }
+
+    // Optional, non-owning traces. Simulation values and facts about the
+    // local loop must not share a positional stream.
+    Trace* sim_trace = nullptr;
+    Trace* local_trace = nullptr;
+    bool has_trace_error() const;
 
 private:
     friend class Node;

@@ -8,6 +8,7 @@
 #include "engine/physics/collision_object_2d.h"
 #include "engine/physics/collision_shape_2d.h"
 #include "engine/scene_file.h"
+#include "engine/trace.h"
 
 #include <cstdio>
 #include <fstream>
@@ -58,7 +59,17 @@ void SceneTree::node_exiting(Node* node) {
     if (node == current_camera_) current_camera_ = nullptr;
 }
 
+bool SceneTree::has_trace_error() const {
+    return (sim_trace && sim_trace->has_error()) || (local_trace && local_trace->has_error());
+}
+
 int SceneTree::advance(double elapsed) {
+    if (has_trace_error()) return 0;
+    if (local_trace) {
+        local_trace->set_context(frame_, physics_tick_);
+        local_trace->value(elapsed);
+        if (local_trace->has_error()) return 0;
+    }
     accumulator_ += std::max(0.0, elapsed);
     int steps = 0;
     while (accumulator_ + kTickEpsilon >= physics_delta_ &&
@@ -66,6 +77,7 @@ int SceneTree::advance(double elapsed) {
         step_physics();
         accumulator_ -= physics_delta_;
         ++steps;
+        if (has_trace_error()) return steps;
     }
     if (accumulator_ + kTickEpsilon >= physics_delta_) {
         // Hit the cap: drop whole ticks of backlog, keep the fraction.
@@ -73,6 +85,11 @@ int SceneTree::advance(double elapsed) {
     }
     accumulator_ = std::max(0.0, accumulator_);
 
+    if (local_trace) {
+        local_trace->set_context(frame_, physics_tick_);
+        local_trace->value(static_cast<int32_t>(steps));
+        if (local_trace->has_error()) return steps;
+    }
     const bool frame_paused = paused;
     root_->propagate_process(elapsed, frame_paused);
     flush_deletes();
@@ -82,6 +99,8 @@ int SceneTree::advance(double elapsed) {
 }
 
 void SceneTree::step_physics() {
+    if (has_trace_error()) return;
+    if (sim_trace) sim_trace->set_context(frame_, physics_tick_);
     const bool tick_paused = paused;
     root_->propagate_physics_process(physics_delta_, tick_paused);
     if (!tick_paused) physics_space_.update_areas();

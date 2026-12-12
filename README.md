@@ -310,6 +310,28 @@ Both modes are windowed. They ignore non-keyboard controls and disable
 scene restarts, saves, and online services. This is a same-build debugging
 tool, not a portable replay format or a guarantee of whole-world agreement.
 
+#### Trace comparison
+
+Run the same recording twice to create a reference trace and check it:
+
+```sh
+pocket_lab --scene townsweep --replay build/town-run.replay --record-trace build/town-ref
+pocket_lab --scene townsweep --replay build/town-run.replay --validate-trace build/town-ref
+```
+
+The prefix names two files, `build/town-ref.sim.trace` and
+`build/town-ref.local.trace`. The simulation stream samples active vehicle
+position and health and bot RNG draws. The local stream samples elapsed
+time and physics step count for each rendered frame. Both use exact,
+ordered bytes. Validation reports the first differing sample with the
+frame, tick, payload byte offset, and expected and actual bytes. It
+exits unsuccessfully if a trace ends early or has data left over.
+
+`--record-trace` also works alongside `--record`. To add trace calls
+while investigating a difference, regenerate the reference trace with the
+new calls in place. The input recording itself is separate; if the replay
+boundary hasn't changed, it can be used again.
+
 ### Test scenes
 
 The window shows the 720×480 game screen, letterboxed to fit if the

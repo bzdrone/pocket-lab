@@ -11,6 +11,7 @@
 #include "engine/scene_file.h"
 #include "engine/scene_tree.h"
 #include "engine/sprite_2d.h"
+#include "engine/trace.h"
 #include "engine/value.h"
 #include "features/navigation.h"
 #include "features/vehicle_combat.h"
@@ -107,6 +108,9 @@ private:
         rng_ ^= rng_ << 13;
         rng_ ^= rng_ >> 17;
         rng_ ^= rng_ << 5;
+        if (SceneTree* tree = get_tree(); tree && tree->sim_trace) {
+            tree->sim_trace->value(rng_);
+        }
         return rng_;
     }
 

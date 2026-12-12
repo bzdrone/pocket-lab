@@ -17,6 +17,7 @@
 #include "engine/scene_file.h"
 #include "engine/scene_tree.h"
 #include "engine/sprite_2d.h"
+#include "engine/trace.h"
 #include "engine/value.h"
 #include "game/common.h"
 #include "features/vehicle_combat.h"
@@ -289,6 +290,11 @@ protected:
             }
             mount_.cooldown = mount_.get_shot_interval();
             if (!shot_sfx_.empty()) get_tree()->audio().play(shot_sfx_, shot_sfx_gain_);
+        }
+        if (Trace* trace = get_tree()->sim_trace) {
+            trace->value(position.x);
+            trace->value(position.y);
+            trace->value(static_cast<int32_t>(health));
         }
     }
 

@@ -33,6 +33,7 @@ add_library(pocket_engine STATIC
     src/engine/scene_file.cpp
     src/engine/scene_tree.cpp
     src/engine/sprite_2d.cpp
+    src/engine/trace.cpp
     src/engine/value.cpp
     src/engine/online/credential.cpp
     src/engine/online/game_services.cpp
@@ -253,6 +254,9 @@ endif()
 add_executable(engine_tests tests/engine_tests.cpp)
 target_link_libraries(engine_tests PRIVATE pocket_engine)
 add_test(NAME engine_tests COMMAND engine_tests)
+add_executable(trace_tests tests/trace_tests.cpp)
+target_link_libraries(trace_tests PRIVATE pocket_engine)
+add_test(NAME trace_tests COMMAND trace_tests "${CMAKE_CURRENT_BINARY_DIR}/trace-test")
 add_executable(online_tests tests/online_tests.cpp)
 target_link_libraries(online_tests PRIVATE pocket_engine)
 add_test(NAME online_tests COMMAND online_tests "${CMAKE_CURRENT_BINARY_DIR}/online-test-saves")

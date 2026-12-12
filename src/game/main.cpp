@@ -19,6 +19,7 @@
 //       have no online account and send no requests
 //   pocket_lab --scene townsweep [--record FILE | --replay FILE]
 //       SDL3 keyboard-only experiment; exit the recording with Esc
+//       --record-trace PREFIX or --validate-trace PREFIX uses two trace files
 
 #include <cstdio>
 #include <cstdlib>
@@ -43,7 +44,8 @@
 #if POCKET_WITH_SDL3
 #include "platform/sdl3/platform_sdl3.h"
 namespace pocket {
-int run_sdl3_replay(SceneTree& tree, const std::string& path, bool recording);
+int run_sdl3_replay(SceneTree& tree, const std::string& path, bool recording,
+                    const std::string& trace_prefix, bool validate_trace);
 }
 #elif POCKET_WITH_SDL2
 #include "platform/sdl2/platform_sdl2.h"
@@ -163,6 +165,8 @@ int main(int argc, char** argv) {
     std::string save_dir;
     std::string recording_file;
     std::string replay_file;
+    std::string record_trace_prefix;
+    std::string validate_trace_prefix;
     [[maybe_unused]] bool frames_given = false;  // read only by windowed builds
     bool fire = false;
     for (int i = 1; i < argc; ++i) {
@@ -183,10 +187,15 @@ int main(int argc, char** argv) {
             recording_file = argv[++i];
         } else if (std::strcmp(argv[i], "--replay") == 0 && i + 1 < argc && *argv[i + 1] != '\0') {
             replay_file = argv[++i];
+        } else if (std::strcmp(argv[i], "--record-trace") == 0 && i + 1 < argc && *argv[i + 1] != '\0') {
+            record_trace_prefix = argv[++i];
+        } else if (std::strcmp(argv[i], "--validate-trace") == 0 && i + 1 < argc && *argv[i + 1] != '\0') {
+            validate_trace_prefix = argv[++i];
         } else {
             std::fprintf(stderr,
                          "usage: %s [--scene NAME|PATH] [--headless | --screenshot FILE] [--frames N]"
-                         " [--save-dir DIR] [--record FILE | --replay FILE]\n",
+                         " [--save-dir DIR] [--record FILE | --replay FILE]"
+                         " [--record-trace PREFIX | --validate-trace PREFIX]\n",
                          argv[0]);
             return 2;
         }
@@ -199,6 +208,14 @@ int main(int argc, char** argv) {
          !save_dir.empty())) {
         std::fprintf(stderr, "use --scene townsweep with either --record FILE or --replay FILE "
                              "(SDL3 windowed keyboard-only experiment)\n");
+        return 2;
+    }
+
+    const bool validate_trace = !validate_trace_prefix.empty();
+    if ((validate_trace && (replay_file.empty() || !record_trace_prefix.empty())) ||
+        (!record_trace_prefix.empty() && !replay_experiment)) {
+        std::fprintf(stderr, "use --record-trace with --record or --replay, "
+                             "or --validate-trace with --replay only\n");
         return 2;
     }
 
@@ -230,7 +247,9 @@ int main(int argc, char** argv) {
 #if POCKET_WITH_SDL3
     if (replay_experiment) {
         const bool recording = !recording_file.empty();
-        return run_sdl3_replay(tree, recording ? recording_file : replay_file, recording);
+        const std::string& trace_prefix = validate_trace ? validate_trace_prefix : record_trace_prefix;
+        return run_sdl3_replay(tree, recording ? recording_file : replay_file, recording,
+                               trace_prefix, validate_trace);
     }
 #endif
 

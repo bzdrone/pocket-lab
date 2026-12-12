@@ -683,20 +683,19 @@ Dijkstra maps, flow field tiles, and steering behaviors.
      the reported gameplay probes in both passes. This is windowed,
      keyboard-only, and same-build; it does not prove a mid-run restore or
      agreement across machines.
-2. **Slice 2 — Compact binary trace stream and live validation mode:**
-   - Add a small engine module (`src/engine/trace.h` and `src/engine/trace.cpp`)
-     with `Off`, `Record`, and `Validate` modes, using compact 1- or 2-byte
-     literal markers (avoiding string bloat in the hot stream) plus
-     fixed-width typed values (`uint32_t`, `int32_t`, raw `float` bits).
-   - In `Validate` mode, compare each live call against the next expected
-     reference entry and report/stop on the exact first mismatch (tick,
-     entry index, expected vs. actual—formatted to human-readable text only
-     on failure or dump).
-   - Instrument Town Sweep's starter detectors—bot `xorshift32` `rng_`,
-     vehicle `position`, and vehicle `health`—with CLI flags
-     (`--record-trace FILE`, `--validate-trace FILE`) and clean-replay
-     CTests.
-3. **Slice 3 — Backtracking walkthrough and live-vs.-headless stress test:**
+2. **Slice 2 — Separate simulation and local trace streams (built):**
+   - The same `Trace` API, recorder, and validator serve two independent
+     positional streams. `sim_trace` samples vehicle position and health
+     and bot RNG draws. `local_trace` samples elapsed time and step count.
+     There is no required marker or type tag per sample; a marker can be
+     added explicitly as a breadcrumb.
+   - [Trace comparison](README.md#trace-comparison) in same-schedule local
+     replay checks both streams strictly. It reports the first differing
+     sample with frame, tick, payload byte offset, and the differing bytes.
+     The simulation still computes its values; only Slice 1 substitutes
+     recorded inputs. Simulation-only and alternate comparison policies
+     are separate future uses, not flags on each trace call.
+3. **Slice 3 — Backtracking walkthrough:**
    - Add a CTest with a small planted divergence (e.g., an extra
      `next_random()` draw on one conditional branch) to verify starter
      detectors trip and stepping compact markers earlier isolates the branch
@@ -705,12 +704,6 @@ Dijkstra maps, flow field tiles, and steering behaviors.
      through the same event and clock wrappers. Treat headless replay and
      different frame grouping as separate tests; specify whether the input
      and scheduler paths are the same before interpreting a difference.
-
-### Open design choice for trace validation
-
-- **Marker tag width:** 2-byte (`uint16_t`) tags supporting permanent enum
-  IDs plus 2-character scratch codes in one format, vs. 1-byte (`uint8_t`)
-  markers.
 
 ### Questions and learnings to note for possible inclusion in the article
 
@@ -721,12 +714,12 @@ open questions, and concrete measurements that may belong in the article:
   render-frame vs. tick-boundary leakage, `apply_pending_scene()` in
   `SceneTree::advance()`, pointer sampling timing, or bit-exact float
   comparisons such as `-0.0` or `NaN`).
-- **Measured trace size and overhead:** bytes/tick and bytes/minute in a
-  Town Sweep run using 1–2 byte markers vs. strings, plus runtime impact
-  when `Off` vs. `Record`/`Validate`.
-- **Stream-shift behavior and ergonomics:** how live validation reports
-  an extra or missing marker, and any friction when dropping temporary
-  backtracking markers into code paths.
+- **Measured trace size and overhead:** bytes/tick and bytes/minute for
+  the separate simulation and local streams, plus the runtime cost of
+  recording or validating compared with tracing off.
+- **Backtracking ergonomics:** how quickly an initial simulation mismatch
+  can be narrowed with new samples or markers, including when the relevant
+  first difference is in the local stream.
 - **Article candidates:** note any clean 5–15 line distilled code shapes
   and ~6-line real mismatch excerpts worth carrying back into the article
   draft (stripping project plumbing and stating omitted context in one
@@ -778,8 +771,7 @@ online reporting path.
    Then: bonus star / dropped powerups from waves, a tile map, camera
    smoothing, or the first netcode experiment.
 2. **Local replay and trace validation:** use the SDL3 keyboard recording
-   from Slice 1 to exercise the trace validator and planted-divergence
-   walkthrough in Slices 2–3.
+   and both trace streams for the Slice 3 planted-divergence walkthrough.
 3. Handheld build: the `handheld-arm64` preset builds the SDL2 platform
    in WSL (Ubuntu 24.04) and `scripts/package_port.sh` packages it; not
    yet run on the device. On the RG34XXSP: the first line of
