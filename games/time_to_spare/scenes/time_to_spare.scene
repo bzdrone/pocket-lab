@@ -14,6 +14,7 @@ auto_reload = false
 stage = 1
 road_half_width = 52
 verge_width = 36
+checkpoint_spacing = 1500
 
 [node name="Effects" type="RallyEffects" parent="."]
 
@@ -37,6 +38,9 @@ limit_right = 3440
 limit_bottom = 1040
 
 [node name="Stage" type="RallyStage" parent="."]
+report_online = true
+retries = 3
+checkpoint_bonus = 2.0
 
 [node name="HudLayer" type="CanvasLayer" parent="."]
 

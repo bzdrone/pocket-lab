@@ -89,11 +89,18 @@ is; history belongs in Git.
 - **Local leaderboards & online boundary (decided 2026-12-10):**
   leaderboards store records locally first (no initial entry — automatic
   day + month + daily run count, with offline pre-2020 `RUN #N` fallback; see
-  [docs/LEADERBOARDS.md](docs/LEADERBOARDS.md)). For Time to Spare, only full
-  Stage 1→8 playthroughs report scores, scored by net remaining banked extra
-  time after buying gear/upgrades, shown on the Stage 8 victory screen for now.
-  Online services will live in a separate game services backend with Pocket Lab acting as a client (integration
-  to be revisited later).
+  [docs/LEADERBOARDS.md](docs/LEADERBOARDS.md)). For Time to Spare, full
+  Stage 1→8 runs report scores, scored by net remaining banked extra time
+  after buying gear/upgrades; since 2026-12-12 a run that uses up its 3
+  retries reports too, as a DNF ranked below every finish.
+  A separate game services backend owns the public board. Pocket Lab
+  queues signed-in finishes and DNFs for `time-to-spare` ruleset `1`, and
+  reports on Windows without blocking the game. Ruleset 1 is the game's
+  work-in-progress ruleset, so it changes in place until it is released. The
+  backend has been asked for a standing WIP ruleset (ruleset `2` next) or
+  an explicit dev ruleset.
+  The development deployment accepts ruleset 1 scores up to 836,000, and a
+  signed-in Windows finish posted there end to end on 2026-12-12.
 - **Optional online sign-in (decided 2026-12-11):** login is optional and
   every game plays the same signed out; games read the one shared account
   (`SceneTree::online`) so scoreboards can differ when signed in. Windows
@@ -124,19 +131,17 @@ is; history belongs in Git.
 - **Networking transport:** browsers have no raw UDP, so real play
   between devices needs WebSockets or WebRTC; a simulated in-process link
   needs neither.
-- **game services client integration:** how Pocket Lab talks to the
-  game services backend for online leaderboards and cross-device sync (API
-  contract, offline handheld outbox/sync, player/device identity, transport
-  behind `Platform`, and optional deterministic replay verification) — revisit
-  later. Sign-in is decided (above); the rest is open in
-  [docs/ONLINE.md](docs/ONLINE.md#open-questions).
+- **Online follow-ups:** a handheld HTTPS transport and cross-device save
+  sync, browsing the online board, player/device identity changes, and replay
+  verification are open. See [docs/ONLINE.md](docs/ONLINE.md#open-questions).
 - **Art:** code-rendered, hand-drawn, or mixed.
 - **Public or private:** currently private; the author intends to do what is
   necessary to prepare Pocket Lab for public release (including so it can
   serve as a companion lab for the multiplayer networking writing). Remains
-  private until the publication review is completed,
-  the license for `video-toolkit`'s rendered still sheets is settled, and
-  private references, local paths, and private game notes are removed or isolated.
+  private until the publication review is completed
+  and private references, local paths, and private game notes are removed or isolated.
+  (`video-toolkit`'s license for rendered still sheets and exported sound
+  packs is settled as CC BY 4.0 on 2026-12-12.)
 - **Product line short name** for the 2D game domain. Ideas so
   far: Sandtable, Muster, Theatre, Kriegsspiel; avoid names echoing
   existing titles (Battle-, -front, -field, -zone).
@@ -316,10 +321,10 @@ executable by CMake.
 - **Checked by screenshot** (`--screenshot`): the tank at -90° and 30°,
   hull and turret aligned. **Played by hand** (2026-11-30): after the
   drive-the-way-it-faces fix, the user said driving "seemed right".
-- **Open:** video-toolkit's license section doesn't yet say how its
-  rendered still sheets are licensed (its code is MIT, its videos CC BY
-  4.0). Fine for this private project; settle it before anything public
-  uses the sheets.
+- **License (settled 2026-12-12):** `video-toolkit`'s rendered still sheets
+  and exported sound packs are licensed [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
+  (credit `bzdrone`, link to `video-toolkit` and the license, indicate
+  changes); its source code is MIT.
 
 **Enemies** (2026-11-30): two enemy tanks (sheet rows 2–3) and two
 buggies (rows 4–5) in `townsweep`. `Vehicle` holds what the player's
@@ -739,11 +744,13 @@ top toast banners, and a 32-heading rally car sprite sheet exported from
 cycling are available in opt-in practice scenes only.
 
 **Slice 2 is in place:** Stage 1 → 8 progression, Time Bank, Service Park tyre
-and engine purchases, and retries that preserve bank and gear. The local
-Top 10 is shown only after a full clear and ranks net banked time after
-purchases (see [docs/LEADERBOARDS.md](docs/LEADERBOARDS.md)). No retry/gear
-soft-lock protection yet; prices, par timers and driving feel need a hand
-playtest.
+and engine purchases, checkpoints about 1,500 units apart that each add 2.0 s,
+and 3 retries per run that preserve bank and gear; `TIME UP` with none left is
+a DNF. The local Top 10 is shown after a finish or DNF and ranks finishes by
+net banked time after purchases, then DNFs by stage reached (see
+[docs/LEADERBOARDS.md](docs/LEADERBOARDS.md)). Prices, par timers, the
+checkpoint boost and the retry count need a hand playtest; the 25 checkpoints
+add up to 50 s over a run, so pars may need trimming.
 
 The First Playable roadmap continues with:
 - **Slice 3:** Race pacing (`3 - 2 - 1 - GO!`, upcoming-corner pace notes) and
@@ -753,15 +760,16 @@ The First Playable roadmap continues with:
 
 Keep rally rules, stage progression, and terrain-material handling in
 `games/time_to_spare/` until a concrete second consumer justifies extracting a
-shared terrain interface. Local leaderboard storage comes first; game services
-client integration will be revisited later.
+shared terrain interface. The local board remains independent of the
+online reporting path.
 
 ## Next
 
 - Time to Spare: hand playtest the eight-stage run, including whether the
-  Stage 1 surplus makes the first Service Park choices work and whether retrying
-  on a poor tyre setup is fair. Then build Slice 3. Revisit the game services
-  client integration when ready to connect online services.
+  Stage 1 surplus makes the first Service Park choices work, whether 3 retries
+  are fair after a poor tyre setup, and whether the checkpoint boosts need
+  shorter pars. Then build Slice 3. A signed-in finish has posted to the
+  development service; a DNF there is untested.
 
 1. Play the waves by hand and tune them (wave contents, delays and gaps
    are in `games/town_sweep/scenes/townsweep.scene`; unit settings are in

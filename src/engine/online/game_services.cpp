@@ -157,4 +157,55 @@ ServiceResult GameServicesClient::get_me(const std::string& access_token, Profil
     return result;
 }
 
+namespace {
+
+bool read_score(const JsonValue* value, int64_t& score) {
+    constexpr double kMaxExactInteger = 9007199254740991.0;
+    if (!value || value->kind != JsonValue::Kind::Number ||
+        !(std::fabs(value->number) <= kMaxExactInteger) || std::floor(value->number) != value->number) {
+        return false;
+    }
+    score = static_cast<int64_t>(value->number);
+    return true;
+}
+
+}  // namespace
+
+std::string encode_ranked_run(const RankedRun& run) {
+    std::string text = "{\"board\":" + quote_json(run.board) + ",\"ruleset\":" + quote_json(run.ruleset) +
+                       ",\"score\":" + std::to_string(run.score);
+    if (!run.finished_at.empty()) text += ",\"finished_at\":" + quote_json(run.finished_at);
+    return text + "}";
+}
+
+bool decode_ranked_run(const JsonValue& value, RankedRun& run) {
+    run.board = value.get_string("board");
+    run.ruleset = value.get_string("ruleset");
+    run.finished_at = value.get_string("finished_at");
+    return !run.board.empty() && run.board.size() <= 64 &&
+           !run.ruleset.empty() && run.ruleset.size() <= 32 && run.finished_at.size() <= 32 &&
+           read_score(value.get("score"), run.score);
+}
+
+ServiceResult GameServicesClient::post_result(const std::string& access_token, const RankedRun& run,
+                                              OnlineBest* out) {
+    JsonValue reply;
+    ServiceResult result = call("POST", "/v1/results", encode_ranked_run(run), access_token, 200, &reply);
+    if (!result.ok) return result;
+    const JsonValue* improved = reply.get("improved");
+    const JsonValue* rank = reply.get("rank");
+    int64_t position = 0;
+    int64_t best_score = 0;
+    if (!improved || improved->kind != JsonValue::Kind::Bool || !rank ||
+        (rank->kind != JsonValue::Kind::Null && (!read_score(rank, position) ||
+                                                position < 1 || position > 100)) ||
+        !read_score(reply.get("best_score"), best_score)) {
+        result.ok = false;
+        result.message = "the posted result was not understood";
+        return result;
+    }
+    *out = {improved->boolean, best_score, static_cast<int>(position)};
+    return result;
+}
+
 }  // namespace pocket

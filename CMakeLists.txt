@@ -38,6 +38,7 @@ add_library(pocket_engine STATIC
     src/engine/online/game_services.cpp
     src/engine/online/json.cpp
     src/engine/online/online_account.cpp
+    src/engine/online/score_reporter.cpp
     src/engine/online/sha256.cpp
     src/engine/physics/character_body_2d.cpp
     src/engine/physics/collision_object_2d.cpp
@@ -246,7 +247,7 @@ target_link_libraries(engine_tests PRIVATE pocket_engine)
 add_test(NAME engine_tests COMMAND engine_tests)
 add_executable(online_tests tests/online_tests.cpp)
 target_link_libraries(online_tests PRIVATE pocket_engine)
-add_test(NAME online_tests COMMAND online_tests)
+add_test(NAME online_tests COMMAND online_tests "${CMAKE_CURRENT_BINARY_DIR}/online-test-saves")
 add_executable(navigation_tests tests/navigation_tests.cpp)
 target_link_libraries(navigation_tests PRIVATE pocket_navigation)
 add_test(NAME navigation_tests COMMAND navigation_tests)
@@ -260,7 +261,7 @@ add_executable(rally_tests
     games/time_to_spare/time_to_spare.cpp)
 target_include_directories(rally_tests PRIVATE ${CMAKE_SOURCE_DIR})
 target_link_libraries(rally_tests PRIVATE pocket_game_common pocket_leaderboard)
-add_test(NAME rally_tests COMMAND rally_tests)
+add_test(NAME rally_tests COMMAND rally_tests "${CMAKE_CURRENT_BINARY_DIR}/rally-online-test-credential")
 add_executable(leaderboard_tests tests/leaderboard_tests.cpp)
 target_link_libraries(leaderboard_tests PRIVATE pocket_leaderboard)
 add_test(NAME leaderboard_tests COMMAND leaderboard_tests "${CMAKE_CURRENT_BINARY_DIR}/leaderboard-test-saves")

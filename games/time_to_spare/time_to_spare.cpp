@@ -10,6 +10,7 @@
 #include "engine/camera_2d.h"
 #include "engine/canvas.h"
 #include "engine/input_prompts.h"
+#include "engine/online/score_reporter.h"
 #include "engine/physics/collision_shape_2d.h"
 #include "engine/scene_file.h"
 #include "engine/scene_tree.h"
@@ -57,6 +58,24 @@ std::string format_bonus(int64_t deciseconds) {
 }
 
 int64_t to_bank_time(real_t seconds) { return std::lround(seconds * 10.0f); }
+
+}  // namespace
+
+int64_t rally_score(int stages_cleared, int64_t bank) {
+    return static_cast<int64_t>(std::clamp(stages_cleared, 0, RallyCourse::kStageCount)) * kRallyStageScoreStep +
+           std::clamp<int64_t>(bank, 0, kRallyMaxBank);
+}
+int rally_score_stages(int64_t score) { return static_cast<int>(score / kRallyStageScoreStep); }
+int64_t rally_score_bank(int64_t score) { return score % kRallyStageScoreStep; }
+
+std::string format_rally_score(int64_t score) {
+    const std::string bank = format_bonus(rally_score_bank(score));
+    const int stages = rally_score_stages(score);
+    if (stages >= RallyCourse::kStageCount) return bank;
+    return "DNF S" + std::to_string(stages + 1) + "  " + bank;
+}
+
+namespace {
 
 // Stage 1 — Tarmac (village).
 constexpr Color kMeadow{118, 148, 84, 255};
@@ -594,8 +613,19 @@ void RallyCourse::rebuild_course() {
 
     total_length_ = dist;
     finish_distance_ = std::max(start_distance_ + 200.0f, total_length_ - 360.0f);
-    checkpoint_distance_ = start_distance_ + (finish_distance_ - start_distance_) * 0.54f;
+    place_checkpoints();
     build_scenery();
+}
+
+void RallyCourse::place_checkpoints() {
+    // Split the route into near-equal sections about checkpoint_spacing long,
+    // with a checkpoint between each pair and at least one per stage.
+    const real_t span = finish_distance_ - start_distance_;
+    const int sections = std::max(2, static_cast<int>(std::lround(span / checkpoint_spacing_)));
+    checkpoints_.clear();
+    for (int i = 1; i < sections; ++i) {
+        checkpoints_.push_back(start_distance_ + span * static_cast<real_t>(i) / static_cast<real_t>(sections));
+    }
 }
 
 void RallyCourse::build_scenery() {
@@ -764,6 +794,11 @@ bool RallyCourse::_set(std::string_view key, const Value& value) {
         set_stage(s);
         return true;
     }
+    if (key == "checkpoint_spacing") {
+        if (!value.get(&checkpoint_spacing_) || !(checkpoint_spacing_ >= 200.0f)) return false;
+        place_checkpoints();
+        return true;
+    }
     if (key == "road_half_width") {
         if (!value.get(&road_half_width_) || road_half_width_ < 20.0f) return false;
         build_scenery();
@@ -927,7 +962,7 @@ void RallyCourse::_draw(Canvas& canvas) {
         canvas.fill_circle(right_post, 6, post_color);
     };
     draw_gate(start_distance_ + 22.0f, Color{230, 236, 244, 255}, false);
-    draw_gate(checkpoint_distance_, kAmber, false);
+    for (const real_t checkpoint : checkpoints_) draw_gate(checkpoint, kAmber, false);
     draw_gate(finish_distance_, kRed, true);
 
     // Stage scenery props.
@@ -1437,9 +1472,12 @@ void RallyStage::_ready() {
 void RallyStage::start_run() {
     completed_stages_ = 0;
     bank_ = 0;
+    retries_left_ = retries_;
+    dnf_ = false;
     owned_tyres_ = 1u;
     owns_engine_upgrade_ = false;
     placement_ = {};
+    report_ticket_ = 0;
     if (RallyCourse* course = find_rally_course(get_tree())) course->set_stage(1);
     if (RallyCar* car = find_rally_car(get_tree())) {
         car->set_tyre(TyreKind::Street);
@@ -1452,7 +1490,7 @@ void RallyStage::reset_stage() {
     sync_par_time();
     time_remaining_ = time_limit_;
     time_to_spare_ = 0;
-    crossed_checkpoint_ = false;
+    checkpoints_crossed_ = 0;
     ended_time_ = 0;
     phase_ = Phase::Racing;
     if (Match* match = find_match(get_tree())) match->reset();
@@ -1473,13 +1511,33 @@ void RallyStage::finish_stage(RallyCourse& course, Match* match) {
         return;
     }
 
-    bank_ += to_bank_time(time_to_spare_);
+    bank_ = std::min(bank_ + to_bank_time(time_to_spare_), kRallyMaxBank);
     if (++completed_stages_ == RallyCourse::kStageCount) {
-        phase_ = Phase::Results;
-        placement_ = leaderboard_.submit(bank_, get_tree()->saves);
+        record_run();
     } else {
         phase_ = Phase::ServicePark;
         shop_selection_ = kContinueItem;
+    }
+}
+
+void RallyStage::time_up(Match* match) {
+    if (match) match->lose();
+    if (practice_ || retries_left_ > 0) {
+        if (!practice_) --retries_left_;
+        phase_ = Phase::TimeUp;
+        return;
+    }
+    dnf_ = true;
+    record_run();
+}
+
+// Records a finished or DNF run locally, and queues it for the online board.
+void RallyStage::record_run() {
+    phase_ = Phase::Results;
+    const int64_t score = get_run_score();
+    placement_ = leaderboard_.submit(score, get_tree()->saves);
+    if (reports_online() && get_tree()->score_reports) {
+        report_ticket_ = get_tree()->score_reports->queue_result({"time-to-spare", kRuleset, score, {}});
     }
 }
 
@@ -1569,30 +1627,48 @@ void RallyStage::_physics_process(double delta) {
         return;
     }
 
-    if (restart) {
+    // A mid-stage restart spends a retry; with none left the clock runs on.
+    if (restart && (practice_ || retries_left_ > 0)) {
+        if (!practice_) --retries_left_;
         reset_stage();
         return;
     }
     time_remaining_ = std::max(0.0f, time_remaining_ - static_cast<real_t>(delta));
     if (time_remaining_ <= 0.0f) {
-        phase_ = Phase::TimeUp;
-        if (match) match->lose();
+        time_up(match);
         return;
     }
     if (car && course) {
         const real_t distance = car->get_course_distance();
-        if (crossed_checkpoint_ && distance >= course->get_finish_distance()) {
+        const int checkpoints = course->get_checkpoint_count();
+        if (checkpoints_crossed_ == checkpoints && distance >= course->get_finish_distance()) {
             finish_stage(*course, match);
-        } else if (!crossed_checkpoint_ && distance >= course->get_checkpoint_distance() &&
+        } else if (checkpoints_crossed_ < checkpoints &&
+                   distance >= course->get_checkpoint_distance(checkpoints_crossed_) &&
                    distance < course->get_finish_distance()) {
-            crossed_checkpoint_ = true;
-            if (match) match->announce("CHECKPOINT", 1.0);
+            ++checkpoints_crossed_;
+            time_remaining_ += checkpoint_bonus_;
+            if (match) {
+                match->announce("CHECKPOINT " + std::to_string(checkpoints_crossed_) + "/" +
+                                    std::to_string(checkpoints) + "  " +
+                                    format_bonus(to_bank_time(checkpoint_bonus_)),
+                                1.0);
+            }
         }
     }
 }
 
 bool RallyStage::_set(std::string_view key, const Value& value) {
     if (key == "practice") return value.get(&practice_);
+    if (key == "report_online") return value.get(&report_online_);
+    if (key == "retries") {
+        if (!value.get(&retries_) || retries_ < 0 || retries_ > 99) return false;
+        retries_left_ = retries_;
+        return true;
+    }
+    if (key == "checkpoint_bonus") {
+        return value.get(&checkpoint_bonus_) && checkpoint_bonus_ >= 0.0f && checkpoint_bonus_ <= 30.0f;
+    }
     if (key == "time_limit") {
         if (!value.get(&time_limit_) || !(time_limit_ > 1.0f && time_limit_ <= 3600.0f)) return false;
         custom_time_limit_ = true;
@@ -1704,10 +1780,38 @@ void draw_service_park(Canvas& canvas, Vec2 screen, const RallyStage& stage, con
     }
 }
 
-void draw_rally_results(Canvas& canvas, Vec2 screen, const RallyStage& stage, InputDevice device) {
-    draw_rally_modal(canvas, screen, kGreen);
-    canvas.draw_text({124, 43}, "RALLY COMPLETE", kGreen, 3);
-    canvas.draw_text({124, 77}, "TIME TO SPARE  " + format_bonus(stage.get_bank()), kIceCyan, 2);
+std::string format_online_report(const ScoreReport& report) {
+    switch (report.state) {
+        case ReportState::SignedOut: return "SIGN IN FROM ONLINE TO POST FUTURE RUNS";
+        case ReportState::Waiting: return "ONLINE: QUEUED FOR RETRY";
+        case ReportState::NoTransport: return "ONLINE: QUEUED - THIS BUILD CANNOT POST";
+        case ReportState::Posting: return "ONLINE: POSTING...";
+        case ReportState::Rejected: return "ONLINE: RESULT NOT ACCEPTED";
+        case ReportState::NotQueued: return "ONLINE: COULD NOT SAVE PENDING SCORE";
+        case ReportState::Posted: {
+            std::string text = report.best.improved ? "ONLINE: NEW BEST " : "ONLINE BEST ";
+            text += format_rally_score(report.best.score);
+            if (report.best.rank) return text + "  #" + std::to_string(report.best.rank);
+            return text + "  OUTSIDE TOP 100";
+        }
+    }
+    return {};
+}
+
+void draw_rally_results(Canvas& canvas, Vec2 screen, const RallyStage& stage, InputDevice device,
+                        const ScoreReporter* reporter) {
+    if (stage.is_dnf()) {
+        draw_rally_modal(canvas, screen, kRed);
+        canvas.draw_text({124, 43}, "RALLY DNF", kRed, 3);
+        canvas.draw_text({124, 77},
+                         "OUT ON STAGE " + std::to_string(stage.get_completed_stages() + 1) +
+                             "   BANK " + format_bonus(stage.get_bank()),
+                         kAmber, 2);
+    } else {
+        draw_rally_modal(canvas, screen, kGreen);
+        canvas.draw_text({124, 43}, "RALLY COMPLETE", kGreen, 3);
+        canvas.draw_text({124, 77}, "TIME TO SPARE  " + format_bonus(stage.get_bank()), kIceCyan, 2);
+    }
     const Placement& placement = stage.get_placement();
     if (placement.rank != 0) {
         const std::string rank = "PLACE #" + std::to_string(placement.rank);
@@ -1724,7 +1828,11 @@ void draw_rally_results(Canvas& canvas, Vec2 screen, const RallyStage& stage, In
     canvas.draw_text({508, 131}, "TOP " + std::to_string(RallyStage::kLeaderboardSize), kHudMuted, 1);
     canvas.fill_rect({124, 145}, {472, 1}, kHudBorder);
     draw_leaderboard_rows(canvas, {124, 150}, 472, stage.get_leaderboard_rows(), placement.run,
-                          format_bonus);
+                          format_rally_score);
+    if (reporter && stage.reports_online()) {
+        const auto report = reporter->get_report(stage.get_report_ticket());
+        canvas.draw_text({124, 394}, format_online_report(report), kHudMuted, 1);
+    }
     draw_prompt_line_centered(canvas, screen.x, 409, "", prompt_for_action("restart", device),
                               " NEW RUN", 2, kHudMuted, kSand);
 }
@@ -1741,7 +1849,7 @@ void RallyHud::_draw(Canvas& canvas) {
     const RallyCourse* course = find_rally_course(tree);
 
     if (stage && stage->get_phase() == RallyStage::Phase::Results) {
-        draw_rally_results(canvas, screen, *stage, device);
+        draw_rally_results(canvas, screen, *stage, device, tree->score_reports);
         return;
     }
     if (stage && course && car && stage->get_phase() == RallyStage::Phase::ServicePark) {
@@ -1767,6 +1875,15 @@ void RallyHud::_draw(Canvas& canvas) {
     const real_t prog = stage ? stage->get_progress() : 0.0f;
     canvas.fill_rect({20, 39}, {260, 6}, Color{36, 44, 58, 255});
     canvas.fill_rect({20, 39}, {260.0f * prog, 6}, stage_accent);
+    if (course && stage) {
+        const real_t start = course->get_start_distance();
+        const real_t span = course->get_finish_distance() - start;
+        for (int i = 0; span > 1.0f && i < course->get_checkpoint_count(); ++i) {
+            const real_t x = 20.0f + 260.0f * (course->get_checkpoint_distance(i) - start) / span;
+            const bool crossed = i < stage->get_checkpoints_crossed();
+            canvas.fill_rect({x - 1.0f, 36}, {3, 12}, crossed ? kAmber : Color{120, 132, 150, 255});
+        }
+    }
 
     // Top-centre: Countdown clock.
     const real_t rem = stage ? stage->get_time_remaining() : 0.0f;
@@ -1860,6 +1977,9 @@ void RallyHud::_draw(Canvas& canvas) {
         draw_panel({274, screen.y - 68.0f}, {220, 46});
         canvas.draw_text({286, screen.y - 59.0f}, "TIME BANK", kHudMuted, 1);
         canvas.draw_text({286, screen.y - 44.0f}, format_time(stage->get_bank()), kIceCyan, 2);
+        const int left = stage->get_retries_left();
+        canvas.draw_text({414, screen.y - 59.0f}, "RETRIES", kHudMuted, 1);
+        canvas.draw_text({414, screen.y - 44.0f}, std::to_string(left), left == 0 ? kAmber : kSand, 2);
     }
     const PromptGlyph swap_glyph = practice ? prompt_for_action("switch_tyres", device) : PromptGlyph{};
     if (swap_glyph.kind != PromptGlyphKind::None) {
@@ -1925,7 +2045,12 @@ void RallyHud::_draw(Canvas& canvas) {
                         std::snprintf(detail, sizeof detail, "REACHED %d%%", pct);
                     }
                     centred(detail, box_y + 48.0f, 2, kAmber);
-                    if (!practice) centred("BANK AND GEAR KEPT", box_y + 101.0f, 1, kHudMuted);
+                    if (!practice) {
+                        const int left = stage->get_retries_left();
+                        const std::string kept = "BANK AND GEAR KEPT - " + std::to_string(left) +
+                                                 (left == 1 ? " RETRY LEFT" : " RETRIES LEFT");
+                        centred(kept, box_y + 101.0f, 1, left == 0 ? kAmber : kHudMuted);
+                    }
                 }
 
                 const PromptGlyph restart = prompt_for_action("restart", device);
@@ -1947,7 +2072,7 @@ void RallyHud::_draw(Canvas& canvas) {
             const real_t pill_w = text_w + 28.0f;
             const real_t pill_x = (screen.x - pill_w) * 0.5f;
             const real_t pill_y = 62.0f;
-            const bool is_cp = (banner == "CHECKPOINT");
+            const bool is_cp = banner.starts_with("CHECKPOINT");
             const Color accent = is_cp ? kAmber : stage_accent;
             draw_panel({pill_x, pill_y}, {pill_w, 30.0f});
             canvas.fill_rect({pill_x, pill_y}, {pill_w, 2.0f}, accent);

@@ -1,10 +1,11 @@
 // Online tests: SHA-256, JSON, proof of work, the credential file and the
-// account, with a fake transport. Nothing here touches the network or the
+// account and result outbox, with a fake transport. Nothing here touches the network or the
 // real save directory (docs/ONLINE.md, ON9).
 
 #include <cstdio>
 #include <deque>
 #include <filesystem>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -12,13 +13,16 @@
 #include "engine/online/game_services.h"
 #include "engine/online/json.h"
 #include "engine/online/online_account.h"
+#include "engine/online/score_reporter.h"
 #include "engine/online/sha256.h"
+#include "engine/save_data.h"
 
 using namespace pocket;
 
 namespace {
 
 int g_failures = 0;
+std::filesystem::path test_root;
 
 #define CHECK(cond)                                                          \
     do {                                                                     \
@@ -56,7 +60,7 @@ public:
 std::string temp_dir(const char* name) {
     namespace fs = std::filesystem;
     std::error_code ec;
-    const fs::path dir = fs::temp_directory_path(ec) / "pocket_lab_online_tests" / name;
+    const fs::path dir = test_root / name;
     fs::remove_all(dir, ec);
     fs::create_directories(dir, ec);
     return dir.string();
@@ -271,6 +275,158 @@ void test_failures_are_messages() {
     CHECK(e.is_signed_in());
 }
 
+class MemorySaves : public SaveData {
+public:
+    std::string read_text(std::string_view name, size_t) const override {
+        const auto it = files.find(std::string(name));
+        return it == files.end() ? std::string{} : it->second;
+    }
+    bool write_text(std::string_view name, std::string_view text) override {
+        if (fail_writes) return false;
+        files[std::string(name)] = text;
+        return true;
+    }
+    std::string get_local_date() const override { return "2026-12-11"; }
+    std::string get_local_timestamp() const override { return timestamp; }
+
+    std::map<std::string, std::string> files;
+    std::string timestamp = "2026-12-11T17:02:41-05:00";
+    bool fail_writes = false;
+};
+
+RankedRun rally_result(int64_t score) { return {"time-to-spare", "1", score, {}}; }
+
+void test_report_and_refresh() {
+    const std::string path = temp_dir("post") + "/online-credential";
+    FakeTransport net;
+    OnlineAccount account(&net, path);
+    MemorySaves saves;
+    ScoreReporter reporter(account, saves);
+    CHECK(reporter.queue_result(rally_result(100)) == 0);
+    reporter.pump(600);
+    CHECK(net.requests.empty() && saves.files.empty());
+
+    CHECK(write_credential(path, Credential{kService, "p_abc", "Pilot 4821", kRefresh}));
+    account.load();
+    reporter.pump(0);  // a credential alone makes no requests
+    CHECK(net.requests.empty() && saves.files.empty());
+
+    net.replies.push_back(reply(200, R"({"access_token":"eyJ.a.b","expires_in":900})"));
+    net.replies.push_back(reply(200, R"({"improved":true,"best_score":426,"rank":12})"));
+    const uint64_t ticket = reporter.queue_result(rally_result(426));
+    CHECK(reporter.get_report(ticket).state == ReportState::Waiting);
+    CHECK(saves.files.size() == 1);
+    if (!saves.files.empty()) {
+        CHECK(saves.files.begin()->second.find(kRefresh) == std::string::npos);
+        CHECK(saves.files.begin()->second.find("p_abc") == std::string::npos);
+    }
+    reporter.pump(0);
+    account.wait();
+    reporter.pump(0);
+    const auto report = reporter.get_report(ticket);
+    CHECK(report.state == ReportState::Posted && report.best.improved);
+    CHECK(report.best.score == 426 && report.best.rank == 12);
+    CHECK(net.requests.size() == 2);
+    if (net.requests.size() == 2) {
+        CHECK(net.requests[0].url == std::string(kService) + "/v1/sessions");
+        const auto& post = net.requests[1];
+        CHECK(post.method == "POST" && post.url == std::string(kService) + "/v1/results");
+        CHECK(post.headers.back() == "Authorization: Bearer eyJ.a.b");
+        CHECK(post.body == R"({"board":"time-to-spare","ruleset":"1","score":426,"finished_at":"2026-12-11T17:02:41-05:00"})");
+    }
+
+    saves.timestamp.clear();  // unset handheld clock
+    net.replies.push_back(reply(401, "{}"));
+    net.replies.push_back(reply(200, R"({"access_token":"eyJ.c.d"})"));
+    net.replies.push_back(reply(200, R"({"improved":false,"best_score":426,"rank":null})"));
+    const uint64_t later = reporter.queue_result(rally_result(192));
+    reporter.pump(0);
+    account.wait();
+    reporter.pump(0);
+    CHECK(net.requests.size() == 5);
+    if (net.requests.size() == 5) {
+        CHECK(net.requests[2].headers.back() == "Authorization: Bearer eyJ.a.b");
+        CHECK(net.requests[3].url == std::string(kService) + "/v1/sessions");
+        CHECK(net.requests[4].headers.back() == "Authorization: Bearer eyJ.c.d");
+        CHECK(net.requests[4].body == R"({"board":"time-to-spare","ruleset":"1","score":192})");
+    }
+    const auto not_best = reporter.get_report(later);
+    CHECK(not_best.state == ReportState::Posted && !not_best.best.improved && not_best.best.rank == 0);
+    CHECK(account.is_signed_in());
+
+    net.replies.push_back(reply(400, R"({"error":{"code":"unknown_board","message":"closed"}})"));
+    const uint64_t closed = reporter.queue_result(rally_result(551));
+    reporter.pump(0);
+    account.wait();
+    reporter.pump(0);
+    CHECK(reporter.get_report(closed).state == ReportState::Rejected);
+    reporter.pump(600);
+    CHECK(net.requests.size() == 6);  // a permanent rejection doesn't retry
+    CHECK(!saves.files.empty() && saves.files.begin()->second.find("\"pending\":[]") != std::string::npos);
+
+    saves.fail_writes = true;
+    const uint64_t failed = reporter.queue_result(rally_result(105));
+    CHECK(reporter.get_report(failed).state == ReportState::NotQueued);
+    reporter.pump(600);
+    CHECK(net.requests.size() == 6);
+}
+
+void test_offline_result_retries_on_its_own_account() {
+    const std::string path = temp_dir("queued") + "/online-credential";
+    const Credential owner{kService, "p_abc", "Pilot 4821", kRefresh};
+    CHECK(write_credential(path, owner));
+    MemorySaves saves;
+
+    // A signed-in handheld queues its run even without HTTPS support.
+    {
+        OnlineAccount handheld(nullptr, path);
+        handheld.load();
+        ScoreReporter report(handheld, saves);
+        const auto id = report.queue_result(rally_result(417));
+        CHECK(report.get_report(id).state == ReportState::NoTransport);
+    }
+
+    // Neither another guest of this service nor the same ID elsewhere
+    // can post the stored run.
+    for (const Credential& other : {Credential{kService, "p_other", "Pilot 1", kRefresh},
+                                   Credential{"https://another.test", "p_abc", "Pilot 2", kRefresh}}) {
+        CHECK(write_credential(path, other));
+        FakeTransport net;
+        OnlineAccount account(&net, path);
+        account.load();
+        ScoreReporter reporter(account, saves);
+        reporter.pump(0);
+        account.wait();
+        CHECK(net.requests.empty());
+    }
+
+    CHECK(write_credential(path, owner));
+    FakeTransport net;
+    net.replies.push_back(reply(200, R"({"access_token":"header.old.token"})"));
+    net.replies.push_back(reply(404, R"({"message":"Not Found"})"));
+    net.replies.push_back(reply(200, R"({"improved":true,"best_score":417,"rank":1})"));
+    OnlineAccount account(&net, path);
+    account.load();
+    ScoreReporter reporter(account, saves);
+    saves.timestamp = "2027-01-01T00:00:00+00:00";  // a retry keeps the original finish time
+    reporter.pump(0);
+    account.wait();
+    reporter.pump(0);
+    reporter.pump(29);
+    account.wait();
+    CHECK(net.requests.size() == 2);
+    reporter.pump(1);
+    account.wait();
+    reporter.pump(0);
+    CHECK(net.requests.size() == 3);
+    if (net.requests.size() == 3) {
+        CHECK(net.requests[1].body == net.requests[2].body);
+        CHECK(net.requests[2].body.find("2026-12-11T17:02:41-05:00") != std::string::npos);
+    }
+
+    CHECK(!saves.files.empty() && saves.files.begin()->second.find("\"pending\":[]") != std::string::npos);
+}
+
 void test_prepare_handheld() {
     const std::string dir = temp_dir("handheld");
     const std::string path = dir + "/online-credential";
@@ -309,7 +465,9 @@ void test_prepare_handheld() {
 
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
+    if (argc != 2) return 2;
+    test_root = argv[1];
     test_sha256();
     test_proof_of_work();
     test_json();
@@ -318,6 +476,8 @@ int main() {
     test_sign_in_round_trip();
     test_failures_are_messages();
     test_prepare_handheld();
+    test_report_and_refresh();
+    test_offline_result_retries_on_its_own_account();
     if (g_failures == 0) std::printf("online_tests: all passed\n");
     return g_failures == 0 ? 0 : 1;
 }

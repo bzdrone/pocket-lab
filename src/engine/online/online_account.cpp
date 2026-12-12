@@ -35,7 +35,8 @@ void OnlineAccount::load() {
     Credential saved;
     const bool found = read_credential(credential_path_, &saved);
     std::lock_guard<std::mutex> lock(mutex_);
-    if (state_ == State::Working) return;
+    if (state_ == State::Working || posting_result_) return;
+    access_token_.clear();
     if (found) {
         credential_ = saved;
         state_ = State::SignedIn;
@@ -48,6 +49,17 @@ void OnlineAccount::load() {
 OnlineAccount::State OnlineAccount::get_state() const {
     std::lock_guard<std::mutex> lock(mutex_);
     return state_;
+}
+
+std::optional<OnlineIdentity> OnlineAccount::get_identity() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (credential_.player_id.empty()) return std::nullopt;
+    return OnlineIdentity{credential_.service_url, credential_.player_id};
+}
+
+bool OnlineAccount::is_posting_result() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return posting_result_;
 }
 
 std::string OnlineAccount::get_display_name() const {
@@ -89,7 +101,7 @@ void OnlineAccount::check_sign_in() {
     if (!transport_) return;
     {
         std::lock_guard<std::mutex> lock(mutex_);
-        if (state_ != State::SignedIn) return;
+        if (state_ != State::SignedIn || posting_result_) return;
         state_ = State::Working;
         status_ = "checking sign-in";
     }
@@ -98,12 +110,13 @@ void OnlineAccount::check_sign_in() {
 
 void OnlineAccount::sign_out() {
     std::lock_guard<std::mutex> lock(mutex_);
-    if (state_ != State::SignedIn) return;
+    if (state_ != State::SignedIn || posting_result_) return;
     if (!delete_credential(credential_path_)) {
         status_ = "could not delete the saved sign-in";
         return;
     }
     credential_ = Credential{};
+    access_token_.clear();
     state_ = State::SignedOut;
     status_ = delete_credential(handheld_path_) ? "signed out on this device"
                                                 : "signed out; could not delete the handheld copy";
@@ -114,6 +127,31 @@ void OnlineAccount::prepare_handheld() {
     if (state_ != State::SignedIn) return;
     status_ = write_credential(handheld_path_, credential_) ? "handheld copy ready: run pl copy-login"
                                                             : "could not write the handheld copy";
+}
+
+bool OnlineAccount::start_result_post(const OnlineIdentity& owner, const RankedRun& run) {
+    if (!transport_) return false;
+    Credential credential;
+    std::string access_token;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (state_ != State::SignedIn || posting_result_ || result_post_reply_ ||
+            owner.service_url != credential_.service_url || owner.player_id != credential_.player_id) {
+            return false;
+        }
+        credential = credential_;
+        access_token = access_token_;
+        posting_result_ = true;
+    }
+    if (worker_.joinable()) worker_.join();
+    worker_ = std::thread(&OnlineAccount::run_result_post, this, std::move(credential),
+                          std::move(access_token), run);
+    return true;
+}
+
+std::optional<ResultPostReply> OnlineAccount::take_result_post_reply() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return std::exchange(result_post_reply_, std::nullopt);
 }
 
 void OnlineAccount::wait() {
@@ -155,6 +193,7 @@ void OnlineAccount::run_sign_in(std::string service_url) {
         }
         std::lock_guard<std::mutex> lock(mutex_);
         credential_ = credential;
+        access_token_ = std::move(player.access_token);
         state_ = State::SignedIn;
         status_ = "signed in";
         return;
@@ -186,8 +225,36 @@ void OnlineAccount::run_check(std::string /*unused*/) {
     }
     std::lock_guard<std::mutex> lock(mutex_);
     credential_ = credential;
+    access_token_ = std::move(access_token);
     state_ = State::SignedIn;
     status_ = "signed in and checked";
+}
+
+void OnlineAccount::run_result_post(Credential credential, std::string access_token, RankedRun run) {
+    GameServicesClient client(*transport_, credential.service_url);
+    ResultPostReply reply;
+    auto post = [&]() {
+        if (access_token.empty() && !cancel_.load()) {
+            reply.result = client.create_session(credential.refresh_token, &access_token);
+            if (!reply.result.ok) return;
+        }
+        if (!cancel_.load()) {
+            reply.result = client.post_result(access_token, run, &reply.best);
+        } else {
+            reply.result = {};
+        }
+    };
+    post();
+    if (reply.result.status == 401 && !access_token.empty()) {
+        access_token.clear();
+        post();  // refresh and retry once on an expired bearer token
+        if (reply.result.status == 401) access_token.clear();
+    }
+
+    std::lock_guard<std::mutex> lock(mutex_);
+    access_token_ = std::move(access_token);
+    result_post_reply_ = std::move(reply);
+    posting_result_ = false;
 }
 
 }  // namespace pocket

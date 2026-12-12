@@ -93,7 +93,10 @@ public:
     real_t get_road_half_width() const { return road_half_width_; }
     real_t get_verge_width() const { return verge_width_; }
     real_t get_start_distance() const { return start_distance_; }
-    real_t get_checkpoint_distance() const { return checkpoint_distance_; }
+    // Checkpoints sit about checkpoint_spacing apart, so longer stages have more.
+    int get_checkpoint_count() const { return static_cast<int>(checkpoints_.size()); }
+    real_t get_checkpoint_distance(int index) const { return checkpoints_[static_cast<size_t>(index)]; }
+    real_t get_checkpoint_spacing() const { return checkpoint_spacing_; }
     real_t get_finish_distance() const { return finish_distance_; }
     Vec2 get_world_min() const { return world_min_; }
     Vec2 get_world_max() const { return world_max_; }
@@ -127,6 +130,7 @@ private:
     };
 
     void rebuild_course();
+    void place_checkpoints();
     void build_scenery();
     bool is_point_on_lake(Vec2 p) const;
     TerrainMaterial material_at_distance(real_t d) const;
@@ -137,7 +141,8 @@ private:
     real_t road_half_width_ = 52;
     real_t verge_width_ = 36;
     real_t start_distance_ = 260;
-    real_t checkpoint_distance_ = 0;
+    real_t checkpoint_spacing_ = 1500;
+    std::vector<real_t> checkpoints_;
     real_t finish_distance_ = 0;
     real_t total_length_ = 0;
 
@@ -251,14 +256,30 @@ private:
     Sprite2D* sprite_ = nullptr;
 };
 
+// A run's ranked score: stages cleared, then banked deciseconds. Every finish
+// (8 stages) ranks above every DNF, and a DNF further on ranks above one
+// further back. This is the score of the public board's ruleset 1, the
+// game's work-in-progress ruleset.
+// The bank is capped at an hour, the cap agreed with the online board, so the
+// highest score is 836000.
+constexpr int64_t kRallyStageScoreStep = 100000;
+constexpr int64_t kRallyMaxBank = 36000;
+int64_t rally_score(int stages_cleared, int64_t bank);
+int rally_score_stages(int64_t score);
+int64_t rally_score_bank(int64_t score);
+std::string format_rally_score(int64_t score);
+
 // Owns stage timing, the campaign economy, and completion eligibility.
-// An opt-in practice scene can skip stages and change tyres without scoring.
+// A run has a few retries; TIME UP with none left ends it as a DNF, which
+// still records and reports a score. An opt-in practice scene can skip
+// stages and change tyres without scoring, and retries without limit.
 class RallyStage : public HudStatus {
 public:
     RallyStage();
 
     enum class Phase { Racing, ServicePark, TimeUp, Results, PracticeClear };
     static constexpr size_t kLeaderboardSize = 10;
+    static constexpr const char* kRuleset = "1";
 
     void reset_stage();
 
@@ -269,13 +290,20 @@ public:
     bool owns_tyre(TyreKind kind) const { return (owned_tyres_ & (1u << static_cast<unsigned>(kind))) != 0; }
     bool owns_engine_upgrade() const { return owns_engine_upgrade_; }
     const Placement& get_placement() const { return placement_; }
+    uint64_t get_report_ticket() const { return report_ticket_; }
+    int get_completed_stages() const { return completed_stages_; }
+    int get_retries_left() const { return retries_left_; }
+    bool is_dnf() const { return dnf_; }
+    int64_t get_run_score() const { return rally_score(completed_stages_, bank_); }
+    bool reports_online() const { return report_online_ && !practice_ && !custom_time_limit_; }
     const std::vector<LeaderboardRow>& get_leaderboard_rows() const { return leaderboard_.get_rows(); }
 
     real_t get_time_limit() const { return time_limit_; }
     real_t get_time_remaining() const { return time_remaining_; }
     real_t get_time_to_spare() const { return time_to_spare_; }
     real_t get_progress() const;
-    bool has_crossed_checkpoint() const { return crossed_checkpoint_; }
+    int get_checkpoints_crossed() const { return checkpoints_crossed_; }
+    real_t get_checkpoint_bonus() const { return checkpoint_bonus_; }
 
     std::string hud_text() const override;
     std::string summary_text() const override;
@@ -288,6 +316,8 @@ protected:
 private:
     void start_run();
     void finish_stage(RallyCourse& course, Match* match);
+    void time_up(Match* match);
+    void record_run();
     void process_service_park(const Input& input, bool tapped);
     void select_shop_item(int item);
     void sync_par_time();
@@ -299,13 +329,19 @@ private:
     unsigned owned_tyres_ = 1u;  // Street is always available.
     bool owns_engine_upgrade_ = false;
     int shop_selection_ = 0;
-    LeaderboardStore leaderboard_{"time_to_spare", ScoreOrder::HigherIsBetter, kLeaderboardSize};
+    int retries_ = 3;
+    int retries_left_ = 3;
+    bool dnf_ = false;
+    LeaderboardStore leaderboard_{"time_to_spare-2", ScoreOrder::HigherIsBetter, kLeaderboardSize};
     Placement placement_;
+    uint64_t report_ticket_ = 0;
+    bool report_online_ = false;
     bool custom_time_limit_ = false;
     real_t time_limit_ = 18.0f;
     real_t time_remaining_ = 18.0f;
     real_t time_to_spare_ = 0.0f;
-    bool crossed_checkpoint_ = false;
+    real_t checkpoint_bonus_ = 2.0f;
+    int checkpoints_crossed_ = 0;
     double ended_time_ = 0;
     bool pointer_was_down_ = true;
 };

@@ -320,8 +320,17 @@ handheld (its launcher passes `--save-dir`), `~/.local/share/PocketLab`
 elsewhere, or `--save-dir DIR`. That file is the whole guest identity:
 anyone holding it can play as that player, and deleting it (or `SIGN OUT`)
 loses the guest for good. Only Windows builds can reach the service so far;
-other builds still read a copied sign-in. Games read whether a player is
-signed in, so scoreboards can differ; see [docs/ONLINE.md](docs/ONLINE.md).
+other builds still read a copied sign-in.
+
+If you finish Time to Spare signed in, or run out of retries (a DNF),
+Pocket Lab also queues the score for the public online board. The
+local Top 10 still works if you're offline, and the results screen shows
+whether the online score is queued or posted. The service keeps your best
+score and can publish your guest display name, opaque player ID, score and
+finish date. A signed-in Windows finish posted to the development
+board end to end on 2026-12-12. DNFs post the same way but have been tested
+only against the local service.
+See [docs/ONLINE.md](docs/ONLINE.md).
 
 To sign in the handheld, sign in on Windows, choose `PREPARE HANDHELD`,
 then run `scripts/pl copy-login` (with the handheld's share reachable, as
@@ -369,6 +378,7 @@ the author. [AI-ASSISTANCE.md](AI-ASSISTANCE.md) lists the tools and
 models used.
 
 Media here is **code-rendered**: sprites, sound effects and music come
-from video-toolkit (see the READMEs in `assets/sprites/`, `assets/sfx/`
+from video-toolkit under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
+(credit `bzdrone`; see the READMEs in `assets/sprites/`, `assets/sfx/`
 and `assets/music/`), and the game draws everything else itself. Nothing
 is model-generated.

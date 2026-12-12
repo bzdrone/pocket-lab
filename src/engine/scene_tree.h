@@ -15,6 +15,7 @@ namespace pocket {
 
 class NodeRegistry;
 class SaveData;
+class ScoreReporter;
 struct SceneError;
 
 // Owns the root node and runs the main loop's two clocks, as in Godot:
@@ -97,11 +98,12 @@ public:
     std::string res_root = ".";
     const NodeRegistry* registry = nullptr;
     // The installation's online account, shared by every game; null when
-    // the entry point has none (headless runs and tests). Games only read
-    // it; see docs/ONLINE.md.
+    // the entry point has none (headless runs and tests). See docs/ONLINE.md.
     OnlineAccount* online = nullptr;
     // Optional local save and calendar services. Headless runs leave this null.
     SaveData* saves = nullptr;
+    // Games enqueue qualifying online results here, never on the account itself.
+    ScoreReporter* score_reports = nullptr;
 
     // "res://x" -> res_root + "/x"; other paths are returned as they are.
     std::string resolve_path(std::string_view path) const;

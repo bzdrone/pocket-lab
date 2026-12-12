@@ -59,9 +59,8 @@ separated into five orthogonal concerns:
 - **LB2 — Stable board IDs and game-owned submission eligibility.** Each board
   has a stable string key (for example, `time_to_spare` or `townsweep`). The
   game decides when a run begins, when it completes, and whether the attempt
-  qualifies. In Time to Spare, only beating Stage 8 submits a run score;
-  quitting mid-run, restarting after Stage 1, or losing to `TIME UP` does not
-  record a completed leaderboard entry.
+  qualifies. In Time to Spare, beating Stage 8 or running out of retries (a
+  DNF) submits a run score; quitting mid-run does not record an entry.
 - **LB3 — Automatic run identity without initial entry.** Never require a
   virtual keyboard or arcade three-letter initial picker to save a score. Record
   the canonical local date (`YYYY-MM-DD`) and the 1-based per-day run sequence
@@ -152,9 +151,16 @@ separated into five orthogonal concerns:
 - **Score metric:** net remaining banked extra time after buying gear and
   upgrades (tyres / Service Park purchases), creating a direct risk/reward
   trade-off between spending time on better equipment and keeping banked time.
-- **Eligibility & daily run count:** full playthroughs only — only beating
-  Stage 8 finishes the game, submits a score, and increments that day's run
-  count (`10 Dec #1`, `#2`, …); incomplete or timed-out runs do not report.
+- **Eligibility & daily run count:** beating Stage 8 finishes the game;
+  `TIME UP` with no retries left (a run starts with 3) is a DNF. Both submit a
+  score and increment that day's run count (`10 Dec #1`, `#2`, …); abandoned
+  runs do not report. (Changed 2026-12-12 from finishes only, with unlimited
+  retries.)
+- **DNF ranking (2026-12-12):** every finish ranks above every DNF; DNFs rank
+  by stage reached, then bank. The score is one integer: stages cleared ×
+  100,000 plus the bank in deciseconds (capped at 36,000), so the online board
+  ranks it without a new field. It stays ruleset 1, the work-in-progress
+  ruleset, until that is released.
 - **Entry point:** shown on the Stage 8 victory screen only for now (no
   separate menu or pause leaderboard viewer yet).
 - **Storage scope:** local persistence first (Top 10, compact day + month +
@@ -172,15 +178,11 @@ separated into five orthogonal concerns:
   handheld file backend expects one writer per save directory.
 - The rally owns eligibility, integer decisecond bank accounting, formatting,
   and when to show the modal. It loads and attempts to save the board only
-  when Stage 8 is cleared in a full run. A write failure is shown on the
+  when a full run finishes Stage 8 or ends as a DNF. A write failure is shown on the
   results screen; it does not spoil the run.
-
-## Open / next discussion
-
-- **Online services (game services client integration):** online services are
-  owned by a separate game services backend, and
-  **Pocket Lab will act as a client**. Server hosting, accounts/auth, and
-  remote storage live in the backend, while Pocket Lab stays local-first
-  with network transport behind the `Platform` interface. Revisit the client
-  contract later (endpoint shape, offline queue and sync for the handheld,
-  device/player identity, and optional deterministic replay verification).
+- Signed-in finishes and DNFs also enter a separate outbox for the public
+  online board. That service keeps the player's best result for the ruleset; it does
+  not replace or sync the local Top 10. Posting is verified against the local
+  service, and end to end for a finish against the development deployment
+  (2026-12-12). For deployment status and open questions such as handheld
+  transport and replay verification, see [ONLINE.md](ONLINE.md).

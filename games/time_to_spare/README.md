@@ -12,30 +12,50 @@ code.
 
 ## The rally (Slices 1–2)
 
-Start on Street tyres and drive eight stages in order across two rounds. Cross the
-checkpoint and finish before the clock hits zero. Each clear deposits its
-remaining time, rounded to a tenth of a second, in the **Time Bank**. Between stages
+Start on Street tyres and drive eight stages in order across two rounds. Cross
+every checkpoint in order and finish before the clock hits zero. Each checkpoint
+adds 2.0 s to the clock. They sit about 1,500 units apart, so each Round 1
+sprint has one and each long Round 2 stage has five or six. Each clear deposits
+its remaining time, rounded to a tenth of a second, in the **Time Bank**. Between stages
 the **Service Park** lets you buy and fit tyres (Gravel 4.0 s, Mud 5.0 s, Spiked
 6.0 s) or fit an engine upgrade (10.0 s, +15% forward acceleration). Bought
 gear stays owned for the run. Select the fitted engine upgrade in Service Park
 to remove it (no refund); select it again to refit it for free. Refitting owned
 tyres is free too. You can always continue without buying anything.
 
-On `TIME UP`, retry the current stage with your existing bank and equipment.
-Retries don't earn extra deposits or create records. Back to the lab menu
-(or quit when launched directly) abandons the run. Clear Stage 8 to see the
-local **Top 10** ranked by the time you have left **after** purchases. Equal
-scores favour the earlier finish. A completed run consumes the next daily run
-number even below the Top 10; the results always show your placement. There
+A run starts with **3 retries**. On `TIME UP`, a retry restarts the current
+stage with your existing bank and equipment; restarting mid-stage spends one
+too. `TIME UP` with no retries left ends the run as a **DNF**, which records
+and reports a score like a finish. Back to the lab menu (or quit when launched
+directly) abandons the run without a record. The results screen shows the
+local **Top 10**: finishes rank first, by the time you have left **after**
+purchases, then DNFs by the stage reached and then the bank (shown as
+`DNF S5  +12.3S`). Equal scores favour the earlier run. A recorded run
+(finish or DNF) consumes the next daily run number even below the Top 10; the
+results always show your placement. There
 are no initials or sign-in: records are labelled like `10 DEC #3`, or `RUN #3`
-if the clock is unavailable or reports a date before 2020. Incomplete runs do
+if the clock is unavailable or reports a date before 2020. Abandoned runs do
 not write records.
 
-The file is `time_to_spare` in Pocket Lab's user save directory (or
-`--save-dir DIR`; the handheld launcher supplies its own save directory).
+The score is one integer, ruleset 1 on the public board: stages cleared × 100,000
+plus the bank in deciseconds (capped at an hour, 36,000), so a finish ranges
+800,000–836,000. The file is `time_to_spare-2` in Pocket Lab's user save
+directory (or `--save-dir DIR`; the handheld launcher supplies its own save
+directory). An older `time_to_spare` file holds records from before DNFs and is
+no longer read.
 Do not run two writers against the same save directory simultaneously.
-Headless runs keep any completed result in memory only. See
-[local leaderboard requirements](../../docs/LEADERBOARDS.md) for the storage contract.
+Headless runs keep any completed result in memory only. A signed-in finish or
+DNF also queues that score for the public online leaderboard; the results
+screen shows its posting status and your online best if accepted. Runs while
+signed out are never uploaded later. Ruleset 1 is the game's work-in-progress
+ruleset and changes in place until released. A signed-in Windows finish posted
+to the game's development online board on 2026-12-12; DNFs are tested only locally.
+The `RallyStage` settings `retries` and `checkpoint_bonus`, and the
+`RallyCourse` setting `checkpoint_spacing`, are part of the ruleset. When
+modifying the stock course or these settings, set `report_online = false` to
+keep those scores out of the public ruleset. See
+[local leaderboard requirements](../../docs/LEADERBOARDS.md) and
+[online submission](../../docs/ONLINE.md#time-to-spare-submission).
 
 The stage routes are defined by the `time_to_spare.scene` course:
 
@@ -72,8 +92,9 @@ pl run time_to_spare
 ./build/windows-native/pocket_lab.exe --headless --scene time_to_spare --frames 60
 ```
 
-CTest covers course geometry and handling, a complete eight-stage run with
-purchases and retry, completion-only submission, and leaderboard persistence,
+CTest covers course geometry, checkpoint spacing and boosts, handling, a
+complete eight-stage run with purchases and retries, a DNF after the retries
+run out, submission of finishes and DNFs only, and leaderboard persistence,
 ranking, and recovery from bad saves.
 
 ## Controls
@@ -99,8 +120,9 @@ clears never bank time or submit records.
   `Verge`, `HardBank`), localized surface patch overrides, 4×4 `(material, tyre)`
   handling matrix, surface-derived tracks/spray, and 8 playable stages across
   2 rounds.
-- **Slice 2 (built):** Stage 1 → 8 progression, Time Bank, Service Park, retries,
-  and the local Top 10 on the Stage 8 results screen.
+- **Slice 2 (built):** Stage 1 → 8 progression, Time Bank, Service Park,
+  checkpoint time boosts, limited retries with DNF results, and the local
+  Top 10 on the results screen.
 - **Slice 3:** Race pacing (`3 - 2 - 1 - GO!`, upcoming-corner pace notes) and
   rally audio exported from `video-toolkit/lib/time-to-spare/audio.ts`.
 - **Slice 4:** Title screen, economy/timer balance pass, and `handheld-arm64`

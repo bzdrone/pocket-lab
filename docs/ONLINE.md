@@ -4,9 +4,12 @@
 sign-in on the Windows build (ON1–ON4, ON7, ON9), on the `ONLINE` screen,
 tested end to end against the game services backend's development deployment, and
 handheld sign-in prepared on Windows and moved with `scripts/pl copy-login`
-(ON8, option A below), tested on the RG34XXSP. Proposed: the score outbox
-and scoreboard variants (ON5, ON6), and a separate handheld token (option
-B). See the [PLE domain analysis](PLE-DOMAIN.md) for framing and terms,
+(ON8, option A below), tested on the RG34XXSP. Time to Spare uses the
+score outbox and local/online results status (ON5, ON6), tested against the
+backend running locally and, for a finish, end to end against its
+development deployment (2026-12-12). Online
+board browsing and a separate handheld token are still proposed. See the
+[PLE domain analysis](PLE-DOMAIN.md) for framing and terms,
 [leaderboards](LEADERBOARDS.md) for local run records, and
 [design principles](DESIGN-PRINCIPLES.md) for reviewing boundaries.
 
@@ -41,7 +44,7 @@ concerns, each changing for different reasons:
 
 | Game or device | What it needs online | Requirement it motivates |
 |---|---|---|
-| **Time to Spare** (Stage 8 victory screen, local Top 10 planned) | Post finished runs to an online board when signed in; show the local board either way. | Optional login (ON1); scoreboard variants (ON6); local-first records with an outbox (ON5). |
+| **Time to Spare** (Stage 8 results, local Top 10) | Post finished runs to an online board when signed in; show the local board either way. | Optional login (ON1); scoreboard variants (ON6); local-first records with an outbox (ON5). |
 | **Town Sweep** | Same as Time to Spare, later. | One account shared by every game (ON2). |
 | **Handheld (RG34XXSP, Knulli)** | No browser, no keyboard, slow CPU, often no network; no HTTPS transport in the build yet. | Sign in on Windows and move the credential (ON8); offline as a normal state (ON3, ON5). |
 | **Windows build** | Has a network and a keyboard; HTTPS through libcurl. | Where sign-in happens first. |
@@ -76,8 +79,8 @@ concerns, each changing for different reasons:
   - **Signed out:** the local board, plus one quiet line saying scores can
     be posted after signing in on the Online screen.
   - **Signed in:** the local board, the run's online state (posted, waiting
-    to post, or not possible on this device), and later the online rank or
-    top entries.
+    to post, or not possible on this device), and the server's best score
+    and top-100 rank if available. Browsing the full online board is separate.
   - Presentation reads the account and the outbox; it never changes them.
 - **ON7 — A credential is bound to one service.** The development
   deployment and any later one are different services. A credential is
@@ -88,6 +91,42 @@ concerns, each changing for different reasons:
 - **ON9 — Tests never touch the network or the real save directory.**
   Unit tests use a fake transport, a temporary directory and a fixed
   difficulty. Headless runs leave the account signed out.
+
+## Time to Spare submission
+
+Only a full run that clears Stage 8 or ends as a DNF (`TIME UP` with no
+retries left) while signed in joins the outbox. No backfill after signing
+in; no practice or abandoned run is submitted. The shipped scene opts in; a
+custom par override disables posting. A run posts to `POST /v1/results` as
+board `time-to-spare`, ruleset `1`, with one integer score: stages cleared
+× 100,000 plus the net bank in deciseconds, capped at 36,000. Finishes
+score 800,000–836,000 and DNFs less, so the service ranks every finish
+above every DNF without knowing what a DNF is. Ruleset 1 is the game's
+work-in-progress ruleset: until it is released, rule changes such as the
+checkpoint time boosts and the 3-retry limit change it in place rather than
+starting ruleset 2. The backend raised ruleset 1's bounds to
+0–836,000 for this, deployed to development on 2026-12-12.
+
+- An atomic file in the save directory keeps up to 128 pending results
+  for the exact service and player (its name is derived from both).
+  The file contains result data, not credentials; it is not used with
+  another account or deployment. Local scores remain a separate file.
+- A finish time is recorded in the device's local offset if its clock
+  is set. The server can publish the **date**, not the time, alongside
+  the guest display name, opaque ID and best score.
+- The background worker reuses an in-memory access token, refreshing
+  and retrying once if posting gets a 401. Temporary failures leave the
+  result queued; retries while the game runs back off from 30 seconds
+  to five minutes. The next launch can resume. A definitive rejection
+  (for example, an invalid score or closed board) stops retrying; the
+  local record remains.
+- Headless and screenshot runs do not post or drain the outbox. The
+  handheld has no HTTPS transport yet: it queues signed-in finishes
+  locally, and `pl copy-login` moves only credentials, not scores.
+
+The response reports whether the run improved the player's best, the best
+score, and its rank if in the public top 100. The results screen shows this
+beside the independent local Top 10. The game does not fetch the online list.
 
 ## Handheld sign-in
 
@@ -146,16 +185,15 @@ file proves too awkward.
   - an `HttpTransport` interface: one blocking request and its response,
     called off the game thread;
   - the game services client: challenge, proof of work, create player,
-    refresh, read profile;
+    refresh, read profile, and post results;
   - the `OnlineAccount`, held by the scene tree beside the registry, so
     any node can ask whether a player is signed in;
-  - the credential file;
+  - the credential file and result outbox (`ScoreReporter`);
   - the save directory, chosen by the entry point and overridable for
     tests.
 - **Platform:** the transport implementation. libcurl on Windows, with
   Windows' own TLS (Schannel); none on the handheld yet.
-- **Kit (later):** the score outbox and the online board view, once a game
-  posts scores.
+- **Kit (later):** online board browsing once a game needs the full list.
 - **Game:** decides which runs qualify, formats scores, and chooses which
   scoreboard variant to show.
 
@@ -173,11 +211,13 @@ file proves too awkward.
    C++ client verifies with the service's own Go code.
 5. **End to end:** the Windows build signs in against the development
    deployment, restarts, and refreshes from the saved credential.
+6. **Hosted results, 2026-12-12:** two signed-in Windows finishes posted to
+   the development deployment. The public board showed the better one,
+   801,331, at rank 1, and the outbox emptied. A DNF uses the same path but
+   was tested only against the local service.
 
 ## Open questions
 
-- Are runs finished while signed out posted after a later sign-in? The
-  proposal is no: signing in is consent from then on.
 - When does the handheld get a transport, and which: libcurl with a TLS
   library such as mbedTLS, or one the firmware already ships?
 - Should the Online screen offer renaming? It needs text entry, which the

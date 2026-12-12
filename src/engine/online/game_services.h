@@ -10,7 +10,8 @@
 
 namespace pocket {
 
-// Client for the game services backend's guest login API. Each call is one blocking request, made
+// Client for the game services backend's login and result APIs (see the service's first
+// slices). Each call is one blocking request, made
 // through the transport; call them off the game thread.
 
 // Why a call failed, in a form the Online screen can show.
@@ -38,6 +39,23 @@ struct Profile {
     std::string display_name;
 };
 
+struct RankedRun {
+    std::string board;
+    std::string ruleset;
+    int64_t score = 0;
+    std::string finished_at;  // RFC 3339, or empty for unknown
+};
+
+struct OnlineBest {
+    bool improved = false;
+    int64_t score = 0;
+    int rank = 0;  // 0 if the best is outside the public top 100
+};
+
+// Shared by the outbox file and the request; do not serialize credentials.
+std::string encode_ranked_run(const RankedRun& run);
+bool decode_ranked_run(const JsonValue& value, RankedRun& run);
+
 // Proof of work: SHA-256(challenge || nonce as 8 big-endian bytes) must
 // start with at least `difficulty` zero bits.
 bool has_enough_work(std::string_view challenge, uint64_t nonce, int difficulty);
@@ -59,6 +77,7 @@ public:
     ServiceResult create_player(const std::string& challenge, uint64_t nonce, NewPlayer* out);
     ServiceResult create_session(const std::string& refresh_token, std::string* access_token);
     ServiceResult get_me(const std::string& access_token, Profile* out);
+    ServiceResult post_result(const std::string& access_token, const RankedRun& run, OnlineBest* out);
 
 private:
     ServiceResult call(const char* method, const char* path, const std::string& body,

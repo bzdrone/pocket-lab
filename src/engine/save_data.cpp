@@ -1,6 +1,8 @@
 #include "engine/save_data.h"
 
+#include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <ctime>
 #include <filesystem>
 #include <fstream>
@@ -12,6 +14,15 @@ namespace {
 bool is_save_name(std::string_view name) {
     return !name.empty() && name.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789_-") ==
                                 std::string_view::npos;
+}
+
+bool get_local_time(std::time_t now, std::tm& date) {
+    if (now == static_cast<std::time_t>(-1)) return false;
+#ifdef _WIN32
+    return localtime_s(&date, &now) == 0;
+#else
+    return localtime_r(&now, &date) != nullptr;
+#endif
 }
 
 }  // namespace
@@ -54,16 +65,29 @@ bool FileSaveData::write_text(std::string_view name, std::string_view text) {
 }
 
 std::string FileSaveData::get_local_date() const {
-    const std::time_t now = std::time(nullptr);
-    if (now == static_cast<std::time_t>(-1)) return {};
     std::tm date{};
-#ifdef _WIN32
-    if (localtime_s(&date, &now) != 0) return {};
-#else
-    if (!localtime_r(&now, &date)) return {};
-#endif
+    if (!get_local_time(std::time(nullptr), date)) return {};
     char text[16];
     return std::strftime(text, sizeof text, "%Y-%m-%d", &date) ? text : std::string{};
+}
+
+std::string FileSaveData::get_local_timestamp() const {
+    const std::time_t now = std::time(nullptr);
+    std::tm date{};
+    if (!get_local_time(now, date) || date.tm_year < 120 || date.tm_year > 8099) return {};
+
+    using namespace std::chrono;
+    const sys_days day = year(date.tm_year + 1900) / (date.tm_mon + 1) / date.tm_mday;
+    const auto local_as_utc = day + hours(date.tm_hour) + minutes(date.tm_min) + seconds(date.tm_sec);
+    const auto offset = duration_cast<minutes>(local_as_utc - sys_seconds(seconds(now))).count();
+    if (offset < -1439 || offset > 1439) return {};
+    char time[24];
+    if (!std::strftime(time, sizeof time, "%Y-%m-%dT%H:%M:%S", &date)) return {};
+    char zone[8];
+    const int magnitude = std::abs(static_cast<int>(offset));
+    std::snprintf(zone, sizeof zone, "%c%02d:%02d", offset < 0 ? '-' : '+',
+                  magnitude / 60, magnitude % 60);
+    return std::string(time) + zone;
 }
 
 }  // namespace pocket

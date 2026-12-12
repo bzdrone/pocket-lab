@@ -26,6 +26,7 @@
 
 #include "engine/node2d.h"
 #include "engine/online/online_account.h"
+#include "engine/online/score_reporter.h"
 #include "engine/platform_headless.h"
 #include "engine/save_data.h"
 #include "engine/scene_file.h"
@@ -184,6 +185,8 @@ int main(int argc, char** argv) {
     register_game_types(registry);
     if (!headless && save_dir.empty()) save_dir = default_save_dir();
     FileSaveData saves(save_dir);
+    std::unique_ptr<HttpTransport> transport;
+    std::unique_ptr<OnlineAccount> account;
     SceneTree tree;
     if (!headless) tree.saves = &saves;
     tree.registry = &registry;
@@ -206,14 +209,14 @@ int main(int argc, char** argv) {
 
     // The installation's online account. Signed out, it sends nothing; a
     // build without a transport still reads a sign-in copied to it.
-    std::unique_ptr<HttpTransport> transport;
 #if POCKET_WITH_CURL
     auto curl = std::make_unique<CurlTransport>();
     if (curl->is_ready()) transport = std::move(curl);
 #endif
-    OnlineAccount account(transport.get(), save_dir + "/online-credential");
-    account.load();
-    tree.online = &account;
+    account = std::make_unique<OnlineAccount>(transport.get(), save_dir + "/online-credential");
+    account->load();
+    tree.online = account.get();
+    if (screenshot.empty()) tree.score_reports = tree.get_root()->add_child<ScoreReporter>(*account, saves);
 
 #if POCKET_WITH_SDL3 || POCKET_WITH_SDL2
 #if POCKET_WITH_SDL3

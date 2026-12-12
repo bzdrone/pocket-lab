@@ -125,16 +125,18 @@ protected:
             }
             y += 30;
             if (state == OnlineAccount::State::SignedOut) {
-                canvas.draw_text({kLeft + 16, y}, "SIGN IN TO POST SCORES ONLINE. NO NAME OR EMAIL NEEDED:", kMuted, 1);
+                canvas.draw_text({kLeft + 16, y}, "SIGN IN TO POST FINISHES TO THE PUBLIC LEADERBOARD.", kMuted, 1);
                 canvas.draw_text({kLeft + 16, y + 14}, "YOU GET A GUEST PLAYER WITH A GENERATED NAME.", kMuted, 1);
             } else {
-                canvas.draw_text({kLeft + 16, y}, "SCORES FROM THIS DEVICE CAN BE POSTED AS THIS PLAYER.", kMuted, 1);
+                canvas.draw_text({kLeft + 16, y}, "COMPLETED RUNS CAN POST TO THE PUBLIC LEADERBOARD.", kMuted, 1);
                 canvas.draw_text({kLeft + 16, y + 14}, "SIGNING OUT LOSES THIS GUEST FOR GOOD.", kMuted, 1);
             }
             y += 36;
             canvas.draw_text({kLeft + 16, y}, "SERVICE: " + upper(service_name), kMuted, 1);
             if (!account->has_transport()) {
                 canvas.draw_text({kLeft + 16, y + 14}, "THIS BUILD CANNOT REACH THE SERVICE YET.", kWarn, 1);
+            } else if (account->is_posting_result()) {
+                canvas.draw_text({kLeft + 16, y + 14}, "POSTING SCORE...", kAccent, 1);
             } else {
                 const std::string status = account->get_status_message();
                 if (!status.empty()) {
@@ -167,7 +169,7 @@ private:
     enum class Action { SignIn, Check, PrepareHandheld, SignOut, Back };
 
     std::vector<Action> get_actions(const OnlineAccount* account) const {
-        if (!account || !account->has_transport()) return {Action::Back};
+        if (!account || !account->has_transport() || account->is_posting_result()) return {Action::Back};
         switch (account->get_state()) {
             case OnlineAccount::State::SignedOut: return {Action::SignIn, Action::Back};
             case OnlineAccount::State::SignedIn:

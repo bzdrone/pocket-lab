@@ -2,22 +2,34 @@
 
 #include <atomic>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 
 #include "engine/online/credential.h"
-#include "engine/online/http.h"
+#include "engine/online/game_services.h"
 
 namespace pocket {
 
 // The installation's one account, shared by every game (docs/ONLINE.md).
-// Games only read it: is_signed_in() and get_display_name(). The Online
-// screen signs in and out. Requests run on a worker thread, so no call
-// here blocks a frame; the getters are safe to call every frame.
+// The Online screen signs in and out; authenticated features can use the
+// account without seeing its tokens. Requests share one worker and never
+// block a frame; the getters are safe to call every frame.
 //
 // Signed out, it makes no requests at all (ON1). Loading a saved
 // credential makes none either: "signed in" means a credential is saved,
 // whether or not the service is reachable right now.
+struct OnlineIdentity {
+    std::string service_url;
+    std::string player_id;
+    bool operator==(const OnlineIdentity&) const = default;
+};
+
+struct ResultPostReply {
+    ServiceResult result;
+    OnlineBest best;
+};
+
 class OnlineAccount {
 public:
     enum class State {
@@ -40,6 +52,8 @@ public:
     bool is_signed_in() const { return get_state() == State::SignedIn; }
     bool is_busy() const { return get_state() == State::Working; }
     bool has_transport() const { return transport_ != nullptr; }
+    std::optional<OnlineIdentity> get_identity() const;
+    bool is_posting_result() const;
     std::string get_display_name() const;
     // The service the saved credential belongs to, or "".
     std::string get_service_url() const;
@@ -65,6 +79,11 @@ public:
     // handheld/online-credential beside the saved sign-in.
     const std::string& get_handheld_path() const { return handheld_path_; }
 
+    // The result reporter is the sole caller; at most one post is in flight.
+    // Refuses if the active account is not the one that finished the run.
+    bool start_result_post(const OnlineIdentity& owner, const RankedRun& run);
+    std::optional<ResultPostReply> take_result_post_reply();
+
     // Waits for any request in progress (tests).
     void wait();
 
@@ -72,6 +91,7 @@ private:
     void start(void (OnlineAccount::*job)(std::string), std::string arg);
     void run_sign_in(std::string service_url);
     void run_check(std::string unused);
+    void run_result_post(Credential credential, std::string access_token, RankedRun run);
     void finish(State state, const std::string& message);
 
     HttpTransport* transport_;
@@ -81,7 +101,10 @@ private:
     mutable std::mutex mutex_;
     State state_ = State::SignedOut;
     Credential credential_;
+    std::string access_token_;  // never saved or exposed to games
     std::string status_;
+    bool posting_result_ = false;
+    std::optional<ResultPostReply> result_post_reply_;
 
     std::thread worker_;
     std::atomic<bool> cancel_{false};
