@@ -1,25 +1,22 @@
 # Pocket Lab
 
-A small 2D game, and a place to experiment with it, built to run on two
-small machines: an Anbernic RG34XXSP handheld and a Chromebook.
+A home for small 2D games and experiments in how to build and debug them.
 
-Networking experiments are part of it but not the centre: the game is
-meant to be fun and good-looking on its own, with the netcode and its
-debugging tools growing alongside.
+## What drives Pocket Lab
 
-## Goals
+Pocket Lab is a place to make small games worth playing and see where the
+work leads.
 
-- **Runs on both devices.** On the handheld with its buttons, and on the
-  Chromebook with graphics and, ideally, touch and pen.
-- **A polished 2D look.** Drawn at 720×480, the handheld's native
-  resolution, with smooth code-rendered art; with enough effort,
-  Metal Slug-level polish in its own style.
-- **Networking and debugging experiments**, drawn from the netcode
-  writing project: client-server prediction and resimulation, smoothing,
-  remote players, a simulated link (latency, jitter, loss), trace files,
-  deterministic playback and debug overlays.
-- **Small enough for the Chromebook.** A light toolchain, at about the level of
-  complexity of a small hobby game.
+**Pocket** is about keeping the work portable and manageable. A Chromebook
+and a handheld make it possible to develop and play away from the desk.
+Keeping the games and tools small also makes them easier to understand and
+change, so trying an idea doesn’t have to become a project of its own.
+
+**Lab** is about exploring ideas in games that are worth making in their own
+right. A small game can be a place to try a multiplayer idea, build a
+debugging tool, or find a concrete way to explain a software design problem.
+It’s also a way to see what making and releasing games on a small scale
+might grow into.
 
 ## Product line
 
