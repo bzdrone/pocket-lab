@@ -14,21 +14,31 @@ media, which is labeled where it appears (see below).
 
 ### Writing and code
 
-| Tool | Provider | Models |
-|---|---|---|
-| [Claude Code](https://claude.com/claude-code) | Anthropic | Claude Opus, Claude Sonnet |
-| Codex | OpenAI | GPT Sol, GPT Terra |
-| Gemini | Google | Gemini 4 Neon |
-| [pi](https://github.com/earendil-works/pi) (coding agent) | [OpenRouter](https://openrouter.ai) | GPT Terra |
+Agents (the tools that do the work):
+
+- [Claude Code](https://claude.com/claude-code)
+- Codex
+- [GitHub Copilot](https://github.com/features/copilot)
+- Gemini
+- Antigravity
+- [pi](https://github.com/earendil-works/pi) (coding agent)
+
+Models (the agents use them through several services):
+
+| Models | Maker |
+|---|---|
+| Claude Opus, Claude Sonnet | Anthropic |
+| GPT Sol, GPT Terra | OpenAI |
+| Gemini 4 Neon | Google |
 
 A lower-cost model (GPT Terra) is used when other usage limits are
 reached.
 
 ### Generated media
 
-| Tool | Provider | Models | Output |
+| Tool | Models | Maker | Output |
 |---|---|---|---|
-| MiniMax | MiniMax | Hailuo | Video |
+| MiniMax | Hailuo | MiniMax | Video |
 
 Every model used to create content is listed above, including models no
 longer in use; the lists are updated when a new one is used.
@@ -63,4 +73,4 @@ account), review what they do, and do not give them credentials you are not
 willing to lose. The author accepts no liability for any use of AI tools
 with this project; see the license for the full warranty disclaimer.
 
-_Last updated: 2026-12-06_
+_Last updated: 2026-12-09_

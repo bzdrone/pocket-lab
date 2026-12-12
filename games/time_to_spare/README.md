@@ -5,7 +5,7 @@ different surface; finishing with time to spare earns banked seconds to spend on
 tyres for later stages.
 
 The visual and design reference is the code-rendered
-[Time to Spare previs](../../../video-toolkit/videos/2026-12-09-time-to-spare/README.md).
+[Time to Spare previs](https://github.com/bzdrone/video-toolkit/blob/main/videos/2026-12-09-time-to-spare/README.md).
 The pre-rotated rally car sprite sheet is exported from `video-toolkit`; the
 tracks, terrain materials, verges, scenery, tyre marks and spray are drawn in
 code.
@@ -49,7 +49,7 @@ DNF also queues that score for the public online leaderboard; the results
 screen shows its posting status and your online best if accepted. Runs while
 signed out are never uploaded later. Ruleset 1 is the game's work-in-progress
 ruleset and changes in place until released. A signed-in Windows finish posted
-to the game's development online board on 2026-12-12; DNFs are tested only locally.
+to the development board on 2026-12-12; DNFs are tested only locally.
 The `RallyStage` settings `retries` and `checkpoint_bonus`, and the
 `RallyCourse` setting `checkpoint_spacing`, are part of the ruleset. When
 modifying the stock course or these settings, set `report_online = false` to

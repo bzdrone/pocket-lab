@@ -10,8 +10,7 @@
 
 namespace pocket {
 
-// Client for the game services backend's login and result APIs (see the service's first
-// slices). Each call is one blocking request, made
+// Client for the game services backend's login and result APIs. Each call is one blocking request, made
 // through the transport; call them off the game thread.
 
 // Why a call failed, in a form the Online screen can show.

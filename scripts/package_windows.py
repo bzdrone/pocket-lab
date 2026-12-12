@@ -80,6 +80,7 @@ def collect(build, licenses, revision):
 
     deps = build / "_deps"
     license_files = {
+        "PocketLab-LICENSE.txt": ROOT / "LICENSE",
         "SDL3-LICENSE.txt": deps / "sdl3-src" / "LICENSE.txt",
         "curl-COPYING.txt": deps / "pocket_curl-src" / "COPYING",
         "MinGW-w64-runtime.txt": licenses / "crt" / "COPYING.MinGW-w64-runtime.txt",

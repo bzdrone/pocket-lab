@@ -5,10 +5,19 @@ Read README.md and PLAN.md first. Pocket Lab is a software product line
 terms, read docs/PLE-DOMAIN.md, the product line engineering (PLE)
 domain analysis. "Domain" here means the PLE domain, not a DDD model.
 
-This is a **private** project, registered only in the hub's private
-layer. Keep it that way unless the user explicitly asks to make it
-public; before anything is published, run
-the publication review.
+## Public and private
+
+The repository is private for now and is being prepared for public
+release. Private notes live in the git-ignored `local/` folder; if
+`local/AGENTS.md` exists, read it and follow it.
+
+- Write tracked files and commit messages so they could be published: no
+  personal details, machine names, machine-specific paths, credentials,
+  or references to private projects.
+- Never force-add files under `local/`; the ignore rule is a backup, not
+  the boundary.
+- Do not change the repository's visibility, publish a release, or push
+  without explicit approval.
 
 ## Rules
 

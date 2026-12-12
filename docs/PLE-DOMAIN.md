@@ -102,8 +102,7 @@ handheld, Chromebook and web:
   domain family.
 - **Roguelike-style dungeon games:** an adventurer explores a dungeon,
   encounters monsters, and acquires and uses items over a run. Rogue 5.4
-  is the behavioural reference.
-  A Pocket Lab adaptation would use the same real-time simulation as
+  is the behavioural reference. A Pocket Lab adaptation would use the same real-time simulation as
   the other games; it would port mechanics, not Rogue's turn scheduler.
   No such game is implemented here.
 - **Racing:** Time to Spare is a single-player rally against the clock,
@@ -114,8 +113,8 @@ handheld, Chromebook and web:
   stage rules, and progression remain game-owned until another consumer
   supports sharing them.
 
-**Out:** turn-based simulation, Leaf Leap (a platformer outside these
-families), and 3D games.
+**Out:** turn-based simulation, standalone platformers outside these
+families, and 3D games.
 
 ## Commonality and variability in the combat-oriented families
 

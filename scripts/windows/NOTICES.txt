@@ -3,8 +3,8 @@ Pocket Lab - credits and licenses
 
 Pocket Lab
 ----------
-Game code by bzdrone. This test build is shared privately and is not
-licensed for redistribution.
+Game code by bzdrone, under the MIT license.
+licenses\PocketLab-LICENSE.txt
 
 Art, music and sound effects
 ----------------------------

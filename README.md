@@ -98,8 +98,8 @@ make win-run SCENE=side RUN_ARGS="--frames 60 --headless"
 `git describe` (with `-dirty` for uncommitted changes). The zip holds the game,
 its three MinGW runtime DLLs, the scenes and assets, a player
 [README.txt](scripts/windows/README.txt), [NOTICES.txt](scripts/windows/NOTICES.txt)
-and the license texts for curl, SDL3 and the MinGW-w64 and GCC runtimes, which
-giving the build to others requires. It takes nothing else from the build
+and the license texts for Pocket Lab's code, curl, SDL3 and the MinGW-w64 and
+GCC runtimes, which giving the build to others requires. It takes nothing else from the build
 folder: no tests, saves or credentials. A rebuilt commit gives a zip with the
 same entries and timestamps. The packager is
 [scripts/package_windows.py](scripts/package_windows.py).
@@ -158,8 +158,10 @@ Both build targets use the default WSL distribution's ARM64 cross-compiler
 and write to `build/handheld-arm64/`. `make` must be installed in both
 MSYS2 and WSL. `retro-copy` recreates `build/port/` and copies it to the
 handheld's Samba Ports directory, overwriting matching files. It assumes
-the Windows path `//handheld/share/roms/ports`; override the host or
-directory with `make retro-copy RG_HOST=...` or `make retro-copy RG_PORTS=...`.
+the Windows path `//RG_HOST/share/roms/ports`, where `RG_HOST` is the
+handheld's network name from `PL_RG_HOST` in `local/pl.env`; override the
+host or directory with `make retro-copy RG_HOST=...` or
+`make retro-copy RG_PORTS=...`.
 It does not rebuild first. No SSH is needed.
 
 The handheld workflow cross-compiles to ARM64 Linux from WSL (Ubuntu) or
@@ -355,8 +357,8 @@ Pocket Lab also queues the score for the public online board. The
 local Top 10 still works if you're offline, and the results screen shows
 whether the online score is queued or posted. The service keeps your best
 score and can publish your guest display name, opaque player ID, score and
-finish date. A signed-in Windows finish posted to the development
-board end to end on 2026-12-12. DNFs post the same way but have been tested
+finish date. A signed-in Windows finish posted to the development board end
+to end on 2026-12-12. DNFs post the same way but have been tested
 only against the local service.
 See [docs/ONLINE.md](docs/ONLINE.md).
 
@@ -392,12 +394,18 @@ SDL chooses X11 on the Chromebook by default. To try Wayland:
 ## Status
 
 Early engine work. The game runs on a small engine of its own, written
-in C++ and inspired by Godot,
-on SDL3. It has a scene tree, signals, input, drawing in local
+in C++ and inspired by Godot, on SDL3. It has a scene tree, signals, input, drawing in local
 coordinates, cameras and screen-space layers, and a light physics layer
 that serves side-on and top-down games alike, with scenes loaded from
 text files. The lab has three test scenes and Time to Spare's eight-stage rally;
 no standalone game is finished yet. See [PLAN.md](PLAN.md).
+
+## License
+
+The code is under the [MIT license](LICENSE). The sprites, sound effects
+and music are under CC BY 4.0 (see below and the READMEs in `assets/`).
+Dependencies keep their own licenses; see the
+[dependency inventory](#dependency-inventory).
 
 ## AI assistance
 

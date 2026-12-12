@@ -1,6 +1,8 @@
 # MSYS2 delegates to WSL, where CMake and Ninja build the handheld port.
 .DEFAULT_GOAL := retro
-RG_HOST ?= handheld
+# The handheld's network name comes from PL_RG_HOST in local/pl.env.
+-include local/pl.env
+RG_HOST ?= $(PL_RG_HOST)
 RG_PORTS ?= //$(RG_HOST)/share/roms/ports
 WIN_PRESET ?= windows-native
 WIN_BUILD ?= build/$(WIN_PRESET)
@@ -19,6 +21,7 @@ retro-package-wsl:
 	bash scripts/package_port.sh
 
 retro-copy:
+	@test -n "$(RG_HOST)" || { echo "Set PL_RG_HOST in local/pl.env, or pass RG_HOST=..."; exit 1; }
 	@test -d "$(RG_PORTS)" || { echo "Samba Ports directory not found: $(RG_PORTS)"; exit 1; }
 	wsl.exe --cd "$(shell cygpath -w "$(CURDIR)")" -- make retro-package-wsl
 	cp -r build/port/PocketLab.sh build/port/pocketlab "$(RG_PORTS)/"

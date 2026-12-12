@@ -35,10 +35,10 @@ sources and checksums in [the asset notes](../assets/sprites/README.md).
 
 ## References that test particular boundaries
 
-Use shooter-genre research
-when reviewing the kit's match modes, objectives, teams, equipment, and
-player life cycle. That research keeps the source evidence and the candidate
-feature boundaries separate from Pocket Lab's design decisions.
+Use shooter-genre research when reviewing the kit's match modes,
+objectives, teams, equipment, and player life cycle. Keep the source
+evidence and the candidate feature boundaries separate from Pocket Lab's
+design decisions.
 
 | Reference project | What it contributes | What it does not imply |
 |---|---|---|

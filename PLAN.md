@@ -97,8 +97,8 @@ is; history belongs in Git.
   queues signed-in finishes and DNFs for `time-to-spare` ruleset `1`, and
   reports on Windows without blocking the game. Ruleset 1 is the game's
   work-in-progress ruleset, so it changes in place until it is released. The
-  backend has been asked for a standing WIP ruleset (ruleset `2` next) or
-  an explicit dev ruleset.
+  backend has been asked for a standing WIP ruleset (ruleset `2` next) or an
+  explicit dev ruleset.
   The development deployment accepts ruleset 1 scores up to 836,000, and a
   signed-in Windows finish posted there end to end on 2026-12-12.
 - **Optional online sign-in (decided 2026-12-11):** login is optional and
@@ -135,11 +135,11 @@ is; history belongs in Git.
   sync, browsing the online board, player/device identity changes, and replay
   verification are open. See [docs/ONLINE.md](docs/ONLINE.md#open-questions).
 - **Art:** code-rendered, hand-drawn, or mixed.
-- **Public or private:** currently private; the author intends to do what is
-  necessary to prepare Pocket Lab for public release (including so it can
-  serve as a companion lab for the multiplayer networking writing). Remains
-  private until the publication review is completed
-  and private references, local paths, and private game notes are removed or isolated.
+- **Public or private:** currently private; the author intends to prepare
+  Pocket Lab for public release, including as a companion lab for the
+  author's multiplayer networking writing. It stays private until the
+  publication review passes. Private notes stay in the ignored `local/`
+  folder.
   (`video-toolkit`'s license for rendered still sheets and exported sound
   packs is settled as CC BY 4.0 on 2026-12-12.)
 - **Product line short name** for the 2D game domain. Ideas so
@@ -194,13 +194,13 @@ headless implementation (fixed time step, scripted input).
 
 ## Games to explore
 
-From the game-style videos in video-toolkit's `videos/`. These are
+From the game-style videos in video-toolkit's
+[`videos/`](https://github.com/bzdrone/video-toolkit/tree/main/videos). These are
 directions, not commitments; each would be its own original game, not a
 copy of the video or of the game that inspired it.
 
 | Video | View | What it needs from the engine |
 |---|---|---|
-| Leaf Leap | Side-on platformer, following camera | Gravity and jumping, one-way roof platforms, a patrolling hazard, pickups, lives |
 | Battle victory (inspired by Rescue Raiders) | Side-scrolling battlefield, following camera | Ground units under gravity and a flying gunship without it, two bases, many units and projectiles, lane AI |
 | Town sweep (inspired by Crossfire) | Top-down, fixed camera | A tile grid of roads, vehicles following a road graph, waves, items |
 | Command Seat (inspired by Battlezone) | Top-down, following camera | Rotating vehicles and turrets, point-and-select orders (suits pen and touch), pathfinding, radar, fog of war, harvesting and building |
@@ -599,8 +599,8 @@ and player terms (see [which terms when](docs/PLE-DOMAIN.md#terms)).
 
 ## Road-graph navigation and steering (Slice 1, built 2026-12-08)
 
-Background research on graph representations, A\*, Dijkstra maps, flow
-field tiles, and steering behaviors is kept in separate research notes.
+The design draws on background research into graph representations, A\*,
+Dijkstra maps, flow field tiles, and steering behaviors.
 
 - **Kit (`src/features/navigation.*`):**
   - `NavGraph` interface (`get_node_count`, `get_node_position`,
@@ -658,8 +658,8 @@ field tiles, and steering behaviors is kept in separate research notes.
 
 ### Why we are doing these slices
 
-- **Two-way loop with the netcode writing:** The next multiplayer networking
-  article focuses on trace debugging and deterministic playback. Building
+- **Two-way loop with the netcode writing:** The author's next multiplayer
+  networking article focuses on trace debugging and deterministic playback. Building
   focused slices here tests practical claims against a real C++20 game
   loop so advice is earned in code rather than recalled from memory, and
   supplies clean distilled snippets and real trace excerpts.
