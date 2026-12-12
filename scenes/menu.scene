@@ -23,6 +23,11 @@ title = "INPUT TEST"
 subtitle = "GAMEPAD, PEN, TOUCH AND MOUSE READOUT"
 scene = "res://scenes/input.scene"
 
+[node name="Online" type="MenuEntry" parent="."]
+title = "ONLINE"
+subtitle = "OPTIONAL GUEST SIGN-IN FOR ONLINE SCORES"
+scene = "res://scenes/online.scene"
+
 [node name="Quit" type="MenuEntry" parent="."]
 title = "QUIT"
 subtitle = "EXIT POCKET LAB"

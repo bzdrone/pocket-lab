@@ -26,6 +26,8 @@ struct SceneError;
 //
 // advance(elapsed) runs as many physics ticks as the elapsed real time
 // covers (up to a cap), then one process frame.
+class OnlineAccount;
+
 class SceneTree {
 public:
     explicit SceneTree(int physics_ticks_per_second = 60);
@@ -93,6 +95,10 @@ public:
     // loading scenes.
     std::string res_root = ".";
     const NodeRegistry* registry = nullptr;
+    // The installation's online account, shared by every game; null when
+    // the entry point has none (headless runs and tests). Games only read
+    // it; see docs/ONLINE.md.
+    OnlineAccount* online = nullptr;
 
     // "res://x" -> res_root + "/x"; other paths are returned as they are.
     std::string resolve_path(std::string_view path) const;

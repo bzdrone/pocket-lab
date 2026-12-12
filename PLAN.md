@@ -82,6 +82,12 @@ is; history belongs in Git.
   from a launched game and quits from the menu (or when a scene is launched
   directly via `--scene NAME`). Revisit separate executables per game if
   games diverge in compile-time options.
+- **Optional online sign-in (decided 2026-12-11):** login is optional and
+  every game plays the same signed out; games read the one shared account
+  (`SceneTree::online`) so scoreboards can differ when signed in. Windows
+  signs in as a game services guest through libcurl (Schannel) on the
+  `ONLINE` screen; handheld sign-in is prepared on Windows and copied. See
+  [docs/ONLINE.md](docs/ONLINE.md), the online domain analysis.
 
 ## Open
 

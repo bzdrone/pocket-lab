@@ -33,12 +33,18 @@ add_library(pocket_engine STATIC
     src/engine/scene_tree.cpp
     src/engine/sprite_2d.cpp
     src/engine/value.cpp
+    src/engine/online/credential.cpp
+    src/engine/online/game_services.cpp
+    src/engine/online/json.cpp
+    src/engine/online/online_account.cpp
+    src/engine/online/sha256.cpp
     src/engine/physics/character_body_2d.cpp
     src/engine/physics/collision_object_2d.cpp
     src/engine/physics/physics_space_2d.cpp
     src/engine/physics/shape_2d.cpp)
 target_include_directories(pocket_engine PUBLIC src)
-target_link_libraries(pocket_engine PUBLIC pocket_options)
+find_package(Threads REQUIRED)  # online requests run on a worker thread
+target_link_libraries(pocket_engine PUBLIC pocket_options Threads::Threads)
 
 option(POCKET_WITH_SDL3 "Build the SDL3 platform (downloads SDL)" ON)
 option(POCKET_WITH_YAML_CPP "Build the yaml-cpp dependency for runtime configuration" OFF)
@@ -69,6 +75,7 @@ target_link_libraries(pocket_vehicle_combat PUBLIC pocket_navigation PRIVATE poc
 add_executable(pocket_lab
     src/game/main.cpp
     src/game/input_scene.cpp
+    src/game/online_scene.cpp
     src/game/side_scene.cpp
     games/town_sweep/town_sweep.cpp
     games/time_to_spare/time_to_spare.cpp)
@@ -178,10 +185,64 @@ else()
     target_compile_definitions(pocket_lab PRIVATE POCKET_WITH_SDL2=0)
 endif()
 
+# HTTPS for online features (docs/ONLINE.md). On by default on Windows,
+# where curl uses the system's TLS (Schannel); other builds have no
+# transport yet, and a saved sign-in still loads without one.
+if(WIN32)
+    set(POCKET_CURL_DEFAULT ON)
+else()
+    set(POCKET_CURL_DEFAULT OFF)
+endif()
+option(POCKET_WITH_CURL "Build HTTPS for online features (downloads curl)" ${POCKET_CURL_DEFAULT})
+if(POCKET_WITH_CURL)
+    if(NOT WIN32)
+        message(FATAL_ERROR "POCKET_WITH_CURL needs a TLS choice off Windows; only Schannel is set up")
+    endif()
+    include(FetchContent)
+    # Static libcurl, HTTP and HTTPS only, no optional libraries, so nothing
+    # on the build machine (such as MSYS2's zlib or Kerberos) is picked up by
+    # accident. Forced into the cache: curl's own CMake would otherwise
+    # replace plain variables with its defaults.
+    foreach(off BUILD_CURL_EXE BUILD_SHARED_LIBS BUILD_TESTING BUILD_EXAMPLES
+            BUILD_LIBCURL_DOCS BUILD_MISC_DOCS ENABLE_CURL_MANUAL CURL_USE_PKGCONFIG
+            CURL_USE_OPENSSL CURL_USE_MBEDTLS CURL_USE_WOLFSSL CURL_USE_GNUTLS CURL_USE_RUSTLS
+            CURL_USE_LIBPSL CURL_USE_LIBSSH2 CURL_USE_LIBSSH CURL_USE_GSSAPI CURL_WINDOWS_SSPI
+            CURL_ZLIB CURL_BROTLI CURL_ZSTD USE_NGHTTP2 USE_NGTCP2 USE_QUICHE USE_LIBIDN2
+            USE_WIN32_IDN ENABLE_ARES ENABLE_UNIX_SOCKETS)
+        set(${off} OFF CACHE STRING "Pocket Lab: curl feature off" FORCE)
+    endforeach()
+    # Schannel needs Windows' SSPI, which curl also uses for Kerberos and
+    # Negotiate; those two are turned off below.
+    foreach(on BUILD_STATIC_LIBS CURL_ENABLE_SSL CURL_USE_SCHANNEL CURL_DISABLE_INSTALL
+            CURL_DISABLE_DICT CURL_DISABLE_FILE CURL_DISABLE_FTP CURL_DISABLE_GOPHER
+            CURL_DISABLE_IMAP CURL_DISABLE_IPFS CURL_DISABLE_LDAP CURL_DISABLE_LDAPS
+            CURL_DISABLE_MQTT CURL_DISABLE_POP3 CURL_DISABLE_RTSP CURL_DISABLE_SMTP
+            CURL_DISABLE_TELNET CURL_DISABLE_TFTP CURL_DISABLE_WEBSOCKETS CURL_DISABLE_COOKIES
+            CURL_DISABLE_NETRC CURL_DISABLE_AWS CURL_DISABLE_DOH CURL_DISABLE_MIME
+            CURL_DISABLE_FORM_API CURL_DISABLE_KERBEROS_AUTH CURL_DISABLE_NEGOTIATE_AUTH)
+        set(${on} ON CACHE STRING "Pocket Lab: curl setting on" FORCE)
+    endforeach()
+    FetchContent_Declare(pocket_curl
+        URL https://github.com/curl/curl/releases/download/curl-8_24_0/curl-8.24.0.tar.xz
+        URL_HASH SHA256=fc2186817a3966cc99567da5d7284bcd5ed0538d654a634f666ebeeeebe4b174
+        DOWNLOAD_EXTRACT_TIMESTAMP ON)
+    FetchContent_MakeAvailable(pocket_curl)
+
+    add_library(pocket_platform_curl STATIC src/platform/curl/http_curl.cpp)
+    target_link_libraries(pocket_platform_curl PUBLIC pocket_engine PRIVATE CURL::libcurl)
+    target_link_libraries(pocket_lab PRIVATE pocket_platform_curl)
+    target_compile_definitions(pocket_lab PRIVATE POCKET_WITH_CURL=1)
+else()
+    target_compile_definitions(pocket_lab PRIVATE POCKET_WITH_CURL=0)
+endif()
+
 enable_testing()
 add_executable(engine_tests tests/engine_tests.cpp)
 target_link_libraries(engine_tests PRIVATE pocket_engine)
 add_test(NAME engine_tests COMMAND engine_tests)
+add_executable(online_tests tests/online_tests.cpp)
+target_link_libraries(online_tests PRIVATE pocket_engine)
+add_test(NAME online_tests COMMAND online_tests)
 add_executable(navigation_tests tests/navigation_tests.cpp)
 target_link_libraries(navigation_tests PRIVATE pocket_navigation)
 add_test(NAME navigation_tests COMMAND navigation_tests)

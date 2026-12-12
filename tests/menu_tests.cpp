@@ -51,7 +51,7 @@ void test_menu_wrap_and_quit_entry() {
 
     SceneError err;
     CHECK(tree.change_scene_now("res://scenes/menu.scene", &err));
-    CHECK(tree.get_nodes_in_group("menu_entries").size() == 5);
+    CHECK(tree.get_nodes_in_group("menu_entries").size() == 6);
     CHECK(!tree.is_quitting());
 
     // Wrapping up from item 0 (Time to Spare) lands on item 4 (Quit); confirming quits.

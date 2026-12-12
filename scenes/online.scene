@@ -1,0 +1,7 @@
+; Optional guest sign-in for online features (docs/ONLINE.md).
+; service_url is the game services backend's development deployment: test players only.
+[scene format=1]
+
+[node name="Online" type="OnlineScreen"]
+service_url = "https://vbljonvmob.execute-api.us-east-2.amazonaws.com"
+service_name = "Online scores (development)"

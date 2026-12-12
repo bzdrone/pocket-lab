@@ -1,0 +1,181 @@
+# Online features: product-line domain requirements
+
+**Status: first-pass domain analysis.** Built (2026-12-11): optional guest
+sign-in on the Windows build (ON1–ON4, ON7, ON9), on the `ONLINE` screen,
+tested end to end against the game services backend's development deployment.
+Proposed: the score outbox and scoreboard variants (ON5, ON6) and handheld
+sign-in (ON8). See the [PLE domain analysis](PLE-DOMAIN.md) for framing and terms,
+[leaderboards](LEADERBOARDS.md) for local run records, and
+[design principles](DESIGN-PRINCIPLES.md) for reviewing boundaries.
+
+The services themselves (accounts, tokens, online boards, server lists,
+scheduling) belong to a separate game services backend, which has its own
+documentation. This document covers the game side: what every Pocket Lab
+game needs from being online, and what stays the same when it is not.
+
+## Core insight
+
+Online is an optional layer over games that are complete offline. Five
+concerns, each changing for different reasons:
+
+1. **Account state.** One account per installation, shared by every game:
+   signed out, or signed in as a player with a display name. Games read it;
+   only the Online screen changes it.
+2. **Transport.** HTTPS requests behind the platform boundary. Some builds
+   have it (Windows, with libcurl); some do not yet (the handheld). Being
+   offline is normal, not an error.
+3. **Credentials.** A long-lived refresh token is the whole guest identity.
+   It is stored apart from scores and settings, never shown or logged, and
+   can be prepared on one device and moved to another.
+4. **Online uses of the account.** Posting scores and reading online
+   boards first; later the server browser and scheduled matches. Each is a
+   client of the account, not part of it.
+5. **Presentation.** Games show different results depending on the account
+   state, for example an end-of-round scoreboard that only shows local
+   records when signed out, and also shows whether the run was posted when
+   signed in.
+
+## Evidence and scope
+
+| Game or device | What it needs online | Requirement it motivates |
+|---|---|---|
+| **Time to Spare** (Stage 8 victory screen, local Top 10 planned) | Post finished runs to an online board when signed in; show the local board either way. | Optional login (ON1); scoreboard variants (ON6); local-first records with an outbox (ON5). |
+| **Town Sweep** | Same as Time to Spare, later. | One account shared by every game (ON2). |
+| **Handheld (RG34XXSP, Knulli)** | No browser, no keyboard, slow CPU, often no network; no HTTPS transport in the build yet. | Sign in on Windows and move the credential (ON8); offline as a normal state (ON3, ON5). |
+| **Windows build** | Has a network and a keyboard; HTTPS through libcurl. | Where sign-in happens first. |
+| **Future multiplayer games** | Find servers and join them; schedule a match. | Online uses stay separate from the account (concern 4). |
+
+## Required behaviour
+
+- **ON1 — Login is optional.** Every game is fully playable signed out.
+  Signed out, the game makes no network requests at all. Signing in is an
+  explicit player action on the Online screen, never a prompt that blocks
+  play.
+- **ON2 — One account per installation, read by every game.** The account
+  answers two questions for games: whether a player is signed in, and the
+  display name. Only the Online screen signs in or out. A game never
+  creates an account as a side effect.
+- **ON3 — Never block a frame.** Requests and the sign-up proof of work run
+  off the game thread. The screen shows progress ("SIGNING IN…") and the
+  result. Failures (no network, service paused, rejected) become short
+  messages; none of them crash the game or lose local data.
+- **ON4 — Credentials are stored apart, and only the refresh token lasts.**
+  The credential file holds the service address it belongs to, the player
+  ID, the display name and the refresh token. It lives in the save
+  directory, separate from leaderboard files, and is written atomically.
+  Access tokens stay in memory. Tokens are never drawn on screen or
+  written to logs. Signing out deletes the file. Deleting the player on the
+  service is a separate, explicit action.
+- **ON5 — Records are local first.** Every eligible run is recorded locally,
+  whatever the account state. When signed in, the run is also put in an
+  outbox and posted when a transport and the service are available. The
+  outbox survives restarts, and posting the same run twice has no effect.
+- **ON6 — Scoreboards depend on the account state.**
+  - **Signed out:** the local board, plus one quiet line saying scores can
+    be posted after signing in on the Online screen.
+  - **Signed in:** the local board, the run's online state (posted, waiting
+    to post, or not possible on this device), and later the online rank or
+    top entries.
+  - Presentation reads the account and the outbox; it never changes them.
+- **ON7 — A credential is bound to one service.** The development
+  deployment and any later one are different services. A credential is
+  only used with the address it was issued by, so test players never
+  appear on another deployment.
+- **ON8 — Handheld sign-in is prepared on a computer.** See
+  [Handheld sign-in](#handheld-sign-in).
+- **ON9 — Tests never touch the network or the real save directory.**
+  Unit tests use a fake transport, a temporary directory and a fixed
+  difficulty. Headless runs leave the account signed out.
+
+## Handheld sign-in
+
+The handheld has no browser or keyboard, its CPU makes the sign-up proof of
+work slow, and its build has no HTTPS transport yet. So sign-in is done on
+the Windows build and the credential is moved to the handheld.
+The backend's own plan also starts handhelds this way: sign in on a
+computer, then copy the credentials.
+
+### How the credential moves
+
+1. On Windows, the player signs in on the Online screen.
+2. The Online screen's **Prepare handheld** action writes a handheld
+   credential file to a known folder in the save directory.
+3. `scripts/pl copy-login` copies that file to the handheld's
+   `pocketlab/save/` folder, then deletes the prepared copy on Windows.
+   It is separate from `pl copy`, so a build package never contains a
+   credential.
+4. On start, the handheld reads `pocketlab/save/online-credential` and
+   shows "signed in as Pilot 4821". Until it has a transport, its runs
+   wait in the outbox, and the scoreboard says they cannot be posted from
+   this device yet.
+
+`pocketlab/save/` is outside the files `pl copy` replaces, so updating the
+game keeps the sign-in and the scores.
+
+### Which token the handheld gets
+
+| Option | How | Trade-off |
+|---|---|---|
+| **A. Copy the computer's token** | The handheld file holds the same refresh token. | Works with today's service: tokens do not rotate, so two devices can share one. But the handheld cannot be signed out on its own, and losing the SD card means signing out the computer too. |
+| **B. A separate handheld token** (recommended) | The computer asks the service for a second refresh token for the same player, and writes that one. | Each device can be signed out on its own. Needs a new backend route, for example an authenticated `POST /v1/me/refresh-tokens`. |
+| **C. Device pairing** | The handheld shows a short code; the player confirms it on a phone or computer. | No file to move. Needs link codes and a web page on the service; the backend plans it for later. |
+
+Start with A on the development deployment, with test players only, and ask
+the backend for B before real players. C replaces both only if moving a
+file proves too awkward.
+
+### Risks
+
+- **The file is the identity.** Anyone holding it can act as the player.
+  Move it only between the player's own devices: a direct SD card copy, or
+  the handheld's share on the home network. Not cloud folders or chat.
+- **Samba is not encrypted** on most home setups. Acceptable for a guest
+  identity on a home network; revisit for linked accounts.
+- **Losing it loses the guest.** Until account linking exists, a guest
+  whose only credential is deleted cannot be recovered. Signing out should
+  say so.
+
+## Platform boundary (engine, kit, game)
+
+- **Engine:**
+  - an `HttpTransport` interface: one blocking request and its response,
+    called off the game thread;
+  - the game services client: challenge, proof of work, create player,
+    refresh, read profile;
+  - the `OnlineAccount`, held by the scene tree beside the registry, so
+    any node can ask whether a player is signed in;
+  - the credential file;
+  - the save directory, chosen by the entry point and overridable for
+    tests.
+- **Platform:** the transport implementation. libcurl on Windows, with
+  Windows' own TLS (Schannel); none on the handheld yet.
+- **Kit (later):** the score outbox and the online board view, once a game
+  posts scores.
+- **Game:** decides which runs qualify, formats scores, and chooses which
+  scoreboard variant to show.
+
+## Checks that would demonstrate the boundary
+
+1. **Signed out is silent:** with no credential, starting the game and
+   playing a scene sends no request through the transport.
+2. **Sign-in round trip with a fake transport:** challenge, proof of work at
+   a small difficulty, create, then refresh and read the profile, with the
+   credential written atomically and read back.
+3. **Failure is a message:** a transport failure, a `429` (paused) and a
+   `401` (revoked) each leave the account in a clear state with a message,
+   and never delete local records.
+4. **Cross-check with the service:** a proof-of-work solution found by the
+   C++ client verifies with the service's own Go code.
+5. **End to end:** the Windows build signs in against the development
+   deployment, restarts, and refreshes from the saved credential.
+
+## Open questions
+
+- Are runs finished while signed out posted after a later sign-in? The
+  proposal is no: signing in is consent from then on.
+- When does the handheld get a transport, and which: libcurl with a TLS
+  library such as mbedTLS, or one the firmware already ships?
+- Should the Online screen offer renaming? It needs text entry, which the
+  handheld lacks; generated names may be enough.
+- Should the Online screen offer deleting the player, or only signing out?
+- Option B needs agreement with the backend on the new route.

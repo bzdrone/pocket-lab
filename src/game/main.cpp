@@ -8,17 +8,24 @@
 //       open the window, save frame N (default 60) to FILE as a PNG (a BMP
 //       in SDL2 builds), quit
 //       (--fire holds fire from the start)
+//   pocket_lab ... [--save-dir DIR]
+//       keep saved data (the online sign-in) in DIR instead of the
+//       per-user folder: %APPDATA%\PocketLab on Windows,
+//       $XDG_DATA_HOME/PocketLab or ~/.local/share/PocketLab elsewhere
 //   pocket_lab --headless [--scene NAME] [--frames N] [--fire]
 //       run without a window, with scripted input: walk or drive right
 //       and jump, or with --fire, only hold fire throughout; prints the
-//       player's position and the game state at the end
+//       player's position and the game state at the end; headless runs
+//       have no online account and send no requests
 
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
 #include <string>
 
 #include "engine/node2d.h"
+#include "engine/online/online_account.h"
 #include "engine/platform_headless.h"
 #include "engine/scene_file.h"
 #include "engine/scene_tree.h"
@@ -26,6 +33,9 @@
 #include "game/common.h"
 #include "game/scenes.h"
 
+#if POCKET_WITH_CURL
+#include "platform/curl/http_curl.h"
+#endif
 #if POCKET_WITH_SDL3
 #include "platform/sdl3/platform_sdl3.h"
 #elif POCKET_WITH_SDL2
@@ -50,6 +60,24 @@ std::string scene_path(const std::string& name, const char* argv0) {
                    (name.size() > 6 && name.compare(name.size() - 6, 6, ".scene") == 0);
     if (is_path) return name;
     return exe_dir(argv0) + "/scenes/" + name + ".scene";
+}
+
+// Where saved data goes unless --save-dir says otherwise. Outside the
+// executable's folder, so rebuilds and `pl copy` never touch it.
+std::string default_save_dir() {
+#ifdef _WIN32
+    if (const char* appdata = std::getenv("APPDATA"); appdata && *appdata) {
+        return std::string(appdata) + "\\PocketLab";
+    }
+#else
+    if (const char* data = std::getenv("XDG_DATA_HOME"); data && *data) {
+        return std::string(data) + "/PocketLab";
+    }
+    if (const char* home = std::getenv("HOME"); home && *home) {
+        return std::string(home) + "/.local/share/PocketLab";
+    }
+#endif
+    return "save";
 }
 
 Node2D* find_player(SceneTree& tree) {
@@ -115,6 +143,7 @@ void register_game_types(NodeRegistry& registry) {
     register_time_to_spare_types(registry);
     register_input_types(registry);
     register_menu_types(registry);
+    register_online_types(registry);
 }
 
 }  // namespace pocket
@@ -124,6 +153,7 @@ int main(int argc, char** argv) {
     uint64_t frames = 120;
     std::string scene_name = "side";
     std::string screenshot;
+    std::string save_dir;
     bool frames_given = false;
     bool fire = false;
     for (int i = 1; i < argc; ++i) {
@@ -138,9 +168,12 @@ int main(int argc, char** argv) {
             screenshot = argv[++i];
         } else if (std::strcmp(argv[i], "--scene") == 0 && i + 1 < argc) {
             scene_name = argv[++i];
+        } else if (std::strcmp(argv[i], "--save-dir") == 0 && i + 1 < argc) {
+            save_dir = argv[++i];
         } else {
             std::fprintf(stderr,
-                         "usage: %s [--scene NAME|PATH] [--headless | --screenshot FILE] [--frames N]\n",
+                         "usage: %s [--scene NAME|PATH] [--headless | --screenshot FILE] [--frames N]"
+                         " [--save-dir DIR]\n",
                          argv[0]);
             return 2;
         }
@@ -166,6 +199,18 @@ int main(int argc, char** argv) {
     }
 
     if (headless) return run_headless(tree, frames, fire);
+
+    // The installation's online account. Signed out, it sends nothing; a
+    // build without a transport still reads a sign-in copied to it.
+    if (save_dir.empty()) save_dir = default_save_dir();
+    std::unique_ptr<HttpTransport> transport;
+#if POCKET_WITH_CURL
+    auto curl = std::make_unique<CurlTransport>();
+    if (curl->is_ready()) transport = std::move(curl);
+#endif
+    OnlineAccount account(transport.get(), save_dir + "/online-credential");
+    account.load();
+    tree.online = &account;
 
 #if POCKET_WITH_SDL3 || POCKET_WITH_SDL2
 #if POCKET_WITH_SDL3

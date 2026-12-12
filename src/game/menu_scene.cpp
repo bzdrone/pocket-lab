@@ -19,8 +19,8 @@ namespace {
 constexpr real_t kCardX = 56.0f;
 constexpr real_t kCardY0 = 78.0f;
 constexpr real_t kCardW = 608.0f;
-constexpr real_t kCardH = 56.0f;
-constexpr real_t kCardGap = 10.0f;
+constexpr real_t kCardH = 48.0f;  // six cards fit above the prompt bar at y 420
+constexpr real_t kCardGap = 8.0f;
 
 constexpr Color kBg{18, 23, 32, 255};
 constexpr Color kAccent{120, 235, 255, 255};
@@ -137,9 +137,9 @@ protected:
 
             std::string heading = selected ? ("> " + entry.title) : ("  " + entry.title);
             const Color title_col = selected ? (entry.quit ? kQuitAccent : kSand) : Color{190, 204, 220, 255};
-            canvas.draw_text({kCardX + 14.0f, cy + 11.0f}, heading, title_col, 2);
+            canvas.draw_text({kCardX + 14.0f, cy + 8.0f}, heading, title_col, 2);
             if (!entry.subtitle.empty()) {
-                canvas.draw_text({kCardX + 46.0f, cy + 35.0f}, entry.subtitle,
+                canvas.draw_text({kCardX + 46.0f, cy + 31.0f}, entry.subtitle,
                                  selected ? (entry.quit ? kSand : kAccent) : kMuted, 1);
             }
         }

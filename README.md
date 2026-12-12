@@ -79,6 +79,11 @@ cmake --workflow --preset windows-native       # configure, build, and test
 ./build/windows-native/pocket_lab.exe --scene townsweep
 ```
 
+The Windows configure also downloads curl 8.24.0 (checksum-pinned) and
+builds it statically for the optional online sign-in; see
+[Online sign-in](#online-sign-in). Configure with `-DPOCKET_WITH_CURL=OFF`
+for a Windows build with no network code.
+
 Replace `windows-native` with `windows-debug` for a debug build. The
 root `Makefile` also wraps these presets for MSYS2:
 
@@ -180,7 +185,21 @@ a BMP.
 | SDL3 | [libsdl-org/SDL, `release-3.4.2`](https://github.com/libsdl-org/SDL/releases/tag/release-3.4.2) | `683181b47cfabd293e3ea409f838915b8297a4fd` | [SDL security advisories](https://github.com/libsdl-org/SDL/security/advisories) |
 | SDL2 (handheld) | [libsdl-org/SDL, `release-2.30.12`](https://github.com/libsdl-org/SDL/releases/tag/release-2.30.12) | `8236e01a9f758d15927624925c6043f84d8a261f` | [SDL security advisories](https://github.com/libsdl-org/SDL/security/advisories) |
 | stb_image (handheld) | [nothings/stb, `stb_image.h` v2.34](https://github.com/nothings/stb/blob/6b5799bae8a1fe3792691ef4b72ae26434c3e799/stb_image.h) (no releases) | `6b5799bae8a1fe3792691ef4b72ae26434c3e799` | [Upstream advisories](https://github.com/nothings/stb/security/advisories), [GHSL-2023 reports](https://github.com/nothings/stb/issues?q=GHSL) |
+| curl (Windows) | [curl/curl, `curl-8_24_0`](https://github.com/curl/curl/releases/tag/curl-8_24_0) | `e84766b621302deca6061aa5687a24e73bfaabbe` | [curl security advisories](https://curl.se/docs/security.html) |
 | yaml-cpp (opt-in) | [jbeder/yaml-cpp, fix after `yaml-cpp-0.9.0`](https://github.com/jbeder/yaml-cpp/commit/8b2e6ba3288de15ed7a61d5c89cde2ed47327c1e) | `8b2e6ba3288de15ed7a61d5c89cde2ed47327c1e` | [Upstream advisories](https://github.com/jbeder/yaml-cpp/security/advisories), [CVE-2026-75432](https://security-tracker.debian.org/tracker/CVE-2026-75432) |
+
+curl is built only on Windows, statically, with Windows' own TLS
+(Schannel) and certificate store, HTTP and HTTPS only, and no optional
+libraries (no zlib, brotli, zstd, HTTP/2 or IDN). Its release archive's
+signature was verified against Daniel Stenberg's key
+`27EDEAF22F3ABCEB50DB9A125CC908FDB71E12C2`, and its SHA-256 matches the
+digest GitHub publishes for the release. OSV returned no matches for the
+tag's commit (2026-12-11); 8.24.0 fixes the Schannel advisories published
+with it. **License:** the curl license, an MIT-style license that allows
+commercial use. Two files (`inet_ntop.c`, `inet_pton.c`) are ISC, also
+permissive. Both require keeping their copyright and permission notices
+with every copy, so any Windows build given to others must ship curl's
+`COPYING` file; the authors' names may not be used to promote the game.
 
 The SDL3 and SDL2 archives, stb_image and their SHA-256 pins are in
 [CMakeLists.txt](CMakeLists.txt). The SDL2 archive's release signature
@@ -286,6 +305,24 @@ events have arrived.
   `QUIT` button.
   Use it to check what a new device or controller passes through.
 
+- **`online`**: optional guest sign-in (the menu's `ONLINE` entry). Signed
+  out by default; see [Online sign-in](#online-sign-in).
+
+### Online sign-in
+
+Online features are optional: every game plays the same signed out, and
+signed out the game sends no requests. The `ONLINE` screen signs in as a
+guest of the game services backend's development deployment (test players only):
+the game solves a small proof-of-work puzzle, gets a generated name such
+as `Pilot 1350`, and saves the sign-in in `online-credential` in the save
+directory: `%APPDATA%\PocketLab` on Windows, `~/.local/share/PocketLab`
+elsewhere, or `--save-dir DIR`. That file is the whole guest identity:
+anyone holding it can play as that player, and deleting it (or `SIGN OUT`)
+loses the guest for good. Only Windows builds can reach the service so far;
+other builds still read a copied sign-in. Games read whether a player is
+signed in, so scoreboards can differ; see [docs/ONLINE.md](docs/ONLINE.md),
+which also describes preparing a handheld sign-in on Windows.
+
 SDL chooses X11 on the Chromebook by default. To try Wayland:
 `SDL_VIDEO_DRIVER=wayland ./build/native-release/pocket_lab`.
 
@@ -297,6 +334,8 @@ SDL chooses X11 on the Chromebook by default. To try Wayland:
 | `src/engine/physics/` | Collision shapes, static and character bodies, areas, the physics space |
 | `src/platform/sdl3/` | The SDL3 platform: window, input, drawing |
 | `src/platform/sdl2/` | The SDL2 platform for the Knulli handheld: window, keys and gamepad, drawing |
+| `src/engine/online/` | The online account, the game services client, the credential file, JSON and SHA-256 |
+| `src/platform/curl/` | HTTPS through libcurl (Windows builds) |
 | `src/features/` | Vehicle combat, teams, weapons, healing, damage attribution, and graph navigation |
 | `src/game/` | Lab entry point, menu picker, common game nodes, and side and input scene code |
 | `games/town_sweep/` | Town Sweep's streets, wave rules, powerups, scenes, and runtime configuration files |

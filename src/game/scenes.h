@@ -16,6 +16,7 @@ void register_town_sweep_types(NodeRegistry& registry);  // Streets and waves
 void register_time_to_spare_types(NodeRegistry& registry);  // Time to Spare rally
 void register_input_types(NodeRegistry& registry);    // PenTrail, InputReadout
 void register_menu_types(NodeRegistry& registry);     // LabMenu, MenuEntry
+void register_online_types(NodeRegistry& registry);   // OnlineScreen
 void register_pause_menu_type(NodeRegistry& registry);  // PauseMenu
 
 // Root-level handler for "back" (Esc / Select / Menu): returns to menu when
