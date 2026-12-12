@@ -654,7 +654,7 @@ Dijkstra maps, flow field tiles, and steering behaviors.
   background loop (`town-sweep-loop`) and victory fanfare (`town-sweep-win`).
   `engine-loop.wav` (continuous tank engine sound) is deferred to a second pass.
 
-## Deterministic playback and trace validation (proposed slices)
+## Local replay and trace validation
 
 ### Why we are doing these slices
 
@@ -670,17 +670,19 @@ Dijkstra maps, flow field tiles, and steering behaviors.
 - **Design rule:** Keep the implementation plain C++20, small, and
   orthogonal per [design principles](docs/DESIGN-PRINCIPLES.md).
 
-### Proposed slices
+### Slices
 
-1. **Slice 1 — Per-tick input recording and replay:**
-   - Record and replay per-tick `Input` action strengths and `PointerState`
-     (`down`, `position`) at the `SceneTree::step_physics()` boundary—not
-     in `Platform::begin_frame()`, which runs at variable render-frame
-     rate while `step_physics()` runs zero, one, or multiple times per
-     frame.
-   - Add CLI flags (`--record-input FILE`, `--replay-input FILE`) and a
-     CTest confirming a recorded run reproduces the exact final headless
-     state.
+1. **Slice 1 — SDL3 local record/replay (built):**
+   - Wrap both clock reads and event polling at their SDL3 call sites.
+     Record raw clock values and the keyboard experiment's event outcomes,
+     including empty polls. Replay substitutes those outcomes without
+     calling the live sources, so input mapping and tick scheduling still
+     run. The stream is ordered, with no per-call labels.
+   - [Run it on Town Sweep](README.md#local-replay-experiment-sdl3) with
+     `--record FILE` and `--replay FILE`. The first Windows run matched
+     the reported gameplay probes in both passes. This is windowed,
+     keyboard-only, and same-build; it does not prove a mid-run restore or
+     agreement across machines.
 2. **Slice 2 — Compact binary trace stream and live validation mode:**
    - Add a small engine module (`src/engine/trace.h` and `src/engine/trace.cpp`)
      with `Off`, `Record`, and `Validate` modes, using compact 1- or 2-byte
@@ -699,14 +701,13 @@ Dijkstra maps, flow field tiles, and steering behaviors.
      `next_random()` draw on one conditional branch) to verify starter
      detectors trip and stepping compact markers earlier isolates the branch
      split.
-   - Record a real 30–60 s windowed SDL Town Sweep play session (variable
-     render rate, keyboard and/or pointer steering) and validate it
-     `--headless` at fixed 60 Hz to expose any real hidden non-determinism.
+   - Record a longer windowed SDL Town Sweep play session and validate it
+     through the same event and clock wrappers. Treat headless replay and
+     different frame grouping as separate tests; specify whether the input
+     and scheduler paths are the same before interpreting a difference.
 
-### Open design choices (before starting)
+### Open design choice for trace validation
 
-- **Pacing:** Implement Slice 1 on its own first, or Slices 1 + 2 together
-  so we immediately have a working record/validate loop.
 - **Marker tag width:** 2-byte (`uint16_t`) tags supporting permanent enum
   IDs plus 2-character scratch codes in one format, vs. 1-byte (`uint8_t`)
   markers.
@@ -776,9 +777,9 @@ online reporting path.
    its `units/` subdirectory).
    Then: bonus star / dropped powerups from waves, a tile map, camera
    smoothing, or the first netcode experiment.
-2. **Deterministic playback and trace validation (Slices 1–3 above):**
-   settle the pacing and marker-width choices, build the slices in order,
-   and log questions and concrete learnings for the trace-debugging article.
+2. **Local replay and trace validation:** use the SDL3 keyboard recording
+   from Slice 1 to exercise the trace validator and planted-divergence
+   walkthrough in Slices 2–3.
 3. Handheld build: the `handheld-arm64` preset builds the SDL2 platform
    in WSL (Ubuntu 24.04) and `scripts/package_port.sh` packages it; not
    yet run on the device. On the RG34XXSP: the first line of

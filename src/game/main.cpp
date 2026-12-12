@@ -17,6 +17,8 @@
 //       and jump, or with --fire, only hold fire throughout; prints the
 //       player's position and the game state at the end; headless runs
 //       have no online account and send no requests
+//   pocket_lab --scene townsweep [--record FILE | --replay FILE]
+//       SDL3 keyboard-only experiment; exit the recording with Esc
 
 #include <cstdio>
 #include <cstdlib>
@@ -40,6 +42,9 @@
 #endif
 #if POCKET_WITH_SDL3
 #include "platform/sdl3/platform_sdl3.h"
+namespace pocket {
+int run_sdl3_replay(SceneTree& tree, const std::string& path, bool recording);
+}
 #elif POCKET_WITH_SDL2
 #include "platform/sdl2/platform_sdl2.h"
 #endif
@@ -156,6 +161,8 @@ int main(int argc, char** argv) {
     std::string scene_name = "menu";
     std::string screenshot;
     std::string save_dir;
+    std::string recording_file;
+    std::string replay_file;
     [[maybe_unused]] bool frames_given = false;  // read only by windowed builds
     bool fire = false;
     for (int i = 1; i < argc; ++i) {
@@ -172,23 +179,37 @@ int main(int argc, char** argv) {
             scene_name = argv[++i];
         } else if (std::strcmp(argv[i], "--save-dir") == 0 && i + 1 < argc) {
             save_dir = argv[++i];
+        } else if (std::strcmp(argv[i], "--record") == 0 && i + 1 < argc && *argv[i + 1] != '\0') {
+            recording_file = argv[++i];
+        } else if (std::strcmp(argv[i], "--replay") == 0 && i + 1 < argc && *argv[i + 1] != '\0') {
+            replay_file = argv[++i];
         } else {
             std::fprintf(stderr,
                          "usage: %s [--scene NAME|PATH] [--headless | --screenshot FILE] [--frames N]"
-                         " [--save-dir DIR]\n",
+                         " [--save-dir DIR] [--record FILE | --replay FILE]\n",
                          argv[0]);
             return 2;
         }
     }
 
+    const bool replay_experiment = !recording_file.empty() || !replay_file.empty();
+    if (replay_experiment &&
+        (!POCKET_WITH_SDL3 || (!recording_file.empty() && !replay_file.empty()) ||
+         scene_name != "townsweep" || headless || frames_given || fire || !screenshot.empty() ||
+         !save_dir.empty())) {
+        std::fprintf(stderr, "use --scene townsweep with either --record FILE or --replay FILE "
+                             "(SDL3 windowed keyboard-only experiment)\n");
+        return 2;
+    }
+
     NodeRegistry registry;
     register_game_types(registry);
-    if (!headless && save_dir.empty()) save_dir = default_save_dir();
+    if (!headless && !replay_experiment && save_dir.empty()) save_dir = default_save_dir();
     FileSaveData saves(save_dir);
     std::unique_ptr<HttpTransport> transport;
     std::unique_ptr<OnlineAccount> account;
     SceneTree tree;
-    if (!headless) tree.saves = &saves;
+    if (!headless && !replay_experiment) tree.saves = &saves;
     tree.registry = &registry;
     tree.res_root = exe_dir(argv[0]);
     tree.get_root()->add_child<DebugToggles>();
@@ -206,6 +227,12 @@ int main(int argc, char** argv) {
     }
 
     if (headless) return run_headless(tree, frames, fire);
+#if POCKET_WITH_SDL3
+    if (replay_experiment) {
+        const bool recording = !recording_file.empty();
+        return run_sdl3_replay(tree, recording ? recording_file : replay_file, recording);
+    }
+#endif
 
     // The installation's online account. Signed out, it sends nothing; a
     // build without a transport still reads a sign-in copied to it.

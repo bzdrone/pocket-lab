@@ -21,7 +21,8 @@ public:
     virtual void end_frame(SceneTree& tree) = 0;
 };
 
-// Runs frames until the platform or the tree asks to stop.
-void run(Platform& platform, SceneTree& tree);
+// Runs frames until the platform or the tree asks to stop. An optional
+// callback can inspect a completed frame.
+void run(Platform& platform, SceneTree& tree, void (*after_frame)(SceneTree&) = nullptr);
 
 }  // namespace pocket

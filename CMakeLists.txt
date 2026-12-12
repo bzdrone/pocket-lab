@@ -132,9 +132,12 @@ if(POCKET_WITH_SDL3)
     # Treat SDL's headers as system headers, so our warning flags skip them.
     set_target_properties(SDL3-static PROPERTIES SYSTEM ON)
 
-    add_library(pocket_platform_sdl3 STATIC src/platform/sdl3/platform_sdl3.cpp)
+    add_library(pocket_platform_sdl3 STATIC
+        src/platform/sdl3/platform_sdl3.cpp
+        src/platform/sdl3/replay_sdl3.cpp)
     target_link_libraries(pocket_platform_sdl3 PUBLIC pocket_engine SDL3::SDL3)
     target_link_libraries(pocket_lab PRIVATE pocket_platform_sdl3)
+    target_sources(pocket_lab PRIVATE src/game/replay_experiment.cpp)
     target_compile_definitions(pocket_lab PRIVATE POCKET_WITH_SDL3=1)
 else()
     target_compile_definitions(pocket_lab PRIVATE POCKET_WITH_SDL3=0)
@@ -242,6 +245,11 @@ else()
 endif()
 
 enable_testing()
+if(POCKET_WITH_SDL3)
+    add_executable(sdl3_replay_tests tests/sdl3_replay_tests.cpp)
+    target_link_libraries(sdl3_replay_tests PRIVATE pocket_platform_sdl3)
+    add_test(NAME sdl3_replay_tests COMMAND sdl3_replay_tests "${CMAKE_CURRENT_BINARY_DIR}/sdl3-test.replay")
+endif()
 add_executable(engine_tests tests/engine_tests.cpp)
 target_link_libraries(engine_tests PRIVATE pocket_engine)
 add_test(NAME engine_tests COMMAND engine_tests)

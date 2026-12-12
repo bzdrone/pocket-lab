@@ -7,6 +7,7 @@
 
 #include "engine/audio.h"
 #include "engine/platform.h"
+#include "platform/sdl3/replay_sdl3.h"
 
 struct SDL_Window;
 struct SDL_Renderer;
@@ -41,6 +42,7 @@ public:
         screenshot_frame_ = frame;
     }
 
+    Sdl3Replay& replay() { return replay_; }
     bool begin_frame(Input& input, double& elapsed) override;
     void end_frame(SceneTree& tree) override;
 
@@ -51,6 +53,7 @@ private:
     void play_sound(std::string_view path, real_t gain);
     void apply_music(const MusicCommand& cmd);
 
+    Sdl3Replay replay_;
     std::string res_root_;
     SDL_Window* window_ = nullptr;
     SDL_Renderer* renderer_ = nullptr;

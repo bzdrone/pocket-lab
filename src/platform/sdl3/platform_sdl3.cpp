@@ -165,7 +165,9 @@ bool Sdl3Platform::init(const char* title, std::string res_root, int window_scal
     SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "0");
     SDL_SetHint(SDL_HINT_MOUSE_TOUCH_EVENTS, "0");
 
-    if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS | SDL_INIT_GAMEPAD)) {
+    const SDL_InitFlags subsystems = SDL_INIT_VIDEO | SDL_INIT_EVENTS |
+                                     (replay_.is_active() ? 0 : SDL_INIT_GAMEPAD);
+    if (!SDL_Init(subsystems)) {
         std::fprintf(stderr, "SDL_Init failed: %s\n", SDL_GetError());
         return false;
     }
@@ -198,9 +200,9 @@ bool Sdl3Platform::init(const char* title, std::string res_root, int window_scal
     std::printf("SDL %d.%d.%d, video driver: %s, renderer: %s\n", SDL_MAJOR_VERSION,
                 SDL_MINOR_VERSION, SDL_MICRO_VERSION, SDL_GetCurrentVideoDriver(),
                 SDL_GetRendererName(renderer_));
-    last_ticks_ns_ = SDL_GetTicksNS();
+    last_ticks_ns_ = replay_.SDL_GetTicksNS();
     key_down_.assign(SDL_SCANCODE_COUNT, 0);
-    return true;
+    return !replay_.get_error();
 }
 
 namespace {
@@ -555,10 +557,19 @@ void Sdl3Platform::handle_event(Input& input, SDL_Event& event) {
 
 bool Sdl3Platform::begin_frame(Input& input, double& elapsed) {
     SDL_Event event;
-    while (SDL_PollEvent(&event)) handle_event(input, event);
-    if (quit_requested_) return false;
+    while (replay_.SDL_PollEvent(&event)) {
+        // The experiment keeps the SDL event order but only handles keyboard
+        // input, focus loss and quit. All other payloads are out of scope.
+        if (!replay_.is_active() || event.type == SDL_EVENT_KEY_DOWN ||
+            event.type == SDL_EVENT_KEY_UP || event.type == SDL_EVENT_WINDOW_FOCUS_LOST ||
+            event.type == SDL_EVENT_QUIT) {
+            handle_event(input, event);
+        }
+    }
+    if (quit_requested_ || replay_.get_error()) return false;
 
-    uint64_t now = SDL_GetTicksNS();
+    const uint64_t now = replay_.SDL_GetTicksNS();
+    if (replay_.get_error()) return false;
     elapsed = static_cast<double>(now - last_ticks_ns_) / 1e9;
     last_ticks_ns_ = now;
     // After a long stall (dragging the window, a breakpoint), don't try to

@@ -288,6 +288,28 @@ layout; re-render, copy and update it when the art changes.
 window, saves frame 30 as a PNG and quits: a way to check what the game
 draws without watching it.
 
+### Local replay experiment (SDL3)
+
+Record a short keyboard-only Town Sweep run and press Esc to finish it.
+Then replay with the same executable, scene content, and machine:
+
+```sh
+pocket_lab --scene townsweep --record build/town-run.replay > build/town-record.txt
+pocket_lab --scene townsweep --replay build/town-run.replay > build/town-replay.txt
+```
+
+Recording overwrites the named file. It saves the clock reads and event
+poll outcomes consumed by the SDL3 loop, not the resulting tank commands.
+The replay uses the same loop and recorded frame timing without polling live
+input or reading the live clock for the game loop. Compare the `replay probe:`
+lines in the two logs: they report the frame, physics tick, exact position
+and heading, health, score, lives, match phase, and wave status every 60
+frames and at exit.
+
+Both modes are windowed. They ignore non-keyboard controls and disable
+scene restarts, saves, and online services. This is a same-build debugging
+tool, not a portable replay format or a guarantee of whole-world agreement.
+
 ### Test scenes
 
 The window shows the 720×480 game screen, letterboxed to fit if the
