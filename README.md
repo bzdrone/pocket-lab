@@ -315,7 +315,8 @@ signed out the game sends no requests. The `ONLINE` screen signs in as a
 guest of the game services backend's development deployment (test players only):
 the game solves a small proof-of-work puzzle, gets a generated name such
 as `Pilot 1350`, and saves the sign-in in `online-credential` in the save
-directory: `%APPDATA%\PocketLab` on Windows, `~/.local/share/PocketLab`
+directory: `%APPDATA%\PocketLab` on Windows, `pocketlab/save/` on the
+handheld (its launcher passes `--save-dir`), `~/.local/share/PocketLab`
 elsewhere, or `--save-dir DIR`. That file is the whole guest identity:
 anyone holding it can play as that player, and deleting it (or `SIGN OUT`)
 loses the guest for good. Only Windows builds can reach the service so far;

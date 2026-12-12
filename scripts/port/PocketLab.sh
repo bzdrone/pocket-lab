@@ -15,4 +15,6 @@ for db in /userdata/roms/ports/PortMaster/gamecontrollerdb.txt \
     fi
 done
 
-exec ./pocket_lab --scene "${1:-menu}" > "$DIR/pocket_lab.log" 2>&1
+# Saved data (such as an online sign-in copied from a computer) stays in
+# pocketlab/save/, which updating the port does not replace.
+exec ./pocket_lab --scene "${1:-menu}" --save-dir "$DIR/save" > "$DIR/pocket_lab.log" 2>&1
