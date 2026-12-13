@@ -1,9 +1,12 @@
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <numbers>
 
 #include "engine/input.h"
 #include "engine/scene_file.h"
 #include "engine/scene_tree.h"
+#include "game/common.h"
 #include "game/scenes.h"
 #include "games/wheels_up/flight.h"
 
@@ -129,57 +132,232 @@ void test_obstacle_clearance(const char* path) {
     CHECK(high.jet->collision_layer != 0 && high.jet->collision_mask != 0);
 }
 
-void test_escape_from_apron(const char* path) {
-    FlightTest flight;
-    if (!flight.load(path)) return;
-    Input& input = flight.tree.input();
-    const Vec2 spawn = flight.jet->position;
-    CHECK(flight.jet->get_phase() == Phase::Taxi);
+void fly_from_apron(SceneTree& tree, WheelsUpJet& jet, real_t bank_x) {
+    Input& input = tree.input();
+    const auto step = [&tree](int count = 1) {
+        for (int i = 0; i < count; ++i) tree.step_physics();
+    };
+    CHECK(jet.get_phase() == Phase::Taxi);
 
     // Taxi up to runway 09 and brake so the turn stays in the takeoff lane.
     input.press("move_up");
-    for (int i = 0; i < 300 && flight.jet->position.y > 460; ++i) flight.step();
-    CHECK(flight.jet->position.y <= 460);
+    for (int i = 0; i < 300 && jet.position.y > 460; ++i) step();
+    CHECK(jet.position.y <= 460);
     input.release("move_up");
     input.press("move_down");
-    flight.step(40);
-    CHECK(flight.jet->get_speed() == 0);
+    step(40);
+    CHECK(jet.get_speed() == 0);
     input.release("move_down");
     input.press("accelerate");
     input.gamepad().connected = true;
     input.gamepad().left_stick.x = 1;
-    for (int i = 0; i < 90 && flight.jet->get_heading() < -0.04f; ++i) flight.step();
+    for (int i = 0; i < 90 && jet.get_heading() < -0.04f; ++i) step();
     input.gamepad().left_stick.x = 0;
-    CHECK(std::abs(flight.jet->get_heading()) < 0.1f);
-    CHECK(flight.jet->is_lined_up());
+    CHECK(std::abs(jet.get_heading()) < 0.1f);
+    CHECK(jet.is_lined_up());
 
     // Lift off, bank right, then head west over the town marker.
-    for (int i = 0; i < 250 && flight.jet->position.x < 1100; ++i) flight.step();
-    CHECK(flight.jet->get_phase() == Phase::Flying);
-    CHECK(flight.jet->has_ground_clearance());
+    for (int i = 0; i < 250 && jet.position.x < bank_x; ++i) step();
+    CHECK(jet.get_phase() == Phase::Flying);
+    CHECK(jet.has_ground_clearance());
     input.press("move_right");
-    for (int i = 0; i < 210 && std::abs(flight.jet->get_heading()) < 3.10f; ++i) flight.step();
+    for (int i = 0; i < 210 && std::abs(jet.get_heading()) < 3.10f; ++i) step();
     input.release("move_right");
     input.release("accelerate");
     // A wide turn brings the jet south, then west.
-    for (int i = 0; i < 160 && flight.jet->get_phase() == Phase::Flying; ++i) flight.step();
-    CHECK(flight.jet->get_phase() == Phase::Finished);
-    const Vec2 finish = flight.jet->position;
-    flight.step(40);
-    CHECK(flight.jet->position == finish);
-    input.press("restart");
+    for (int i = 0; i < 390 && jet.get_phase() == Phase::Flying; ++i) step();
+    CHECK(jet.get_phase() == Phase::Finished);
+    const Vec2 finish = jet.position;
+    step(40);
+    CHECK(jet.position == finish);
+}
+
+void test_escape_from_apron(const char* path) {
+    FlightTest flight;
+    if (!flight.load(path)) return;
+    const Vec2 spawn = flight.jet->position;
+    fly_from_apron(flight.tree, *flight.jet, 1100);
+    flight.tree.input().press("restart");
     flight.step();
     CHECK(flight.jet->get_phase() == Phase::Taxi);
     CHECK(flight.jet->position == spawn);
 }
 
+struct EscapeTest {
+    NodeRegistry registry;
+    SceneTree tree;
+    CharacterBody2D* car = nullptr;
+    CharacterBody2D* driver = nullptr;
+    WheelsUpJet* jet = nullptr;
+
+    bool load(const char* path) {
+        register_engine_types(registry);
+        register_common_types(registry);
+        register_wheels_up_types(registry);
+        register_wheels_up_escape_types(registry);
+        tree.registry = &registry;
+        SceneError error;
+        if (!tree.change_scene_now(path, &error)) {
+            std::printf("%s\n", error.to_string().c_str());
+            ++failures;
+            return false;
+        }
+        Node* scene = tree.get_current_scene();
+        car = static_cast<CharacterBody2D*>(scene->get_node("Car"));
+        driver = static_cast<CharacterBody2D*>(scene->get_node("Driver"));
+        jet = static_cast<WheelsUpJet*>(scene->get_node("Jet"));
+        CHECK(car && driver && jet);
+        return car && driver && jet;
+    }
+
+    Node* get_controlled_body() const {
+        const auto players = tree.get_nodes_in_group("players");
+        CHECK(players.size() == 1);
+        return players.size() == 1 ? players.front() : nullptr;
+    }
+
+    void step(int count = 1) {
+        for (int i = 0; i < count; ++i) tree.step_physics();
+    }
+
+    void interact() {
+        tree.input().press("interact");
+        step();
+        tree.input().release("interact");
+        step();
+    }
+
+    Block* add_wall(Vec2 at) {
+        auto* wall = tree.get_current_scene()->add_child<Block>();
+        wall->position = at;
+        CHECK(wall->set("size", Value::of(Vec2{72, 12})));
+        return wall;
+    }
+};
+
+void test_exit_rules(const char* path) {
+    EscapeTest run;
+    if (!run.load(path)) return;
+    Input& input = run.tree.input();
+    CHECK(run.get_controlled_body() == run.car);
+    CHECK(!run.driver->visible && run.driver->collision_layer == 0);
+    const Vec2 parked_jet = run.jet->position;
+    input.press("move_up");
+    run.step(45);
+    CHECK(run.car->velocity.length() > 80);
+    CHECK(run.jet->position == parked_jet);
+    run.interact();
+    CHECK(run.get_controlled_body() == run.car);
+    input.release("move_up");
+    run.step(150);
+    run.add_wall(run.car->position + Vec2{0, -29});
+    Block* southern_wall = run.add_wall(run.car->position + Vec2{0, 29});
+    run.interact();
+    CHECK(run.get_controlled_body() == run.car);
+    CHECK(!run.driver->visible);
+    southern_wall->position.y += 100;
+    run.interact();
+    CHECK(run.get_controlled_body() == run.driver);
+    CHECK(run.driver->visible && run.driver->position.y > run.car->position.y);
+    CHECK(run.car->velocity == Vec2{});
+    run.interact();
+    CHECK(run.get_controlled_body() == run.car);
+    CHECK(!run.driver->visible && run.driver->collision_mask == 0);
+}
+
+void set_stick_axes(Input& input, Vec2 axes) {
+    input.set_action_strength("move_right", std::max(0.0f, axes.x));
+    input.set_action_strength("move_left", std::max(0.0f, -axes.x));
+    input.set_action_strength("move_down", std::max(0.0f, axes.y));
+    input.set_action_strength("move_up", std::max(0.0f, -axes.y));
+}
+
+void drive_to(EscapeTest& run, Vec2 waypoint) {
+    Input& input = run.tree.input();
+    for (int i = 0; i < 550; ++i) {
+        const Vec2 to = waypoint - run.car->position;
+        if (to.length() < 35) return;
+        const real_t error = std::remainder(std::atan2(to.y, to.x) - run.car->rotation,
+                                            2 * std::numbers::pi_v<real_t>);
+        const real_t desired = std::clamp(160 - std::abs(error) * 110, 43.0f, 160.0f);
+        const real_t adjust = std::clamp((desired - run.car->velocity.length()) / 22, -1.0f, 1.0f);
+        set_stick_axes(input, {std::clamp(error * 2.2f, -1.0f, 1.0f), -adjust});
+        run.step();
+    }
+    std::printf("could not drive to (%.1f, %.1f) from (%.1f, %.1f)\n",
+                waypoint.x, waypoint.y, run.car->position.x, run.car->position.y);
+    CHECK(false);
+}
+
+void walk_to(EscapeTest& run, Vec2 waypoint) {
+    for (int i = 0; i < 150; ++i) {
+        const Vec2 to = waypoint - run.driver->position;
+        if (to.length() < 4) return;
+        set_stick_axes(run.tree.input(), to.normalized());
+        run.step();
+    }
+    CHECK(false);
+}
+
+void test_full_escape(const char* path) {
+    EscapeTest run;
+    if (!run.load(path)) return;
+    const Vec2 spawn = run.car->position;
+    Input& input = run.tree.input();
+    for (const Vec2 waypoint : {Vec2{795, 1280}, Vec2{880, 1190}, Vec2{880, 960},
+                               Vec2{984, 880}, Vec2{1265, 880}, Vec2{1340, 823}}) {
+        drive_to(run, waypoint);
+    }
+    set_stick_axes(input, {});
+    run.step(90);
+    CHECK(run.car->position.x > 1120);
+    run.interact();
+    CHECK(run.get_controlled_body() == run.driver);
+    if (run.get_controlled_body() != run.driver) return;
+    run.interact();
+    CHECK(run.get_controlled_body() == run.car);
+    run.interact();
+    CHECK(run.get_controlled_body() == run.driver);
+
+    const Vec2 cockpit = run.jet->get_cockpit_position();
+    walk_to(run, cockpit + Vec2{-52, 0});
+    walk_to(run, cockpit + Vec2{-20, 0});
+    set_stick_axes(input, {});
+    auto* blocker = run.add_wall(cockpit + Vec2{-8, 0});
+    CHECK(blocker->set("size", Value::of(Vec2{4, 56})));
+    run.interact();
+    CHECK(run.get_controlled_body() == run.driver);
+    blocker->queue_free();
+    run.step();
+
+    // Hold walking/accelerate through entry; the jet must stay parked.
+    input.press("move_up");
+    run.interact();
+    CHECK(run.get_controlled_body() == run.jet);
+    if (run.get_controlled_body() != run.jet) return;
+    CHECK(!run.driver->visible && run.driver->collision_layer == 0);
+    run.step(36);
+    CHECK(run.jet->get_speed() == 0);
+    set_stick_axes(input, {});
+    run.step();
+    fly_from_apron(run.tree, *run.jet, 2050);
+
+    input.press("restart");
+    run.tree.advance(run.tree.get_physics_delta());
+    Node* new_car = run.tree.get_current_scene()->get_node("Car");
+    CHECK(run.get_controlled_body() == new_car);
+    CHECK(new_car && new_car->as_node2d()->position == spawn);
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
-    if (argc != 2) return 2;
+    if (argc != 3) return 2;
     test_takeoff_conditions(argv[1]);
     test_obstacle_clearance(argv[1]);
     test_escape_from_apron(argv[1]);
-    if (failures == 0) std::puts("Wheels Up flight tests passed");
+    test_exit_rules(argv[2]);
+    test_full_escape(argv[2]);
+    if (failures == 0) std::puts("Wheels Up tests passed");
     return failures == 0 ? 0 : 1;
 }

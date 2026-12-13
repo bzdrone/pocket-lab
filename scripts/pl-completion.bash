@@ -25,11 +25,8 @@ _pl_complete() {
         local scenes="" f
         for f in "$_PL_ROOT"/scenes/*.scene "$_PL_ROOT"/games/*/scenes/*.scene; do
           [ -e "$f" ] || continue
-          if [[ "$f" == "$_PL_ROOT/games/wheels_up/scenes/wheels_up_flight.scene" ]]; then
-            # Advertise the short alias, or let the full scene supply it.
-            [[ -f "$_PL_ROOT/games/wheels_up/scenes/wheels_up.scene" ]] || scenes="$scenes wheels_up"
-            continue
-          fi
+          # The practice scene is directly runnable; complete the main run.
+          [[ "$f" == "$_PL_ROOT/games/wheels_up/scenes/wheels_up_flight.scene" ]] && continue
           f="${f##*/}"
           scenes="$scenes ${f%.scene}"
         done

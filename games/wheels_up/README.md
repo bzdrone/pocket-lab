@@ -1,43 +1,51 @@
-# Wheels Up 2D — flight test
+# Wheels Up 2D
 
-This is the first implementation slice, not the whole escape mission.
-The test starts in the Strix on the apron at Halberd Field. Follow the
-yellow taxi line north, slow down for the turn, then point east within
+Drive the Bruiser from Port Calloway through the gate at Halberd Field.
+Park near the Strix, get out, and walk to its cockpit to board. Follow
+the yellow taxi line north, slow for the turn, then point east within
 runway 09's centre lane. Hold throttle until liftoff. Once clear, bank
 right and follow the HUD arrow back over the marked circle in town.
-Flying over the circle at altitude ends the run. Restart works at any
-point.
+Flying over the circle at altitude ends the run. The current slice has
+no pursuit, so you can learn the route without a timer.
 
 ```sh
-pl run wheels_up
-# Or launch an existing build directly:
-./build/windows-native/pocket_lab.exe --scene wheels_up_flight
-./build/native-release/pocket_lab --scene wheels_up_flight
+pl run wheels_up          # the complete car → foot → jet run
+pl run wheels_up_flight   # practice from the apron in the jet
 ```
+
+Both names also work with `pocket_lab --scene NAME` in an existing build.
 
 | Action | Keyboard | Gamepad |
 |---|---|---|
 | Steer / bank | Left / Right | Left stick or D-pad left/right |
-| Throttle | Up | Bottom face button or D-pad up |
-| Ground brake | Down | Right face button or D-pad down |
+| Throttle | Up | Right trigger, bottom face button or D-pad up |
+| Brake / car reverse | Down | Left trigger, right face button or D-pad down |
+| Handbrake (car) | Space | Right shoulder |
+| Walk | Arrow keys | Left stick or D-pad |
+| Get out / get in | E | Top face button |
 | Retry | R or Enter | Start |
+
+The car must be stopped or moving slowly with at least one clear door.
+On foot you can get back in the car or board the jet from near its
+cockpit. Release held movement after a handoff to control the new body.
+Retry works at any point and starts the selected scene over.
 
 The jet lifts automatically when lined up and fast enough. It climbs on
 its own and flies at cruise power without throttle; holding throttle
 makes the airborne turn wider. The altitude display is relative to the
-prototype's cruising height. At low altitude the jet can still hit a
-ground obstacle. A collision during that part of the climb or leaving
-the flight area ends the run.
+prototype's cruising height. Hitting an obstacle during the low part of
+the climb or leaving the flight area ends the run.
 
-`scenes/wheels_up_flight.scene` owns the test layout. `flight.cpp` owns
-fixed-tick taxi, flight and finish rules; camera lead, aircraft scale,
-shadow and burner are presentation only. The jet is a drawn placeholder;
-the scene reuses Pocket Lab's city block sprites. There is no car,
-boarding, pursuit, or menu entry in this slice.
+`scenes/wheels_up.scene` owns the escape layout; `escape.cpp` owns the
+active body assignment, ground movement and handoff rules. The standalone
+apron layout is `scenes/wheels_up_flight.scene`. Both use `flight.cpp` for
+taxi, flight and finish rules. Camera lead, aircraft scale, shadow and
+burner are presentation only. Vehicles use placeholder art; the city
+reuses Pocket Lab block sprites. There's no menu entry yet.
 
-`wheels_up_tests` drives the real scene from taxi to finish at fixed
-ticks, checks runway and speed requirements, and tests ground, low and
-cleared obstacle encounters and retry. Camera feel, first-run legibility
-and handheld controls still need a hand playtest. See the
+`wheels_up_tests` drives the scene from the starting car through boarding
+and flight to finish, and checks runway rules, ground clearance, refused
+handoffs, held input and retry. First-run guidance, handling and
+handheld controls still need a hand playtest. See the
 [proposed first playable](../../PLAN.md#wheels-up-2d--proposed-first-playable)
-for the follow-on slices.
+for the pursuit slice.

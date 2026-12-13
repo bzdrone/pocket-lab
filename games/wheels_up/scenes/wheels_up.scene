@@ -1,0 +1,142 @@
+; First escape run, without pursuit. The player starts in the Bruiser.
+[scene format=1]
+
+[node name="WheelsUp" type="WheelsUpEscape"]
+first_turn = Vector2(880, 1280)
+second_turn = Vector2(880, 880)
+gate_position = Vector2(1120, 880)
+
+[node name="Field" type="WheelsUpField" parent="."]
+field_size = Vector2(3500, 1600)
+runway_origin = Vector2(1190, 350)
+runway_size = Vector2(1490, 120)
+apron_origin = Vector2(1250, 600)
+apron_size = Vector2(390, 248)
+taxiway_x = 1410
+landmark_position = Vector2(615, 1175)
+landmark_radius = 126
+
+[node name="MarketAvenue" type="WheelsUpRoad" parent="."]
+position = Vector2(75, 1220)
+size = Vector2(865, 120)
+
+[node name="DepotStreet" type="WheelsUpRoad" parent="."]
+position = Vector2(820, 820)
+size = Vector2(120, 460)
+
+[node name="BaseApproach" type="WheelsUpRoad" parent="."]
+position = Vector2(820, 820)
+size = Vector2(672, 120)
+
+[node name="ApronAccess" type="WheelsUpRoad" parent="."]
+position = Vector2(1374, 797)
+size = Vector2(118, 144)
+
+[node name="Diner" type="Block" parent="."]
+position = Vector2(239, 1150)
+size = Vector2(88, 72)
+
+[node name="Sprite" type="Sprite2D" parent="Diner"]
+texture = "res://assets/sprites/main-street-blocks-88.png"
+hframes = 4
+vframes = 2
+frame = 3
+
+[node name="Storefronts" type="Block" parent="."]
+position = Vector2(389, 1150)
+size = Vector2(88, 72)
+
+[node name="Sprite" type="Sprite2D" parent="Storefronts"]
+texture = "res://assets/sprites/main-street-blocks-88.png"
+hframes = 4
+vframes = 2
+frame = 4
+
+[node name="Hall" type="Block" parent="."]
+position = Vector2(598, 1090)
+size = Vector2(88, 72)
+
+[node name="Sprite" type="Sprite2D" parent="Hall"]
+texture = "res://assets/sprites/town-sweep-blocks-88.png"
+hframes = 4
+vframes = 2
+frame = 0
+
+[node name="Depot" type="Block" parent="."]
+position = Vector2(739, 1108)
+size = Vector2(88, 72)
+
+[node name="Sprite" type="Sprite2D" parent="Depot"]
+texture = "res://assets/sprites/town-sweep-blocks-88.png"
+hframes = 4
+vframes = 2
+frame = 7
+
+[node name="School" type="Block" parent="."]
+position = Vector2(419, 1400)
+size = Vector2(88, 72)
+
+[node name="Sprite" type="Sprite2D" parent="School"]
+texture = "res://assets/sprites/main-street-blocks-88.png"
+hframes = 4
+vframes = 2
+frame = 1
+
+[node name="TownSquare" type="Sprite2D" parent="."]
+position = Vector2(615, 1175)
+texture = "res://assets/sprites/main-street-blocks-88.png"
+hframes = 4
+vframes = 2
+frame = 7
+
+[node name="Hangar" type="Block" parent="."]
+position = Vector2(1669, 683)
+size = Vector2(104, 138)
+color = Color8(95, 103, 102)
+
+[node name="NorthFence" type="Block" parent="."]
+position = Vector2(1120, 410)
+size = Vector2(14, 820)
+color = Color8(93, 98, 84)
+
+[node name="SouthFence" type="Block" parent="."]
+position = Vector2(1120, 1270)
+size = Vector2(14, 660)
+color = Color8(93, 98, 84)
+
+[node name="Gatehouse" type="Block" parent="."]
+position = Vector2(1161, 976)
+size = Vector2(52, 48)
+color = Color8(137, 126, 105)
+
+[node name="Camera" type="Camera2D" parent="."]
+limit_left = 0
+limit_top = 0
+limit_right = 3500
+limit_bottom = 1600
+
+[node name="Car" type="WheelsUpCar" parent="."]
+position = Vector2(280, 1280)
+
+[node name="Shape" type="CollisionShape2D" parent="Car"]
+shape = Circle(18)
+
+[node name="Jet" type="WheelsUpJet" parent="."]
+position = Vector2(1410, 780)
+heading_degrees = -90
+practice = false
+collision_mask = 3
+
+[node name="Shape" type="CollisionShape2D" parent="Jet"]
+shape = Circle(28)
+
+[node name="Driver" type="WheelsUpDriver" parent="."]
+
+[node name="Shape" type="CollisionShape2D" parent="Driver"]
+shape = Circle(7)
+
+[node name="HudLayer" type="CanvasLayer" parent="."]
+
+[node name="GroundHud" type="WheelsUpGroundHud" parent="HudLayer"]
+
+[node name="FlightHud" type="WheelsUpFlightHud" parent="HudLayer"]

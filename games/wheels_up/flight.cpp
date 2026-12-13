@@ -33,7 +33,9 @@ Node* first_in_group(const SceneTree& tree, const char* group) {
     return nodes.empty() ? nullptr : nodes.front();
 }
 
-real_t get_steering(const Input& input) {
+}  // namespace
+
+real_t get_wheels_up_steering(const Input& input) {
     const real_t digital = input.get_axis("move_left", "move_right");
     if (!input.gamepad().connected) return digital;
     const real_t stick = input.gamepad().left_stick.x;
@@ -42,6 +44,17 @@ real_t get_steering(const Input& input) {
                                                  (1 - deadzone), 0.0f, 1.0f), stick);
     return std::abs(analog) > std::abs(digital) ? analog : digital;
 }
+
+void follow_wheels_up_camera(Node2D& body, Vec2 velocity, real_t delta, bool snap) {
+    Camera2D* camera = body.get_tree()->get_current_camera();
+    if (!camera) return;
+    const Vec2 lead = velocity.normalized() * std::min(velocity.length() * 0.39f, 126.0f);
+    const Vec2 target = body.get_global_position() + lead;
+    const real_t weight = snap ? 1.0f : 1.0f - std::exp(-8.0f * delta);
+    camera->position += (target - camera->position) * weight;
+}
+
+namespace {
 
 // Greybox art until the reviewed sprite sheets can be imported. The
 // local +x axis points through the nose, as it does in the sprite atlas.
@@ -66,7 +79,7 @@ protected:
     }
 
     void _draw(Canvas& canvas) override {
-        if (!jet_ || !field_) return;
+        if (!jet_ || !field_ || !jet_->is_in_group("players")) return;
         using Phase = WheelsUpJet::Phase;
         const Phase phase = jet_->get_phase();
         const Vec2 screen = get_tree()->viewport_size;
@@ -83,7 +96,8 @@ protected:
         }
 
         canvas.fill_rect({12, 12}, {screen.x - 24, 50}, {23, 28, 32, 225});
-        canvas.draw_text({22, 19}, "HALBERD FIELD / FLIGHT TEST", kAmber);
+        canvas.draw_text({22, 19}, jet_->is_practice() ? "HALBERD FIELD / FLIGHT TEST" :
+                                                        "HALBERD FIELD / STRIX", kAmber);
         canvas.draw_text({22, 37}, objective, kInk, 2);
         if (phase == Phase::Flying) {
             const Vec2 towards = (field_->get_landmark_position() - jet_->get_global_position()).normalized();
@@ -146,6 +160,10 @@ bool WheelsUpField::_set(std::string_view key, const Value& value) {
     return Node2D::_set(key, value);
 }
 
+void WheelsUpField::_ready() {
+    jet_ = static_cast<WheelsUpJet*>(first_in_group(*get_tree(), "wheels_up_jet"));
+}
+
 bool WheelsUpField::is_on_runway(Vec2 point) const {
     return contains(runway_origin_, runway_size_, point - get_global_position());
 }
@@ -203,22 +221,24 @@ void WheelsUpField::_draw(Canvas& canvas) {
                                {taxiway_x_ + 28, center_y + 7}};
     canvas.fill_polygon(taxi_arrow, 3, kAmber);
 
-    // The landmark circle is also the finish volume's ground footprint.
-    canvas.stroke_circle(landmark_, landmark_radius_, kAmber);
-    canvas.stroke_circle(landmark_, landmark_radius_ - 2, kAmber);
-    canvas.fill_circle(landmark_, 12, kAmber);
+    // Show the finish footprint once it is relevant, not during the drive.
+    if (jet_ && jet_->has_ground_clearance()) {
+        canvas.stroke_circle(landmark_, landmark_radius_, kAmber);
+        canvas.stroke_circle(landmark_, landmark_radius_ - 2, kAmber);
+        canvas.fill_circle(landmark_, 12, kAmber);
+    }
 }
 
 WheelsUpJet::WheelsUpJet() : CharacterBody2D("WheelsUpJet") {
     motion_mode = MotionMode::Floating;
     collision_layer = kLayerPlayer;
     collision_mask = kLayerWorld;
-    add_to_group("players");
     add_to_group("wheels_up_jet");
 }
 
 bool WheelsUpJet::_set(std::string_view key, const Value& value) {
     if (key == "heading_degrees") return value.get(&spawn_heading_degrees_);
+    if (key == "practice") return value.get(&practice_);
     return CharacterBody2D::_set(key, value);
 }
 
@@ -227,6 +247,7 @@ void WheelsUpJet::_ready() {
     spawn_ = position;
     ground_layer_ = collision_layer;
     ground_mask_ = collision_mask;
+    if (practice_) add_to_group("players");
     reset_flight();
 }
 
@@ -238,7 +259,7 @@ void WheelsUpJet::reset_flight() {
     velocity = {};
     collision_layer = ground_layer_;
     collision_mask = ground_mask_;
-    update_camera(0, true);
+    if (practice_) follow_wheels_up_camera(*this, {}, 0, true);
 }
 
 bool WheelsUpJet::has_ground_clearance() const {
@@ -249,26 +270,23 @@ bool WheelsUpJet::is_lined_up() const {
     return field_ && field_->is_in_takeoff_lane(get_global_position()) && std::cos(heading_) >= kAlignedDot;
 }
 
-void WheelsUpJet::update_camera(real_t delta, bool snap) {
-    Camera2D* camera = get_tree()->get_current_camera();
-    if (!camera) return;
-    const Vec2 lead = velocity.normalized() * std::min(speed_ * 0.39f, 126.0f);
-    const Vec2 target = get_global_position() + lead;
-    const real_t weight = snap ? 1.0f : 1.0f - std::exp(-8.0f * delta);
-    camera->position += (target - camera->position) * weight;
+Vec2 WheelsUpJet::get_cockpit_position() const {
+    return get_global_position() + Vec2{30, 0}.rotated(heading_);
 }
 
 void WheelsUpJet::_physics_process(double delta) {
-    if (!field_) return;
+    if (!practice_) return;
     const Input& input = get_tree()->input();
     if (input.is_action_just_pressed("restart")) {
         reset_flight();
-        return;
+    } else {
+        step_flight(input, static_cast<real_t>(delta));
     }
-    if (phase_ == Phase::Finished || phase_ == Phase::Failed) return;
+}
 
-    const real_t dt = static_cast<real_t>(delta);
-    const real_t steer = get_steering(input);
+void WheelsUpJet::step_flight(const Input& input, real_t dt) {
+    if (!field_ || phase_ == Phase::Finished || phase_ == Phase::Failed) return;
+    const real_t steer = get_wheels_up_steering(input);
     const real_t throttle = std::max(input.get_action_strength("move_up"), input.get_action_strength("accelerate"));
     const real_t brake = std::max(input.get_action_strength("move_down"), input.get_action_strength("brake"));
     const real_t power = throttle * (1 - brake);
@@ -310,7 +328,7 @@ void WheelsUpJet::_physics_process(double delta) {
         phase_ = Phase::Finished;
     }
     if (phase_ == Phase::Failed || phase_ == Phase::Finished) velocity = {};
-    update_camera(dt, false);
+    follow_wheels_up_camera(*this, velocity, dt);
 }
 
 void WheelsUpJet::_draw(Canvas& canvas) {

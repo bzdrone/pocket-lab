@@ -1,0 +1,394 @@
+#include <algorithm>
+#include <cmath>
+#include <numbers>
+
+#include "engine/input_prompts.h"
+#include "engine/scene_file.h"
+#include "engine/scene_tree.h"
+#include "game/common.h"
+#include "game/scenes.h"
+#include "games/wheels_up/flight.h"
+
+namespace pocket {
+namespace {
+
+constexpr uint32_t kGroundMask = kLayerWorld | kLayerPlayer;
+constexpr real_t kExitSpeed = 32;
+constexpr real_t kDoorOffset = 29;
+constexpr real_t kBoardRange = 27;
+constexpr Color kInk{237, 234, 211};
+constexpr Color kAmber{255, 206, 86};
+
+Vec2 heading_vector(real_t heading) { return Vec2{1, 0}.rotated(heading); }
+
+bool movement_held(const Input& input) {
+    return input.is_action_pressed("move_up") || input.is_action_pressed("move_down") ||
+           input.is_action_pressed("move_left") || input.is_action_pressed("move_right") ||
+           input.is_action_pressed("accelerate") || input.is_action_pressed("brake") ||
+           input.is_action_pressed("handbrake") || get_wheels_up_steering(input) != 0;
+}
+
+class WheelsUpRoad : public Node2D {
+public:
+    WheelsUpRoad() : Node2D("WheelsUpRoad") {}
+
+protected:
+    bool _set(std::string_view key, const Value& value) override {
+        if (key == "size") return value.get(&size_);
+        return Node2D::_set(key, value);
+    }
+
+    void _draw(Canvas& canvas) override {
+        const bool vertical = size_.y > size_.x;
+        const real_t length = vertical ? size_.y : size_.x;
+        canvas.fill_rect({}, size_, {72, 76, 77});
+        for (real_t d = 16; d + 24 <= length - 16; d += 58) {
+            const Vec2 origin = vertical ? Vec2{size_.x / 2 - 1, d} : Vec2{d, size_.y / 2 - 1};
+            canvas.fill_rect(origin, vertical ? Vec2{2, 24} : Vec2{24, 2}, {205, 184, 107});
+        }
+    }
+
+private:
+    Vec2 size_{};
+};
+
+class WheelsUpCar : public CharacterBody2D {
+public:
+    WheelsUpCar() : CharacterBody2D("WheelsUpCar") {
+        motion_mode = MotionMode::Floating;
+        collision_layer = kLayerPlayer;
+        collision_mask = kGroundMask;
+        add_to_group("wheels_up_car");
+    }
+
+    Vec2 get_door_position(real_t side) const {
+        return get_global_position() + Vec2{0, kDoorOffset * side}.rotated(rotation);
+    }
+
+    void park() {
+        velocity = {};
+        yaw_rate_ = 0;
+        braking_ = false;
+    }
+
+    void drive(const Input& input, real_t dt) {
+        const real_t throttle = std::max(input.get_action_strength("move_up"), input.get_action_strength("accelerate"));
+        const real_t brake = std::max(input.get_action_strength("move_down"), input.get_action_strength("brake"));
+        const bool handbrake = input.is_action_pressed("handbrake");
+        const real_t old_forward = velocity.dot(heading_vector(rotation));
+        const real_t direction = old_forward < -8 ? -1.0f : 1.0f;
+        const real_t steer = get_wheels_up_steering(input) * direction;
+        const real_t steer_scale = std::clamp(velocity.length() / 76, 0.0f, 1.0f);
+        const real_t yaw = steer * steer_scale * (handbrake ? 3.1f : 2.35f);
+        yaw_rate_ += (yaw - yaw_rate_) * (1 - std::exp(-13 * dt));
+        rotation = std::remainder(rotation + yaw_rate_ * dt, 2 * std::numbers::pi_v<real_t>);
+
+        // Preserve velocity across the turn; bleed sideways slip separately.
+        const Vec2 forward = heading_vector(rotation);
+        const Vec2 right{-forward.y, forward.x};
+        real_t speed = velocity.dot(forward);
+        if (brake > 0) {
+            speed = speed > 0.5f ? std::max(0.0f, speed - 560 * brake * dt)
+                                  : speed - 110 * brake * dt;
+        } else if (throttle > 0) {
+            speed += 240 * throttle * dt;
+        } else {
+            speed *= std::exp(-2.8f * dt);
+        }
+        if (handbrake) speed *= std::exp(-3.8f * dt);
+        const real_t slip = velocity.dot(right) * std::exp(-(handbrake ? 2.2f : 8.4f) * dt);
+        velocity = forward * std::clamp(speed, -62.0f, 242.0f) + right * slip;
+        move_and_slide();
+        braking_ = brake > 0 || handbrake;
+    }
+
+protected:
+    void _draw(Canvas& canvas) override {
+        canvas.fill_rect({-18, -8}, {40, 21}, {26, 29, 23, 120});
+        canvas.fill_rect({-20, -10}, {40, 20}, {214, 97, 40});
+        canvas.fill_rect({-10, -8}, {17, 16}, {38, 52, 56});
+        canvas.fill_rect({-5, -8}, {7, 16}, {194, 84, 34});
+        canvas.fill_rect({8, -4}, {11, 2}, {52, 45, 44});
+        canvas.fill_rect({8, 2}, {11, 2}, {52, 45, 44});
+        const Color rear = braking_ ? Color{255, 99, 68} : Color{127, 48, 35};
+        for (const real_t y : {-8.0f, 4.0f}) {
+            canvas.fill_rect({-20, y}, {3, 4}, rear);
+            canvas.fill_rect({18, y}, {2, 4}, kInk);
+        }
+    }
+
+private:
+    real_t yaw_rate_ = 0;
+    bool braking_ = false;
+};
+
+class WheelsUpDriver : public CharacterBody2D {
+public:
+    WheelsUpDriver() : CharacterBody2D("WheelsUpDriver") {
+        motion_mode = MotionMode::Floating;
+        set_on_foot(false);
+        add_to_group("wheels_up_driver");
+    }
+
+    void set_on_foot(bool on_foot) {
+        visible = on_foot;
+        collision_layer = on_foot ? kLayerPlayer : 0;
+        collision_mask = on_foot ? kGroundMask : 0;
+        velocity = {};
+    }
+
+    void walk(const Input& input) {
+        Vec2 direction{input.get_axis("move_left", "move_right"), input.get_axis("move_up", "move_down")};
+        if (direction.dot(direction) > 1) direction = direction.normalized();
+        velocity = direction * 120;
+        if (velocity != Vec2{}) rotation = std::atan2(velocity.y, velocity.x);
+        move_and_slide();
+    }
+
+protected:
+    void _draw(Canvas& canvas) override {
+        canvas.fill_circle({1, 2}, 8, {27, 29, 23, 155});
+        canvas.fill_rect({-6, -7}, {9, 14}, {211, 195, 155});
+        canvas.fill_circle({3, 0}, 5, {212, 158, 100});
+        canvas.fill_circle({1, 0}, 4, {68, 45, 35});
+    }
+};
+
+class WheelsUpEscape : public Node {
+public:
+    enum class Mode { Car, Foot, Jet };
+    enum class Interaction { None, GetOut, SlowDown, ExitBlocked, BoardCar, BoardJet };
+
+    WheelsUpEscape() : Node("WheelsUpEscape") { add_to_group("wheels_up_escape"); }
+
+    bool is_before_flight() const { return car_ && driver_ && jet_ && mode_ != Mode::Jet; }
+    bool is_walking() const { return mode_ == Mode::Foot; }
+    bool needs_neutral_input() const { return wait_for_neutral_; }
+
+    Vec2 get_guidance() const {
+        const Vec2 player = body_->get_global_position();
+        if (mode_ == Mode::Car && player.x < gate_.x) {
+            if (player.x < first_turn_.x - 48 && player.y > first_turn_.y - 48) return first_turn_ - player;
+            if (player.y > second_turn_.y + 46) return second_turn_ - player;
+            return gate_ - player;
+        }
+        return jet_->get_cockpit_position() - player;
+    }
+
+    const char* get_objective() const {
+        if (mode_ == Mode::Foot) return "REACH THE STRIX COCKPIT";
+        return get_guidance().length() < 165 && body_->get_global_position().x > gate_.x
+                   ? "PARK NEAR THE STRIX" : "DRIVE TO HALBERD FIELD";
+    }
+
+    Interaction get_interaction() const { return interaction_; }
+
+private:
+    Interaction select_interaction(Vec2* exit = nullptr) const {
+        if (mode_ == Mode::Car) {
+            if (car_->velocity.length() > kExitSpeed) return Interaction::SlowDown;
+            for (const real_t side : {-1.0f, 1.0f}) {
+                const Vec2 door = car_->get_door_position(side);
+                if (is_clear_for_driver(door, kGroundMask)) {
+                    if (exit) *exit = door;
+                    return Interaction::GetOut;
+                }
+            }
+            return Interaction::ExitBlocked;
+        }
+        if (mode_ == Mode::Jet) return Interaction::None;
+        if (can_reach(jet_->get_cockpit_position())) return Interaction::BoardJet;
+        if (can_reach(car_->get_door_position(-1)) || can_reach(car_->get_door_position(1))) {
+            return Interaction::BoardCar;
+        }
+        return Interaction::None;
+    }
+
+protected:
+    bool _set(std::string_view key, const Value& value) override {
+        if (key == "first_turn") return value.get(&first_turn_);
+        if (key == "second_turn") return value.get(&second_turn_);
+        if (key == "gate_position") return value.get(&gate_);
+        return Node::_set(key, value);
+    }
+
+    void _ready() override {
+        const auto find = [this](const char* group) -> Node* {
+            const auto nodes = get_tree()->get_nodes_in_group(group);
+            return nodes.empty() ? nullptr : nodes.front();
+        };
+        car_ = static_cast<WheelsUpCar*>(find("wheels_up_car"));
+        driver_ = static_cast<WheelsUpDriver*>(find("wheels_up_driver"));
+        jet_ = static_cast<WheelsUpJet*>(find("wheels_up_jet"));
+        if (!car_ || !driver_ || !jet_) return;
+        body_ = car_;
+        body_->add_to_group("players");
+        follow_wheels_up_camera(*body_, {}, 0, true);
+        interaction_ = select_interaction();
+    }
+
+    void _physics_process(double delta) override {
+        if (!body_ || restart_queued_) return;
+        const Input& input = get_tree()->input();
+        if (input.is_action_just_pressed("restart")) {
+            restart_queued_ = true;
+            get_tree()->reload_current_scene();
+            return;
+        }
+        if (input.is_action_just_pressed("interact") && try_interact(input)) {
+            interaction_ = select_interaction();
+            return;
+        }
+        if (wait_for_neutral_) {
+            if (movement_held(input)) {
+                follow_wheels_up_camera(*body_, {}, static_cast<real_t>(delta));
+                return;
+            }
+            wait_for_neutral_ = false;
+        }
+        const auto dt = static_cast<real_t>(delta);
+        switch (mode_) {
+            case Mode::Car: car_->drive(input, dt); break;
+            case Mode::Foot: driver_->walk(input); break;
+            case Mode::Jet: jet_->step_flight(input, dt); return;
+        }
+        follow_wheels_up_camera(*body_, body_->velocity, dt);
+        interaction_ = select_interaction();
+    }
+
+private:
+    bool is_clear_for_driver(Vec2 point, uint32_t mask) const {
+        // Query the real driver shape without committing to a body change.
+        const Vec2 old_position = driver_->position;
+        const uint32_t old_mask = driver_->collision_mask;
+        driver_->position = point;  // the run's three bodies are root children
+        driver_->collision_mask = mask;
+        Contact contact;
+        CollisionObject2D* collider = nullptr;
+        const bool clear = !get_tree()->physics_space().find_overlap(*driver_, {}, &contact, &collider);
+        driver_->position = old_position;
+        driver_->collision_mask = old_mask;
+        return clear;
+    }
+
+    bool can_reach(Vec2 target) const {
+        const Vec2 from = driver_->get_global_position();
+        if ((target - from).length() > kBoardRange) return false;
+        // Only walls matter along this short reach, not the vehicle itself.
+        for (int i = 1; i <= 4; ++i) {
+            if (!is_clear_for_driver(from + (target - from) * (static_cast<real_t>(i) / 4), kLayerWorld)) return false;
+        }
+        return true;
+    }
+
+    bool try_interact(const Input& input) {
+        Vec2 exit;
+        switch (select_interaction(&exit)) {
+            case Interaction::GetOut:
+                car_->park();
+                driver_->position = exit;
+                driver_->rotation = car_->rotation;
+                select_body(Mode::Foot, *driver_, input);
+                return true;
+            case Interaction::BoardCar:
+                select_body(Mode::Car, *car_, input);
+                return true;
+            case Interaction::BoardJet:
+                select_body(Mode::Jet, *jet_, input);
+                return true;
+            default: return false;
+        }
+    }
+
+    void select_body(Mode mode, CharacterBody2D& body, const Input& input) {
+        body_->remove_from_group("players");
+        driver_->set_on_foot(mode == Mode::Foot);
+        mode_ = mode;
+        body_ = &body;
+        body_->add_to_group("players");
+        // Walking or driving input held across a handoff must not taxi the jet
+        // or move the driver until the player releases the old controls.
+        wait_for_neutral_ = movement_held(input);
+        follow_wheels_up_camera(*body_, {}, static_cast<real_t>(get_tree()->get_physics_delta()));
+    }
+
+    WheelsUpCar* car_ = nullptr;
+    WheelsUpDriver* driver_ = nullptr;
+    WheelsUpJet* jet_ = nullptr;
+    CharacterBody2D* body_ = nullptr;
+    Mode mode_ = Mode::Car;
+    Vec2 first_turn_{};
+    Vec2 second_turn_{};
+    Vec2 gate_{};
+    Interaction interaction_ = Interaction::None;
+    bool wait_for_neutral_ = false;
+    bool restart_queued_ = false;
+};
+
+class WheelsUpGroundHud : public Node {
+public:
+    WheelsUpGroundHud() : Node("WheelsUpGroundHud") {}
+
+protected:
+    void _ready() override {
+        const auto runs = get_tree()->get_nodes_in_group("wheels_up_escape");
+        if (!runs.empty()) run_ = static_cast<WheelsUpEscape*>(runs.front());
+    }
+
+    void _draw(Canvas& canvas) override {
+        if (!run_ || !run_->is_before_flight()) return;
+        using Interaction = WheelsUpEscape::Interaction;
+        const Vec2 view = get_tree()->viewport_size;
+        const InputDevice device = get_tree()->input().active_device();
+        constexpr Color panel{23, 28, 32, 225};
+        canvas.fill_rect({12, 12}, {view.x - 24, 50}, panel);
+        canvas.draw_text({22, 19}, run_->is_walking() ? "HALBERD FIELD / ON FOOT" : "PORT CALLOWAY / BRUISER", kAmber);
+        canvas.draw_text({22, 37}, run_->get_objective(), kInk, 2);
+        const Vec2 direction = run_->get_guidance().normalized();
+        const Vec2 side{-direction.y, direction.x};
+        const Vec2 center{view.x - 40, 37};
+        const Vec2 arrow[] = {center + direction * 13, center - direction * 9 + side * 8,
+                              center - direction * 9 - side * 8};
+        canvas.fill_polygon(arrow, 3, kAmber);
+
+        const real_t y = view.y - 75;
+        canvas.fill_rect({12, y}, {view.x - 24, 50}, panel);
+        const auto interact = prompt_for_action("interact", device);
+        switch (run_->get_interaction()) {
+            case Interaction::GetOut: draw_prompt_line(canvas, {22, y + 10}, "GET OUT ", interact, "", 2, kInk, kAmber); break;
+            case Interaction::BoardCar: draw_prompt_line(canvas, {22, y + 10}, "GET IN BRUISER ", interact, "", 2, kInk, kAmber); break;
+            case Interaction::BoardJet: draw_prompt_line(canvas, {22, y + 10}, "GET IN STRIX ", interact, "", 2, kInk, kAmber); break;
+            case Interaction::SlowDown: canvas.draw_text({22, y + 10}, "SLOW TO GET OUT", kInk, 2); break;
+            case Interaction::ExitBlocked: canvas.draw_text({22, y + 10}, "EXIT BLOCKED", kInk, 2); break;
+            case Interaction::None: break;
+        }
+        if (run_->needs_neutral_input()) {
+            canvas.draw_text({22, y + 34}, "RELEASE MOVEMENT TO TAKE CONTROL", kAmber);
+        } else if (run_->is_walking()) {
+            canvas.draw_text({22, y + 34}, device == InputDevice::Gamepad ? "STICK TO WALK" : "ARROWS TO WALK", kInk);
+        } else {
+            const auto throttle = prompt_for_action("accelerate", device);
+            const auto brake = prompt_for_action("brake", device);
+            canvas.draw_text({22, y + 34}, device == InputDevice::Gamepad ? "STICK STEER" : "LEFT/RIGHT STEER", kInk);
+            draw_prompt_line(canvas, {164, y + 34}, "THROTTLE ", throttle, "", 1, kInk, kAmber);
+            draw_prompt_line(canvas, {300, y + 34}, "BRAKE ", brake, "", 1, kInk, kAmber);
+        }
+        draw_prompt_line(canvas, {view.x - 156, y + 10}, "RETRY ", prompt_for_action("restart", device),
+                         "", 1, kInk, kAmber);
+    }
+
+private:
+    const WheelsUpEscape* run_ = nullptr;
+};
+
+}  // namespace
+
+void register_wheels_up_escape_types(NodeRegistry& registry) {
+    registry.add<WheelsUpEscape>("WheelsUpEscape");
+    registry.add<WheelsUpRoad>("WheelsUpRoad");
+    registry.add<WheelsUpCar>("WheelsUpCar");
+    registry.add<WheelsUpDriver>("WheelsUpDriver");
+    registry.add<WheelsUpGroundHud>("WheelsUpGroundHud");
+}
+
+}  // namespace pocket

@@ -14,7 +14,8 @@ void register_common_types(NodeRegistry& registry);   // common.h
 void register_side_types(NodeRegistry& registry);     // Runner, Patroller, Backdrop
 void register_town_sweep_types(NodeRegistry& registry);  // Streets and waves
 void register_time_to_spare_types(NodeRegistry& registry);  // Time to Spare rally
-void register_wheels_up_types(NodeRegistry& registry);  // Wheels Up flight test
+void register_wheels_up_types(NodeRegistry& registry);  // Wheels Up flight
+void register_wheels_up_escape_types(NodeRegistry& registry);
 void register_input_types(NodeRegistry& registry);    // PenTrail, InputReadout
 void register_menu_types(NodeRegistry& registry);     // LabMenu, MenuEntry
 void register_online_types(NodeRegistry& registry);   // OnlineScreen

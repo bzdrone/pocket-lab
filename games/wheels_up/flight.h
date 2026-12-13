@@ -4,6 +4,12 @@
 
 namespace pocket {
 
+class Input;
+class WheelsUpJet;
+
+real_t get_wheels_up_steering(const Input& input);
+void follow_wheels_up_camera(Node2D& body, Vec2 velocity, real_t delta, bool snap = false);
+
 class WheelsUpField : public Node2D {
 public:
     WheelsUpField();
@@ -16,9 +22,11 @@ public:
 
 protected:
     bool _set(std::string_view key, const Value& value) override;
+    void _ready() override;
     void _draw(Canvas& canvas) override;
 
 private:
+    const WheelsUpJet* jet_ = nullptr;
     Vec2 size_{};
     Vec2 runway_origin_{};
     Vec2 runway_size_{};
@@ -37,12 +45,16 @@ public:
 
     WheelsUpJet();
 
+    bool is_practice() const { return practice_; }
     Phase get_phase() const { return phase_; }
     real_t get_speed() const { return speed_; }
     real_t get_altitude() const { return altitude_; }
     real_t get_heading() const { return heading_; }
     bool has_ground_clearance() const;
     bool is_lined_up() const;
+    Vec2 get_cockpit_position() const;
+    // A managed jet advances only when the escape run assigns it input.
+    void step_flight(const Input& input, real_t delta);
     static constexpr real_t takeoff_speed = 245;
 
 protected:
@@ -53,7 +65,8 @@ protected:
 
 private:
     void reset_flight();
-    void update_camera(real_t delta, bool snap);
+
+    bool practice_ = true;
 
     const WheelsUpField* field_ = nullptr;
     Vec2 spawn_{};

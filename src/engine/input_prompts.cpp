@@ -46,6 +46,11 @@ PromptGlyph prompt_for_action(std::string_view action, InputDevice device) {
         if (pointer_touch) return {PromptGlyphKind::Text, "TAP", 0};
         return {PromptGlyphKind::Text, "R", 0};
     }
+    if (action == "interact") {
+        if (device == InputDevice::Gamepad) return {PromptGlyphKind::FaceDiamond, "", kFaceNorth};
+        if (pointer_touch) return {};
+        return {PromptGlyphKind::Text, "E", 0};
+    }
     if (action == "fire") {
         if (device == InputDevice::Gamepad) return {PromptGlyphKind::FaceDiamond, "", kFaceSouth};
         if (pointer_touch) return {PromptGlyphKind::Text, "HOLD", 0};

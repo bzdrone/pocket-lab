@@ -229,7 +229,7 @@ constexpr KeyAction kKeyActions[] = {
     {SDL_SCANCODE_P, "pause"},          {SDL_SCANCODE_RETURN, "restart"},
     {SDL_SCANCODE_S, "move_down"},
     {SDL_SCANCODE_F1, "debug_collisions"},
-    {SDL_SCANCODE_ESCAPE, "back"},
+    {SDL_SCANCODE_ESCAPE, "back"},     {SDL_SCANCODE_E, "interact"},
 };
 
 struct ButtonAction {
@@ -254,6 +254,7 @@ constexpr ButtonAction kButtonActions[] = {
     {SDL_GAMEPAD_BUTTON_WEST, "handbrake"},
     {SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, "handbrake"},
     {SDL_GAMEPAD_BUTTON_NORTH, "next_stage"},
+    {SDL_GAMEPAD_BUTTON_NORTH, "interact"},
     {SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, "switch_tyres"},
     {SDL_GAMEPAD_BUTTON_START, "restart"},
     {SDL_GAMEPAD_BUTTON_START, "pause"},
@@ -264,7 +265,7 @@ constexpr ButtonAction kButtonActions[] = {
 constexpr const char* kPlatformActions[] = {
     "move_left",    "move_right", "move_up",    "move_down",  "jump",
     "fire",         "accelerate", "brake",      "handbrake",  "switch_tyres",
-    "next_stage",   "restart",    "pause",      "debug_collisions", "back",
+    "next_stage",   "restart",    "pause",      "debug_collisions", "back", "interact",
 };
 
 constexpr float kStickDeadzone = 0.35f;

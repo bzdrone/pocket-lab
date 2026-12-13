@@ -800,11 +800,12 @@ liftoff comes from lining up and reaching speed on the runway, not from
 an elapsed timer. Try automatic liftoff first; add a separate pull-up
 control only if it gives the player a meaningful choice.
 
-**Slice 1 is in place:** `pl run wheels_up` opens the
-[flight test](games/wheels_up/README.md). Fixed-tick tests complete the
-route from apron to overflight. The jet art
-is a placeholder; it does not block the car-to-jet handoff. Keep camera
-and handling tuning open for playtesting.
+**Slices 1–2 are in place:** `pl run wheels_up` opens the
+[escape run](games/wheels_up/README.md) without pursuit.
+`pl run wheels_up_flight` opens the standalone apron-to-overflight test.
+Fixed-tick tests complete the connected route and exercise the handoff
+and retry rules. Vehicles still use placeholder art; test route guidance,
+controls and camera feel by hand before tuning the pursuit slice.
 
 ### Slices
 

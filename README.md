@@ -49,7 +49,7 @@ ctest --preset native-debug            # run the tests
 ./build/native-release/pocket_lab      # open the window (after a release build)
 ./build/native-release/pocket_lab --scene townsweep      # three towns
 ./build/native-release/pocket_lab --scene time_to_spare  # eight-stage rally
-./build/native-release/pocket_lab --scene wheels_up_flight  # Wheels Up flight test
+./build/native-release/pocket_lab --scene wheels_up     # Wheels Up escape run
 ./build/native-debug/pocket_lab --headless --scene side   # no window, scripted input
 ./build/native-debug/pocket_lab --headless --scene townsweep --frames 1800 --fire  # ...only holding fire
 ```
@@ -347,6 +347,10 @@ events have arrived.
   `Side Yard`, `Input Test`, and `Quit`). The default scene for `pocket_lab`
   and for `PocketLab.sh` on the handheld; `Select`, `Menu` (Guide), or `Esc`
   returns here from a launched game and quits from the menu.
+- **`wheels_up`**: drive from Port Calloway to Halberd Field, get out of
+  the car, board the jet, then take off and bank back over town. Pursuit
+  is not in this slice. Use `wheels_up_flight` to start on the apron.
+  See the [Wheels Up README](games/wheels_up/README.md).
 - **`side`**: a side-on yard twice the screen's width, with
   the camera following the player. Move with the arrows or A/D, jump
   with Space, W or Up, and pause with `Esc`, `P`, `Start`, `Select`, or
