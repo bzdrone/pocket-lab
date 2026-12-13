@@ -28,6 +28,8 @@ pl run wheels_up_flight   # practice from the apron in the jet
 ```
 
 Both names also work with `pocket_lab --scene NAME` in an existing build.
+The main menu lists Wheels Up on page one and Wheels Up / Flight Practice
+on page two.
 
 | Action | Keyboard | Gamepad |
 |---|---|---|
@@ -67,7 +69,6 @@ nearest of 32 headings and rotates the remaining angle in `ground_sprite.h`.
 Braking lights the Bruiser's tail lights. Each light bar flashes in sync
 with its glow and goes dark when idle. The driver takes alternating steps
 based on distance traveled. The city reuses Pocket Lab block sprites.
-There's no menu entry yet.
 
 ## Sound
 

@@ -65,7 +65,7 @@ private:
 
     std::vector<_SDL_GameController*> controllers_;
     int32_t active_gamepad_id_ = -1;
-    bool saw_explicit_input_ = false;
+    bool startup_events_processed_ = false;
     std::vector<uint8_t> key_down_;
     std::vector<real_t> prev_action_strength_;
 };

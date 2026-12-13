@@ -67,6 +67,9 @@ is; history belongs in Git.
 - **Device-aware input prompts** (decided 2026-12-08): `Input` tracks the
   active `InputDevice` (`KeyboardMouse`, `Gamepad`, `Touch`, `Pen`) and a
   platform-neutral `GamepadState` populated by both SDL3 and SDL2.
+  Controllers reported in the first event poll leave keyboard prompts in
+  place. A later connection, button press or motion beyond the dead zone
+  switches to gamepad prompts.
   Game-facing prompts (`src/engine/input_prompts.*`, used by `Hud`) swap
   automatically for the active device: gamepad face prompts draw a
   4-button diamond with the active direction filled, bumpers/system
@@ -77,8 +80,10 @@ is; history belongs in Git.
   readouts alongside pen and touch.
 - **Choosing the game (menu scene for now, decided 2026-12-10):**
   `pocket_lab` registers all games and provides a built-in `scenes/menu.scene`
-  picker (including a `QUIT` option), which `scripts/port/PocketLab.sh`
-  launches by default on the handheld. `Select` / `Esc` returns to the menu
+  picker, launched by default on the handheld by `scripts/port/PocketLab.sh`.
+  Page through three titles at a time. Online and Quit stay outside the
+  selection order and have direct shortcuts on every page.
+  `Select` / `Esc` returns to the menu
   from a launched game and quits from the menu (or when a scene is launched
   directly via `--scene NAME`). Revisit separate executables per game if
   games diverge in compile-time options.

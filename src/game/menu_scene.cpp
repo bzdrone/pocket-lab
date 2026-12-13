@@ -17,10 +17,24 @@ namespace pocket {
 namespace {
 
 constexpr real_t kCardX = 56.0f;
-constexpr real_t kCardY0 = 78.0f;
 constexpr real_t kCardW = 608.0f;
-constexpr real_t kCardH = 48.0f;  // six cards fit above the prompt bar at y 420
-constexpr real_t kCardGap = 8.0f;
+constexpr int kPageSize = 3;
+
+struct MenuBox {
+    Vec2 pos, size;
+    bool contains(Vec2 p) const {
+        return p.x >= pos.x && p.x < pos.x + size.x && p.y >= pos.y && p.y < pos.y + size.y;
+    }
+};
+
+constexpr MenuBox kOnline{{392, 20}, {132, 44}};
+constexpr MenuBox kQuit{{536, 20}, {128, 44}};
+constexpr MenuBox kPrevious{{56, 352}, {128, 44}};
+constexpr MenuBox kNext{{536, 352}, {128, 44}};
+
+MenuBox card(int row) {
+    return {{kCardX, 100.0f + row * 82.0f}, {kCardW, 72}};
+}
 
 constexpr Color kBg{18, 23, 32, 255};
 constexpr Color kAccent{120, 235, 255, 255};
@@ -40,7 +54,7 @@ constexpr real_t kPauseFooterH = 40.0f;
 constexpr Color kPauseScrim{8, 11, 18, 175};
 
 // One selectable row in scenes/menu.scene.
-// Properties: title, subtitle, scene, quit.
+// Properties: title, subtitle, scene.
 class MenuEntry : public Node {
 public:
     MenuEntry() : Node("MenuEntry") { add_to_group("menu_entries"); }
@@ -48,14 +62,12 @@ public:
     std::string title;
     std::string subtitle;
     std::string scene;
-    bool quit = false;
 
 protected:
     bool _set(std::string_view key, const Value& value) override {
         if (key == "title") return value.get(&title);
         if (key == "subtitle") return value.get(&subtitle);
         if (key == "scene") return value.get(&scene);
-        if (key == "quit") return value.get(&quit);
         return Node::_set(key, value);
     }
 };
@@ -66,107 +78,122 @@ public:
     LabMenu() : Node("LabMenu") { add_to_group("lab_menu"); }
 
 protected:
-    void _ready() override {
-        if (SceneTree* tree = get_tree()) {
-            pointer_was_down_ = tree->input().pointer().down;
-        }
+    bool _set(std::string_view key, const Value& value) override {
+        if (key == "online_scene") return value.get(&online_scene_);
+        return Node::_set(key, value);
     }
 
-    void _physics_process(double delta) override {
-        (void)delta;
+    void _ready() override {
+        pointer_was_down_ = get_tree()->input().pointer().down;
+    }
+
+    void _physics_process(double) override {
         SceneTree* tree = get_tree();
-        const std::vector<MenuEntry*> entries = collect_entries(tree);
-        if (entries.empty()) return;
-
-        const int count = static_cast<int>(entries.size());
-        selected_ = ((selected_ % count) + count) % count;
-
         const Input& input = tree->input();
-        if (input.is_action_just_pressed("move_up")) {
-            selected_ = (selected_ + count - 1) % count;
+        const auto& pointer = input.pointer();
+        const bool tapped = pointer.down && !pointer_was_down_;
+        pointer_was_down_ = pointer.down;
+
+        // BackNavigator handles the back shortcut. Neither action takes list focus.
+        if (input.is_action_just_pressed("back")) return;
+        if (tapped && kQuit.contains(pointer.position)) {
+            tree->quit();
+            return;
         }
-        if (input.is_action_just_pressed("move_down")) {
-            selected_ = (selected_ + 1) % count;
+        if (!online_scene_.empty() && (input.is_action_just_pressed("interact") ||
+                                      (tapped && kOnline.contains(pointer.position)))) {
+            tree->change_scene_to_file(online_scene_);
+            return;
         }
 
-        const bool pointer_down = input.pointer().down;
-        const bool pointer_tapped = pointer_down && !pointer_was_down_;
-        pointer_was_down_ = pointer_down;
-        if (pointer_tapped) {
-            const Vec2 pos = input.pointer().position;
-            if (pos.x >= kCardX && pos.x <= kCardX + kCardW) {
-                for (int i = 0; i < count; ++i) {
-                    const real_t cy = kCardY0 + static_cast<real_t>(i) * (kCardH + kCardGap);
-                    if (pos.y >= cy && pos.y <= cy + kCardH) {
-                        selected_ = i;
-                        activate(tree, *entries[static_cast<size_t>(i)]);
-                        return;
-                    }
+        const auto entries = collect_entries(tree);
+        const int count = static_cast<int>(entries.size());
+        if (!count) return;
+        selected_ %= count;
+        const int pages = page_count(count);
+        const bool prev = input.is_action_just_pressed("move_left") || (tapped && kPrevious.contains(pointer.position));
+        const bool next = input.is_action_just_pressed("move_right") || (tapped && kNext.contains(pointer.position));
+        if (pages > 1 && (prev || next)) {
+            const int page = (selected_ / kPageSize + (next ? 1 : -1) + pages) % pages;
+            selected_ = std::min(page * kPageSize + selected_ % kPageSize, count - 1);
+            return;
+        }
+        if (input.is_action_just_pressed("move_up")) selected_ = (selected_ + count - 1) % count;
+        if (input.is_action_just_pressed("move_down")) selected_ = (selected_ + 1) % count;
+        if (tapped) {
+            const int first = selected_ / kPageSize * kPageSize;
+            for (int row = 0; row < kPageSize && first + row < count; ++row) {
+                if (card(row).contains(pointer.position)) {
+                    tree->change_scene_to_file(entries[first + row]->scene);
+                    return;
                 }
             }
         }
-
-        if (input.is_action_just_pressed("fire") || input.is_action_just_pressed("restart")) {
-            activate(tree, *entries[static_cast<size_t>(selected_)]);
-        }
+        if (input.is_action_just_pressed("fire") || input.is_action_just_pressed("restart"))
+            tree->change_scene_to_file(entries[selected_]->scene);
     }
 
     void _draw(Canvas& canvas) override {
         SceneTree* tree = get_tree();
         const Vec2 screen = tree->viewport_size;
         const InputDevice device = tree->input().active_device();
-        const std::vector<MenuEntry*> entries = collect_entries(tree);
+        const bool touch = device == InputDevice::Touch || device == InputDevice::Pen;
+        const auto entries = collect_entries(tree);
+        const int count = static_cast<int>(entries.size());
+        const int page = selected_ / kPageSize;
+        const int pages = page_count(count);
 
         canvas.fill_rect({0, 0}, screen, kBg);
         canvas.fill_rect({0, 0}, {screen.x, 4}, kAccent);
+        canvas.draw_text({kCardX, 24}, "POCKET LAB", kSand, 3);
+        auto button = [&](MenuBox box, std::string_view action, std::string_view label, Color color) {
+            canvas.fill_rect(box.pos, box.size, kCardFill);
+            canvas.stroke_rect(box.pos, box.size, kCardBorder);
+            auto glyph = action.empty() || touch ? PromptGlyph{} : prompt_for_action(action, device);
+            if (glyph.kind == PromptGlyphKind::Text) glyph.kind = PromptGlyphKind::Badge;
+            const int scale = glyph.kind == PromptGlyphKind::FaceDiamond ? 2 : 1;
+            const real_t key = measure_prompt_glyph(glyph, scale);
+            const real_t width = key + 8 * static_cast<real_t>(label.size());
+            const Vec2 origin = box.pos + Vec2{(box.size.x - width) / 2, 18};
+            draw_prompt_glyph(canvas, origin - Vec2{0, scale == 2 ? 4.0f : 0.0f}, glyph, scale, kSand, kSand);
+            canvas.draw_text(origin + Vec2{key, 0}, label, color, 1);
+        };
+        if (!online_scene_.empty()) button(kOnline, "interact", " ONLINE", kAccent);
+        button(kQuit, "back", " QUIT", kQuitAccent);
+        canvas.draw_text({kCardX, 76}, "LIBRARY", kMuted, 1);
 
-        canvas.draw_text({kCardX, 14}, "POCKET LAB", kSand, 4);
-        canvas.draw_text({kCardX, 54}, "SELECT A GAME OR TEST SCENE", kMuted, 1);
-
-        for (size_t i = 0; i < entries.size(); ++i) {
+        for (int row = 0; row < kPageSize; ++row) {
+            const int i = page * kPageSize + row;
+            if (i >= count) break;
             const MenuEntry& entry = *entries[i];
-            const bool selected = static_cast<int>(i) == selected_;
-            const real_t cy = kCardY0 + static_cast<real_t>(i) * (kCardH + kCardGap);
-            const Color accent = entry.quit ? kQuitAccent : kAccent;
-            canvas.fill_rect({kCardX, cy}, {kCardW, kCardH}, selected ? kCardSelectedFill : kCardFill);
-            canvas.stroke_rect({kCardX, cy}, {kCardW, kCardH}, selected ? accent : kCardBorder);
-
-            if (selected) {
-                canvas.fill_rect({kCardX, cy}, {5, kCardH}, accent);
-            }
-
-            std::string heading = selected ? ("> " + entry.title) : ("  " + entry.title);
-            const Color title_col = selected ? (entry.quit ? kQuitAccent : kSand) : Color{190, 204, 220, 255};
-            canvas.draw_text({kCardX + 14.0f, cy + 8.0f}, heading, title_col, 2);
-            if (!entry.subtitle.empty()) {
-                canvas.draw_text({kCardX + 46.0f, cy + 31.0f}, entry.subtitle,
-                                 selected ? (entry.quit ? kSand : kAccent) : kMuted, 1);
-            }
+            const bool selected = i == selected_;
+            const auto box = card(row);
+            canvas.fill_rect(box.pos, box.size, selected ? kCardSelectedFill : kCardFill);
+            canvas.stroke_rect(box.pos, box.size, selected ? kAccent : kCardBorder);
+            if (selected) canvas.fill_rect(box.pos, {5, box.size.y}, kAccent);
+            if (selected) canvas.draw_text(box.pos + Vec2{20, 26}, ">", kAccent, 2);
+            canvas.draw_text(box.pos + Vec2{52, 12}, entry.title, selected ? kSand : kMuted, 2);
+            canvas.draw_text(box.pos + Vec2{52, 44}, entry.subtitle, selected ? kAccent : kMuted, 1);
         }
 
-        // Bottom device-aware prompt bar, above the 20-px platform footer.
-        const real_t py = 420.0f;
-        if (device == InputDevice::Touch || device == InputDevice::Pen) {
-            const std::string_view msg = "TAP AN OPTION";
-            const real_t w = 8.0f * static_cast<real_t>(msg.size());
-            canvas.draw_text({(screen.x - w) * 0.5f, py}, msg, kMuted, 1);
-            return;
+        if (pages > 1) {
+            button(kPrevious, "", "< PREV", kSand);
+            button(kNext, "", "NEXT >", kSand);
+            const std::string label = "PAGE " + std::to_string(page + 1) + " / " + std::to_string(pages);
+            canvas.draw_text({screen.x / 2 - 4 * static_cast<real_t>(label.size()), 368}, label, kAccent, 1);
         }
-
-        const PromptGlyph confirm = prompt_for_action("fire", device);
-        const PromptGlyph back = prompt_for_action("back", device);
-        const std::string_view move_hint =
-            device == InputDevice::Gamepad ? "D-PAD MOVE   " : "UP/DOWN MOVE   ";
-        const real_t total_w =
-            measure_prompt_line(move_hint, confirm, " SELECT   ", 1) +
-            measure_prompt_line("", back, " QUIT", 1);
-        real_t x = (screen.x - total_w) * 0.5f;
-        draw_prompt_line(canvas, {x, py}, move_hint, confirm, " SELECT   ", 1, kMuted, kSand);
-        x += measure_prompt_line(move_hint, confirm, " SELECT   ", 1);
-        draw_prompt_line(canvas, {x, py}, "", back, " QUIT", 1, kMuted, kSand);
+        if (touch) {
+            canvas.draw_text({kCardX, 420}, "TAP A TITLE TO PLAY", kMuted, 1);
+        } else {
+            const auto hint = pages > 1 ? "UP/DOWN MOVE    LEFT/RIGHT PAGE    " : "UP/DOWN MOVE    ";
+            draw_prompt_line_centered(canvas, screen.x, 420, hint, prompt_for_action("fire", device),
+                                      " PLAY", 1, kMuted, kSand);
+        }
     }
 
 private:
+    static int page_count(int count) { return (count + kPageSize - 1) / kPageSize; }
+
     static std::vector<MenuEntry*> collect_entries(const SceneTree* tree) {
         std::vector<MenuEntry*> out;
         if (!tree) return out;
@@ -176,15 +203,7 @@ private:
         return out;
     }
 
-    static void activate(SceneTree* tree, const MenuEntry& entry) {
-        if (!tree) return;
-        if (entry.quit) {
-            tree->quit();
-        } else if (!entry.scene.empty()) {
-            tree->change_scene_to_file(entry.scene);
-        }
-    }
-
+    std::string online_scene_;
     int selected_ = 0;
     bool pointer_was_down_ = true;
 };

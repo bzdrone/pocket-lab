@@ -349,7 +349,6 @@ void Sdl3Platform::handle_event(Input& input, SDL_Event& event) {
         case SDL_EVENT_KEY_DOWN:
         case SDL_EVENT_KEY_UP:
             if (event.key.down && !event.key.repeat) {
-                saw_explicit_input_ = true;
                 input.set_active_device(InputDevice::KeyboardMouse);
             }
             if (!event.key.repeat) {
@@ -374,7 +373,7 @@ void Sdl3Platform::handle_event(Input& input, SDL_Event& event) {
                     active_gamepad_id_ = SDL_GetGamepadID(pad);
                     sync_gamepad_info(input, pad);
                 }
-                if (!saw_explicit_input_) input.set_active_device(InputDevice::Gamepad);
+                if (startup_events_processed_) input.set_active_device(InputDevice::Gamepad);
             }
             break;
         case SDL_EVENT_GAMEPAD_REMOVED:
@@ -410,7 +409,6 @@ void Sdl3Platform::handle_event(Input& input, SDL_Event& event) {
                 input.gamepad().set_button(gb, event.gbutton.down);
             }
             if (event.gbutton.down) {
-                saw_explicit_input_ = true;
                 input.set_active_device(InputDevice::Gamepad);
             }
             sync_actions(input);
@@ -456,7 +454,6 @@ void Sdl3Platform::handle_event(Input& input, SDL_Event& event) {
             }
             sync_actions(input);
             if (active_motion) {
-                saw_explicit_input_ = true;
                 input.set_active_device(InputDevice::Gamepad);
             }
             break;
@@ -472,7 +469,6 @@ void Sdl3Platform::handle_event(Input& input, SDL_Event& event) {
         case SDL_EVENT_MOUSE_BUTTON_UP:
             ++mouse_events_;
             if (event.button.down) {
-                saw_explicit_input_ = true;
                 input.set_active_device(InputDevice::KeyboardMouse);
             }
             if (event.button.button != SDL_BUTTON_LEFT) break;
@@ -485,7 +481,6 @@ void Sdl3Platform::handle_event(Input& input, SDL_Event& event) {
 
         case SDL_EVENT_FINGER_DOWN:
             ++touch_events_;
-            saw_explicit_input_ = true;
             input.set_active_device(InputDevice::Touch);
             if (active_finger_ != 0) break;  // only the first finger drives the pointer
             active_finger_ = event.tfinger.fingerID;
@@ -514,7 +509,6 @@ void Sdl3Platform::handle_event(Input& input, SDL_Event& event) {
 
         case SDL_EVENT_PEN_PROXIMITY_IN:
             ++pen_events_;
-            saw_explicit_input_ = true;
             input.set_active_device(InputDevice::Pen);
             p = PointerState{};
             p.kind = PointerKind::Pen;
@@ -528,7 +522,6 @@ void Sdl3Platform::handle_event(Input& input, SDL_Event& event) {
         case SDL_EVENT_PEN_UP:
             ++pen_events_;
             if (event.ptouch.down) {
-                saw_explicit_input_ = true;
                 input.set_active_device(InputDevice::Pen);
             }
             p.kind = PointerKind::Pen;
@@ -567,6 +560,8 @@ bool Sdl3Platform::begin_frame(Input& input, double& elapsed) {
             handle_event(input, event);
         }
     }
+    // SDL also sends device-added events for pads already present at launch.
+    startup_events_processed_ = true;
     if (quit_requested_ || replay_.get_error()) return false;
 
     const uint64_t now = replay_.SDL_GetTicksNS();

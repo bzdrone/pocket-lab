@@ -391,7 +391,6 @@ void Sdl2Platform::handle_event(Input& input, const SDL_Event& event) {
         case SDL_KEYDOWN:
         case SDL_KEYUP:
             if (event.type == SDL_KEYDOWN && !event.key.repeat) {
-                saw_explicit_input_ = true;
                 input.set_active_device(InputDevice::KeyboardMouse);
             }
             if (!event.key.repeat) {
@@ -425,7 +424,7 @@ void Sdl2Platform::handle_event(Input& input, const SDL_Event& event) {
                     active_gamepad_id_ = SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(pad));
                     sync_controller_info(input, pad);
                 }
-                if (!saw_explicit_input_) input.set_active_device(InputDevice::Gamepad);
+                if (startup_events_processed_) input.set_active_device(InputDevice::Gamepad);
             }
             break;
         case SDL_CONTROLLERDEVICEREMOVED:
@@ -463,7 +462,6 @@ void Sdl2Platform::handle_event(Input& input, const SDL_Event& event) {
                 input.gamepad().set_button(gb, down);
             }
             if (down) {
-                saw_explicit_input_ = true;
                 input.set_active_device(InputDevice::Gamepad);
             }
             sync_actions(input);
@@ -509,7 +507,6 @@ void Sdl2Platform::handle_event(Input& input, const SDL_Event& event) {
             }
             sync_actions(input);
             if (active_motion) {
-                saw_explicit_input_ = true;
                 input.set_active_device(InputDevice::Gamepad);
             }
             break;
@@ -523,6 +520,8 @@ void Sdl2Platform::handle_event(Input& input, const SDL_Event& event) {
 bool Sdl2Platform::begin_frame(Input& input, double& elapsed) {
     SDL_Event event;
     while (SDL_PollEvent(&event)) handle_event(input, event);
+    // SDL also sends device-added events for pads already present at launch.
+    startup_events_processed_ = true;
     if (quit_requested_) return false;
 
     uint64_t now = SDL_GetPerformanceCounter();

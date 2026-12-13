@@ -2,6 +2,7 @@
 [scene format=1]
 
 [node name="Menu" type="LabMenu"]
+online_scene = "res://scenes/online.scene"
 
 [node name="TimeToSpare" type="MenuEntry" parent="."]
 title = "TIME TO SPARE"
@@ -13,6 +14,11 @@ title = "TOWN SWEEP"
 subtitle = "TOP-DOWN TANK WAVES (3 TOWNS)"
 scene = "res://scenes/townsweep.scene"
 
+[node name="WheelsUp" type="MenuEntry" parent="."]
+title = "WHEELS UP"
+subtitle = "OUTRUN THE CRUISER AND TAKE OFF IN THE STRIX"
+scene = "res://scenes/wheels_up.scene"
+
 [node name="Side" type="MenuEntry" parent="."]
 title = "SIDE YARD"
 subtitle = "SIDE-VIEW PLATFORMER TEST SCENE"
@@ -23,12 +29,7 @@ title = "INPUT TEST"
 subtitle = "GAMEPAD, PEN, TOUCH AND MOUSE READOUT"
 scene = "res://scenes/input.scene"
 
-[node name="Online" type="MenuEntry" parent="."]
-title = "ONLINE"
-subtitle = "OPTIONAL GUEST SIGN-IN FOR ONLINE SCORES"
-scene = "res://scenes/online.scene"
-
-[node name="Quit" type="MenuEntry" parent="."]
-title = "QUIT"
-subtitle = "EXIT POCKET LAB"
-quit = true
+[node name="Flight" type="MenuEntry" parent="."]
+title = "WHEELS UP / FLIGHT PRACTICE"
+subtitle = "TAXI, TAKE OFF AND BANK OVER TOWN"
+scene = "res://scenes/wheels_up_flight.scene"

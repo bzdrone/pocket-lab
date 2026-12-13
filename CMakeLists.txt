@@ -295,8 +295,11 @@ target_link_libraries(leaderboard_tests PRIVATE pocket_leaderboard)
 add_test(NAME leaderboard_tests COMMAND leaderboard_tests "${CMAKE_CURRENT_BINARY_DIR}/leaderboard-test-saves")
 add_executable(menu_tests
     tests/menu_tests.cpp
+    src/game/online_scene.cpp
+    games/wheels_up/flight.cpp games/wheels_up/escape.cpp games/wheels_up/pursuit.cpp
     src/game/input_scene.cpp
     src/game/side_scene.cpp)
+target_include_directories(menu_tests PRIVATE ${CMAKE_SOURCE_DIR})
 target_link_libraries(menu_tests PRIVATE pocket_game_common)
 add_test(NAME menu_tests COMMAND menu_tests)
 # The headless runs end at known positions; a change means the scenes or

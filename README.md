@@ -343,10 +343,14 @@ areas, white tops on one-way platforms) and Town Sweep's road graph.
 The bottom line shows the video driver and how many pen, touch and mouse
 events have arrived.
 
-- **`menu`**: built-in game and test-scene picker (`Time to Spare`, `Town Sweep`,
-  `Side Yard`, `Input Test`, and `Quit`). The default scene for `pocket_lab`
-  and for `PocketLab.sh` on the handheld; `Select`, `Menu` (Guide), or `Esc`
-  returns here from a launched game and quits from the menu.
+- **`menu`** opens by default on desktop and handheld. Page one has Time to
+  Spare, Town Sweep and Wheels Up. Page two has Side Yard, Input Test and
+  Wheels Up flight practice. Use up/down to move, left/right to page and
+  Enter, Space or the south face button to play. Click or tap any title
+  or button directly. From any page, E or the north face button opens
+  Online. Esc, Select or Guide quits from the menu. Prompts start with
+  keyboard controls, even with a pad attached. Plugging in a pad after
+  launch or using one switches the prompts to gamepad controls.
 - **`wheels_up`**: escape a city cruiser, get past the MP jeep at Halberd
   Field, and take off in the Strix. Bank back over Port Calloway to finish.
   The score follows the chase, base alert and flight. Engines, sirens and
@@ -383,7 +387,7 @@ events have arrived.
   `QUIT` button.
   Use it to check what a new device or controller passes through.
 
-- **`online`**: optional guest sign-in (the menu's `ONLINE` entry). Signed
+- **`online`**: optional guest sign-in (the menu's `ONLINE` button). Signed
   out by default; see [Online sign-in](#online-sign-in).
 
 ### Online sign-in

@@ -1,4 +1,4 @@
-// Menu navigation, Quit entry, and BackNavigator tests.
+// Menu navigation, page and utility actions, and BackNavigator tests.
 
 #include <cstdio>
 #include <fstream>
@@ -32,6 +32,10 @@ NodeRegistry make_registry() {
     register_side_types(registry);
     register_input_types(registry);
     register_menu_types(registry);
+    register_online_types(registry);
+    register_wheels_up_types(registry);
+    register_wheels_up_escape_types(registry);
+    register_wheels_up_pursuit_types(registry);
     return registry;
 }
 
@@ -40,25 +44,6 @@ void tap(SceneTree& tree, const char* action) {
     tree.advance(tree.get_physics_delta());
     tree.input().release(action);
     tree.advance(tree.get_physics_delta());
-}
-
-void test_menu_wrap_and_quit_entry() {
-    const NodeRegistry reg = make_registry();
-    SceneTree tree;
-    tree.registry = &reg;
-    tree.res_root = ".";
-    add_back_navigator(tree.get_root(), true);
-
-    SceneError err;
-    CHECK(tree.change_scene_now("res://scenes/menu.scene", &err));
-    CHECK(tree.get_nodes_in_group("menu_entries").size() == 6);
-    CHECK(!tree.is_quitting());
-
-    // Wrapping up from item 0 (Time to Spare) lands on item 4 (Quit); confirming quits.
-    tap(tree, "move_up");
-    CHECK(!tree.is_quitting());
-    tap(tree, "fire");
-    CHECK(tree.is_quitting());
 }
 
 void test_menu_launch_and_back_navigation() {
@@ -75,10 +60,7 @@ void test_menu_launch_and_back_navigation() {
             << "[node name=\"Menu\" type=\"LabMenu\"]\n"
             << "[node name=\"First\" type=\"MenuEntry\" parent=\".\"]\n"
             << "title = \"FIRST\"\n"
-            << "scene = \"res://scenes/_menu_test_dummy.scene\"\n"
-            << "[node name=\"Quit\" type=\"MenuEntry\" parent=\".\"]\n"
-            << "title = \"QUIT\"\n"
-            << "quit = true\n";
+            << "scene = \"res://scenes/_menu_test_dummy.scene\"\n";
     }
 
     // 1. Launched from menu: confirm launches dummy, "back" returns to menu, second "back" quits.
@@ -131,6 +113,49 @@ void click_at(SceneTree& tree, Vec2 pos) {
     tree.advance(tree.get_physics_delta());
 }
 
+void test_library() {
+    const NodeRegistry reg = make_registry();
+    SceneTree tree;
+    tree.registry = &reg;
+    tree.res_root = ".";
+    add_back_navigator(tree.get_root(), true);
+    SceneError err;
+    CHECK(tree.change_scene_now("res://scenes/menu.scene", &err));
+    CHECK(tree.get_nodes_in_group("menu_entries").size() == 6);
+
+    tap(tree, "move_up");
+    tap(tree, "fire");
+    CHECK(tree.get_current_scene()->get_name() == "HalberdField");
+    tap(tree, "back");
+    tap(tree, "move_down");
+    tap(tree, "move_down");
+    tap(tree, "fire");
+    CHECK(tree.get_current_scene()->get_name() == "WheelsUp");
+    CHECK(tree.get_current_scene()->get_node("Car"));
+    tap(tree, "back");
+
+    tap(tree, "move_right");
+    tap(tree, "interact");
+    CHECK(tree.get_current_scene()->get_name() == "Online");
+    tap(tree, "back");
+    click_at(tree, {448, 40});
+    CHECK(tree.get_current_scene()->get_name() == "Online");
+    tap(tree, "back");
+    click_at(tree, {595, 370});
+    click_at(tree, {300, 292});
+    CHECK(tree.get_current_scene()->get_name() == "HalberdField");
+    tap(tree, "back");
+    tap(tree, "move_left");
+    click_at(tree, {110, 370});
+    click_at(tree, {300, 292});
+    CHECK(tree.get_current_scene()->get_name() == "WheelsUp");
+    tap(tree, "back");
+    tap(tree, "move_right");
+    CHECK(!tree.is_quitting());
+    click_at(tree, {590, 40});
+    CHECK(tree.is_quitting());
+}
+
 void test_input_scene_exit() {
     const NodeRegistry reg = make_registry();
 
@@ -143,9 +168,8 @@ void test_input_scene_exit() {
 
         SceneError err;
         CHECK(tree.change_scene_now("res://scenes/menu.scene", &err));
-        // Item 3 is "Input Test".
-        tap(tree, "move_down");
-        tap(tree, "move_down");
+        // Input Test is the second row of page two.
+        tap(tree, "move_right");
         tap(tree, "move_down");
         tap(tree, "fire");
         CHECK(tree.get_nodes_in_group("lab_menu").empty());
@@ -157,8 +181,7 @@ void test_input_scene_exit() {
         CHECK(!tree.is_quitting());
 
         // Re-enter Input Test and exit via the on-screen MENU button.
-        tap(tree, "move_down");
-        tap(tree, "move_down");
+        tap(tree, "move_right");
         tap(tree, "move_down");
         tap(tree, "fire");
         CHECK(tree.get_nodes_in_group("lab_menu").empty());
@@ -237,7 +260,7 @@ void test_side_yard_win_condition() {
 void test_side_yard_pause_menu() {
     const NodeRegistry reg = make_registry();
 
-    // 1. Launched from menu -> Side Yard (entry index 2): pause, resume, restart, main menu.
+    // 1. Launched from menu -> Side Yard (page two): pause, resume, restart, main menu.
     {
         SceneTree tree;
         tree.registry = &reg;
@@ -246,8 +269,7 @@ void test_side_yard_pause_menu() {
 
         SceneError err;
         CHECK(tree.change_scene_now("res://scenes/menu.scene", &err));
-        tap(tree, "move_down");
-        tap(tree, "move_down");
+        tap(tree, "move_right");
         tap(tree, "fire");
         CHECK(tree.get_nodes_in_group("lab_menu").empty());
         CHECK(!tree.get_nodes_in_group("pause_menu").empty());
@@ -368,7 +390,7 @@ void test_side_yard_pause_menu() {
 }  // namespace
 
 int main() {
-    test_menu_wrap_and_quit_entry();
+    test_library();
     test_menu_launch_and_back_navigation();
     test_input_scene_exit();
     test_side_yard_win_condition();

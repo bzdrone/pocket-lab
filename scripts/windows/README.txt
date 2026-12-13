@@ -14,8 +14,9 @@ game menu. It needs 64-bit Windows 10 or 11 and nothing else installed.
 The build isn't signed, so Windows may say it "protected your PC". Choose
 "More info", then "Run anyway".
 
-Pick a game from the menu with the arrow keys or a gamepad, and press Enter
-or the South button (A). Esc, or the Select button, returns to the menu.
+Move up/down through titles or left/right between pages. Press Enter or
+the south face button to play. E or the north face button opens Online.
+Esc or Select returns from a game and quits from the menu.
 
 Time to Spare
 -------------
