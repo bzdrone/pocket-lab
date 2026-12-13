@@ -5,18 +5,35 @@ retry. The cruiser starts chasing when the Bruiser moves or you get out.
 Stopping later keeps the chase active.
 
 Port Calloway has eight north–south streets and four east–west streets
-spaced 520 pixels apart. Drive east for six blocks, turn north for one,
-then head east past the fields. Follow the HUD arrow and smash through
-the striped barrier at Halberd Field. Turn north onto the apron.
+spaced 520 pixels apart. Choose any route. The map shows you in white,
+active police in red and the gate in amber. The HUD arrow points toward
+the gate. The second street from the north continues east past the fields.
+Break through the barrier and turn north onto the apron.
 Park near the Strix, get out, and walk to its cockpit to board. Follow
 the yellow taxi line north, slow for the turn, then point east within
 runway 09's centre lane. Hold throttle until liftoff. Once clear, bank
 right and follow the HUD arrow back over the marked circle in town.
-Flying over the circle at altitude ends the run. The cruiser follows
-the marked route and stops outside the gate. First contact breaks the
-arm without stopping the car. The impact sounds the base
-alarm, and the MP jeep pursues whichever body you're controlling on the
-ground. Pursuit ends once the jet clears ground obstacles.
+Flying over the circle at altitude ends the run.
+
+### Police tactics
+
+The three bars count dispatched cruisers. The Bruiser can reach 320
+pixels per second. Speed limits stay fixed even if you pull away.
+The siren fades when you open a gap. The red warning and flashing
+chevrons show where a reserve plans to enter. Change speed or turn
+away to make it miss.
+
+| Profile | Top speed (px/s) | Reaction | Tactic |
+|---|---:|---:|---|
+| Trail | 290 | 0.45 s | Follow by road and leave room at speed |
+| Cross | 280 | 0.40 s | Signal for 0.55 s and drive through the predicted crossing |
+| Block | 315 | 0.30 s | Signal for 0.50 s and briefly occupy one side of the road |
+
+Reserves wait on north–south streets. They estimate when you will cross
+their street, commit to the crossing, then pursue. They can also join
+directly if you pass their post. City police stop at the gate. Breaking
+the barrier alerts the MP jeep near the entrance. It pursues your active
+body until the jet clears ground obstacles.
 
 If a pursuer stays near you for 1.6 seconds while you're slow or on foot,
 you're caught. The `BREAK CONTACT` bar shows that countdown. Move away
@@ -37,11 +54,15 @@ on page two.
 | Throttle | Up | Right trigger, bottom face button or D-pad up |
 | Brake / car reverse | Down | Left trigger, right face button or D-pad down |
 | Handbrake (car) | Space | Right shoulder |
-| Walk | Arrow keys | Left stick or D-pad |
+| Turn on foot, including in place | Left / Right | Left stick or D-pad left/right |
+| Walk forward / back up | Up / Down | Right / left trigger, bottom / right face button or D-pad up/down |
 | Get out / get in | E | Top face button |
 | Retry | R or Enter | Start |
 
 The car must be stopped or moving slowly with at least one clear door.
+You exit facing the same direction as the car. The small amber arrow
+ahead of the driver shows which way you will walk. Steering reverses
+when backing up, as in the car. Release movement to stop immediately.
 On foot you can get back in the car or board the jet from near its
 cockpit. Release held movement after a handoff to control the new body.
 If you board while holding movement, the jet stays parked and shows
@@ -56,7 +77,7 @@ the climb or leaving the flight area ends the run.
 
 `scenes/wheels_up.scene` owns the escape layout; `escape.cpp` owns the
 active body assignment, ground movement and handoff rules. `pursuit.cpp`
-handles the response zones, the road-following cruiser, and capture. The
+handles the response zones, the city road graph and police profiles, and capture. The
 standalone apron layout is `scenes/wheels_up_flight.scene`. Both use `flight.cpp` for
 taxi, flight and finish rules. Camera lead, aircraft scale, shadow and
 burner are presentation only. Both scenes use the [Strix and burner sheets](../../assets/sprites/README.md#wheels-up-aircraft).

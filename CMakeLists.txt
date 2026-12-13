@@ -89,7 +89,7 @@ add_executable(pocket_lab
     games/wheels_up/escape.cpp
     games/wheels_up/pursuit.cpp)
 target_include_directories(pocket_lab PRIVATE ${CMAKE_SOURCE_DIR})
-target_link_libraries(pocket_lab PRIVATE pocket_game_common pocket_vehicle_combat pocket_leaderboard)
+target_link_libraries(pocket_lab PRIVATE pocket_game_common pocket_navigation pocket_vehicle_combat pocket_leaderboard)
 
 # Scenes and assets go next to the executable, as they will in a packaged
 # build; "res://" paths refer to that folder.
@@ -286,7 +286,7 @@ add_executable(wheels_up_tests
     tests/wheels_up_tests.cpp
     games/wheels_up/flight.cpp games/wheels_up/escape.cpp games/wheels_up/pursuit.cpp)
 target_include_directories(wheels_up_tests PRIVATE ${CMAKE_SOURCE_DIR})
-target_link_libraries(wheels_up_tests PRIVATE pocket_game_common)
+target_link_libraries(wheels_up_tests PRIVATE pocket_game_common pocket_navigation)
 add_test(NAME wheels_up_tests COMMAND wheels_up_tests
     "${CMAKE_CURRENT_SOURCE_DIR}/games/wheels_up/scenes/wheels_up_flight.scene"
     "${CMAKE_CURRENT_SOURCE_DIR}/games/wheels_up/scenes/wheels_up.scene")
@@ -300,7 +300,7 @@ add_executable(menu_tests
     src/game/input_scene.cpp
     src/game/side_scene.cpp)
 target_include_directories(menu_tests PRIVATE ${CMAKE_SOURCE_DIR})
-target_link_libraries(menu_tests PRIVATE pocket_game_common)
+target_link_libraries(menu_tests PRIVATE pocket_game_common pocket_navigation)
 add_test(NAME menu_tests COMMAND menu_tests)
 # The headless runs end at known positions; a change means the scenes or
 # the physics behave differently.

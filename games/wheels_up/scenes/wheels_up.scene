@@ -2,8 +2,6 @@
 [scene format=1]
 
 [node name="WheelsUp" type="WheelsUpEscape"]
-first_turn = Vector2(3420, 1710)
-second_turn = Vector2(3420, 1190)
 gate_position = Vector2(5700, 1190)
 apron_turn = Vector2(6100, 1190)
 
@@ -97,22 +95,45 @@ limit_bottom = 2700
 [node name="Cruiser" type="WheelsUpPursuer" parent="."]
 texture = "res://assets/sprites/wheels-up-ground-40.png"
 position = Vector2(162, 1710)
-top_speed = 175
+top_speed = 290
+profile = "trail"
 
 [node name="Shape" type="CollisionShape2D" parent="Cruiser"]
 shape = Circle(18)
 
+[node name="Backup" type="WheelsUpPursuer" parent="."]
+texture = "res://assets/sprites/wheels-up-ground-40.png"
+position = Vector2(1860, 1540)
+rotation_degrees = 90
+top_speed = 280
+profile = "cross"
+
+[node name="Shape" type="CollisionShape2D" parent="Backup"]
+shape = Circle(18)
+
+[node name="Interceptor" type="WheelsUpPursuer" parent="."]
+texture = "res://assets/sprites/wheels-up-ground-40.png"
+position = Vector2(3940, 1380)
+rotation_degrees = -90
+top_speed = 315
+profile = "block"
+
+[node name="Shape" type="CollisionShape2D" parent="Interceptor"]
+shape = Circle(18)
+
 [node name="Jeep" type="WheelsUpPursuer" parent="."]
 texture = "res://assets/sprites/wheels-up-ground-40.png"
-position = Vector2(5970, 1860)
+position = Vector2(5890, 1370)
 rotation_degrees = -90
 military = true
-top_speed = 137
+top_speed = 200
 
 [node name="Shape" type="CollisionShape2D" parent="Jeep"]
 shape = Circle(17)
 
 [node name="Car" type="WheelsUpCar" parent="."]
+top_speed = 320
+acceleration = 300
 texture = "res://assets/sprites/wheels-up-ground-40.png"
 position = Vector2(300, 1710)
 

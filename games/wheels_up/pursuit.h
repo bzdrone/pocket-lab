@@ -3,10 +3,13 @@
 #include <array>
 
 #include "engine/node.h"
+#include "features/navigation.h"
 
 namespace pocket {
 
 class WheelsUpPursuer;
+class WheelsUpTown;
+class Canvas;
 
 // Knows the route and response zones, not which body the player occupies.
 class WheelsUpPursuit : public Node {
@@ -14,9 +17,13 @@ public:
     enum class Alert { Ready, City, Base, Clear, Caught };
 
     WheelsUpPursuit();
-    void set_city_route(Vec2 first_turn, Vec2 second_turn, Vec2 gate);
+    void set_gate(Vec2 gate);
+    void draw_map(Canvas& canvas) const;
+    const char* warning() const { return warning_; }
+    bool audible() const { return audible_; }
     void step_pursuit(Vec2 target, real_t speed, bool on_foot, bool clear_of_ground, real_t dt);
 
+    int cruiser_count() const { return active_; }
     Alert get_alert() const { return alert_; }
     Vec2 gate_position() const { return gate_; }
     real_t impact_y() const { return impact_y_; }
@@ -29,9 +36,15 @@ protected:
     void _ready() override;
 
 private:
-    WheelsUpPursuer* cruiser_ = nullptr;
+    void stop_units();
+    std::array<WheelsUpPursuer*, 3> police_{};
+    WheelsUpTown* town_ = nullptr;
+    RoadGraph roads_;
+    Vec2 player_{};
+    const char* warning_ = nullptr;
+    bool audible_ = false;
+    int active_ = 0;
     WheelsUpPursuer* jeep_ = nullptr;
-    std::array<Vec2, 4> city_route_{};
     Vec2 gate_{};
     Alert alert_ = Alert::Ready;
     real_t alarm_time_ = 0;

@@ -351,7 +351,7 @@ events have arrived.
   Online. Esc, Select or Guide quits from the menu. Prompts start with
   keyboard controls, even with a pad attached. Plugging in a pad after
   launch or using one switches the prompts to gamepad controls.
-- **`wheels_up`**: escape a city cruiser, get past the MP jeep at Halberd
+- **`wheels_up`**: choose a route past city patrols, evade the MP jeep at Halberd
   Field, and take off in the Strix. Bank back over Port Calloway to finish.
   The score follows the chase, base alert and flight. Engines, sirens and
   the alarm fade independently. Use `wheels_up_flight` to practice from

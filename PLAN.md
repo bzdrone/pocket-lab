@@ -838,16 +838,22 @@ an elapsed timer. Try automatic liftoff first; add a separate pull-up
 control only if it gives the player a meaningful choice.
 
 **First playable is in place:** `pl run wheels_up` opens the
-[escape run](games/wheels_up/README.md) with one cruiser and one MP jeep.
-The cruiser follows the authored turn markers through the eight-by-four
-street grid. The jeep follows the active
-body inside the gate. A recoverable capture meter, base warning and
+[escape run](games/wheels_up/README.md) with three cruisers and one MP jeep.
+Any street can lead to the gate. City police use a road graph built from
+the town grid. The trail, cross and block profiles act on delayed
+observations and commit to a destination. Crossing and blocking drivers
+signal before moving. The shared planner handles paths. Chase timing
+and choosing an interception point stay in Wheels Up, as described in
+[Bot goals and movement orders](docs/PLE-DOMAIN.md#bot-goals-and-movement-orders).
+The MP jeep follows the active body inside the gate. A recoverable capture meter, base warning and
 clear-of-pursuit cue mark the transitions. `pl run wheels_up_flight`
 keeps the standalone apron-to-overflight test without pursuers.
 Wheels Up uses separate tracks for the score, motor, siren and base
 alarm. They change on game events, with 180 ms music fades and 90 ms
 effect fades. Brief impacts and footsteps use the one-shot pool.
 The opening waits for the first movement or exit before pursuit starts.
+The driver uses car-relative steering and can pivot in place at 300
+degrees per second. Forward and reverse follow the driver’s heading.
 Held movement at boarding keeps the jet parked with a release prompt.
 Fixed-tick tests complete the chase and check its boundaries.
 Playtest guidance, pursuit speeds and capture

@@ -386,14 +386,37 @@ A roguelike can use tile-based planning without continuous steering.
   report outcomes such as arrival, a blocked path, or a lost target so
   the game can decide what to do next.
 
+### Bot goals and movement orders
+
+A **profile** sets how a driver observes, chooses and revisits a goal.
+A **tactic** selects a destination and how long to commit to it.
+Navigation plans a path to that point. Following and steering depend on
+the kind of vehicle. These choices vary independently.
+
+| Tactical goal | Decision made by the game | Movement and completion |
+|---|---|---|
+| Pursue | Estimate where the target will be after a short delay | Move there, reconsider on a timer |
+| Intercept | Pick a crossing where the driver's arrival time overlaps the target's predicted arrival | Announce the move, drive through, then reassess even if the target turns away |
+| Block | Choose a point that closes part of the predicted route | Approach and hold briefly, then release |
+| Hold | Decide what ends the wait | Remain stopped until the decision changes |
+
+Town Sweep already chooses flank, intercept and standoff destinations.
+Its controller issues a `MoveOrder` with a destination and reconsideration
+time. Wheels Up uses the shared `RoadGraph` and A* planner with its own
+car steering. Its two reserves can reach different crossings depending on
+the street the player takes. Timing, advance warnings and the chance to
+fool a driver belong to Wheels Up. A generic intercept order would need
+agreement on prediction, feasible arrival times and what counts as a
+miss across games. Keep those rules local while they differ.
+
 **Variation points:**
 
 | Variation | Options | Town Sweep | Command Seat | Wheels Up 2D |
 |---|---|---|---|---|
 | Graph | road graph / tile grid / both | road graph | tile grid with cheap roads | road graph (directed lanes + apron/runway; airborne bypasses ground) |
 | Costs | per tile type, per unit kind (soldier vs vehicle) | roads only (off-road impassable) | per tile type and unit kind | per faction/zone (e.g. police stop at base gate; MP inside base; traffic in lanes) |
-| Vehicle movement | turn-then-drive (tanks) / free (soldiers) | turn-then-drive | both | non-holonomic cars/jeeps (turn radius, drift), free on foot, taxi/takeoff/banked flight |
-| Avoidance | none / avoid other units / formations | avoid other units | avoid; formations later | lane traffic yielding, pursuit/intercept, blocking/roadblocks |
+| Vehicle movement | turn-then-drive (tanks) / free (soldiers) | turn-then-drive | both | non-holonomic cars/jeeps (turn radius, drift), pivot and walk on foot, taxi/takeoff/banked flight |
+| Avoidance | none / avoid other units / formations | avoid other units | avoid; formations later | lane traffic yielding, spacing between pursuers |
 | Re-planning | on block / on timer / when the goal moves | on block | on block and when the goal moves | on block, moving target (pursuit), and zone boundaries |
 
 ## Feature model (first draft)
@@ -472,7 +495,7 @@ Combined-arms game
 │   │                            TimedModifier | FiniteAmmo | MagazineReload | Heat
 │   ├── DamageAttribution (shared): hits record attacker, team, cause, weapon_id
 │   └── AI (for Bot controllers): plan and follow paths (shared);
-│                                choosing goals (alternative): RoamRoads | MoveToOrders
+│                                choosing goals: RoamRoads | MoveToOrders | Pursue | Intercept | Block
 ├── Buildings (optional):        static; Destructible | Capturable |
 │                                ProducesUnits (optional, or)
 ├── Events (shared):             unit_destroyed(victim, attacker, cause)

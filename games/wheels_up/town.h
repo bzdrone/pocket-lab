@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <cmath>
 #include <string>
 
 #include "engine/canvas.h"
@@ -16,6 +17,16 @@ namespace pocket {
 class WheelsUpTown : public StaticBody2D {
 public:
     WheelsUpTown() : StaticBody2D("WheelsUpTown") {}
+
+    Vec2 crossing(Vec2 point) const {
+        const Vec2 start = get_global_position();
+        const Vec2 cell = (point - start) / spacing_;
+        return start + Vec2{std::clamp(std::round(cell.x), 0.0f, columns_ - 1.0f),
+                            std::clamp(std::round(cell.y), 0.0f, rows_ - 1.0f)} * spacing_;
+    }
+    int columns() const { return columns_; }
+    int rows() const { return rows_; }
+    real_t spacing() const { return spacing_; }
 
 protected:
     bool _set(std::string_view key, const Value& value) override {

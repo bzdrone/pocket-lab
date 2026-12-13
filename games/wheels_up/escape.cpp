@@ -130,13 +130,13 @@ public:
             speed = speed > 0.5f ? std::max(0.0f, speed - 560 * brake * dt)
                                   : speed - 110 * brake * dt;
         } else if (throttle > 0) {
-            speed += 240 * throttle * dt;
+            speed += acceleration_ * throttle * dt;
         } else {
             speed *= std::exp(-2.8f * dt);
         }
         if (handbrake) speed *= std::exp(-3.8f * dt);
         const real_t slip = velocity.dot(right) * std::exp(-(handbrake ? 2.2f : 8.4f) * dt);
-        velocity = forward * std::clamp(speed, -62.0f, 242.0f) + right * slip;
+        velocity = forward * std::clamp(speed, -62.0f, top_speed_) + right * slip;
         move_and_slide();
         braking_ = brake > 0 || handbrake;
         skid_delay_ = std::max(0.0f, skid_delay_ - dt);
@@ -148,6 +148,8 @@ public:
 
 protected:
     bool _set(std::string_view key, const Value& value) override {
+        if (key == "top_speed") return value.get(&top_speed_) && top_speed_ > 0;
+        if (key == "acceleration") return value.get(&acceleration_) && acceleration_ > 0;
         if (key == "texture") return value.get(&texture_);
         return CharacterBody2D::_set(key, value);
     }
@@ -159,6 +161,8 @@ protected:
 private:
     std::string texture_;
     real_t skid_delay_ = 0;
+    real_t top_speed_ = 320;
+    real_t acceleration_ = 300;
     real_t yaw_rate_ = 0;
     bool braking_ = false;
 };
@@ -179,11 +183,15 @@ public:
         velocity = {};
     }
 
-    void walk(const Input& input) {
-        Vec2 direction{input.get_axis("move_left", "move_right"), input.get_axis("move_up", "move_down")};
-        if (direction.dot(direction) > 1) direction = direction.normalized();
-        velocity = direction * 120;
-        if (velocity != Vec2{}) rotation = std::atan2(velocity.y, velocity.x);
+    void walk(const Input& input, real_t dt) {
+        const real_t forward = std::max(input.get_action_strength("move_up"), input.get_action_strength("accelerate"));
+        const real_t reverse = std::max(input.get_action_strength("move_down"), input.get_action_strength("brake"));
+        const real_t travel = forward - reverse;
+        // Match the car's reverse steering, but allow a stationary pivot.
+        constexpr real_t turn_rate = 5 * std::numbers::pi_v<real_t> / 3;
+        const real_t steer = get_wheels_up_steering(input) * (travel < 0 ? -1.0f : 1.0f);
+        rotation = std::remainder(rotation + steer * turn_rate * dt, 2 * std::numbers::pi_v<real_t>);
+        velocity = heading_vector(rotation) * (travel * 120);
         const Vec2 before = position;
         move_and_slide();
         // Four eight-pixel steps per cycle at the normal walking speed.
@@ -205,6 +213,10 @@ protected:
                                         GroundPose::Stand, GroundPose::StepRight};
         const auto pose = velocity == Vec2{} ? GroundPose::Stand : cycle[static_cast<int>(stride_ / 8)];
         draw_ground_sprite(canvas, texture_, pose, rotation);
+        constexpr Vec2 outline[] = {{12, -6}, {22, 0}, {12, 6}};
+        constexpr Vec2 facing[] = {{13, -4}, {20, 0}, {13, 4}};
+        canvas.fill_polygon(outline, 3, {23, 28, 32});
+        canvas.fill_polygon(facing, 3, kAmber);
     }
 
 private:
@@ -221,6 +233,7 @@ public:
 
     bool is_before_flight() const { return car_ && driver_ && jet_ && mode_ != Mode::Jet; }
     bool is_ready_to_start() const { return pursuit_ && pursuit_->get_alert() == WheelsUpPursuit::Alert::Ready; }
+    int speed() const { return static_cast<int>(body_->velocity.length() + 0.5f); }
     bool is_walking() const { return mode_ == Mode::Foot; }
     bool needs_neutral_input() const { return wait_for_neutral_; }
 
@@ -228,11 +241,6 @@ public:
 
     Vec2 get_guidance() const {
         const Vec2 player = body_->get_global_position();
-        if (mode_ == Mode::Car && !at_base()) {
-            if (player.x < first_turn_.x - 48 && player.y > first_turn_.y - 48) return first_turn_ - player;
-            if (player.y > second_turn_.y + 46) return second_turn_ - player;
-            return gate_ - player;
-        }
         if (!at_base()) return gate_ - player;
         if (player.x < apron_turn_.x - 48 && player.y > apron_turn_.y - 80) return apron_turn_ - player;
         return jet_->get_cockpit_position() - player;
@@ -241,10 +249,8 @@ public:
     const char* get_objective() const {
         const Vec2 p = body_->get_global_position();
         if (!at_base()) {
-            if (p.y > first_turn_.y - 48 && std::abs(p.x - first_turn_.x) < 240) return "TURN NORTH AT THE CROSSING";
-            if (p.y < first_turn_.y - 48 && p.y > second_turn_.y + 46)
-                return p.y < second_turn_.y + 260 ? "TURN EAST FOR HALBERD FIELD" : "FOLLOW THE ROAD NORTH";
-            if (p.x > gate_.x - 500 && pursuit_ && !pursuit_->has_base_response()) return "BREAK THROUGH THE BARRIER";
+            if (p.x > gate_.x - 500 && std::abs(p.y - gate_.y) < 100 && pursuit_ && !pursuit_->has_base_response())
+                return "BREAK THROUGH THE BARRIER";
             return "DRIVE TO HALBERD FIELD";
         }
         if (mode_ == Mode::Foot) return "REACH THE STRIX COCKPIT";
@@ -277,8 +283,6 @@ private:
 
 protected:
     bool _set(std::string_view key, const Value& value) override {
-        if (key == "first_turn") return value.get(&first_turn_);
-        if (key == "second_turn") return value.get(&second_turn_);
         if (key == "apron_turn") return value.get(&apron_turn_);
         if (key == "gate_position") return value.get(&gate_);
         return Node::_set(key, value);
@@ -294,7 +298,7 @@ protected:
         jet_ = static_cast<WheelsUpJet*>(find("wheels_up_jet"));
         pursuit_ = static_cast<WheelsUpPursuit*>(find("wheels_up_pursuit"));
         if (!car_ || !driver_ || !jet_) return;
-        if (pursuit_) pursuit_->set_city_route(first_turn_, second_turn_, gate_);
+        if (pursuit_) pursuit_->set_gate(gate_);
         body_ = car_;
         body_->add_to_group("players");
         follow_wheels_up_camera(*body_, {}, 0, true);
@@ -317,7 +321,7 @@ protected:
         if (apply_controls) {
             switch (mode_) {
                 case Mode::Car: car_->drive(input, dt); break;
-                case Mode::Foot: driver_->walk(input); break;
+                case Mode::Foot: driver_->walk(input, dt); break;
                 case Mode::Jet: jet_->step_flight(input, dt); break;
             }
         }
@@ -397,8 +401,6 @@ private:
     WheelsUpPursuit* pursuit_ = nullptr;
     CharacterBody2D* body_ = nullptr;
     Mode mode_ = Mode::Car;
-    Vec2 first_turn_{};
-    Vec2 second_turn_{};
     Vec2 gate_{};
     Vec2 apron_turn_{};
     Interaction interaction_ = Interaction::None;
@@ -434,6 +436,7 @@ protected:
         canvas.fill_rect({12, 12}, {view.x - 24, 50}, panel);
         canvas.draw_text({22, 19}, run_->is_walking() ? "ON FOOT" :
                          run_->at_base() ? "HALBERD FIELD / BRUISER" : "PORT CALLOWAY / BRUISER", kAmber);
+        if (!run_->is_walking()) canvas.draw_text({view.x - 152, 19}, "SPD " + std::to_string(run_->speed()), kInk);
         canvas.draw_text({22, 37}, run_->get_objective(), kInk, 2);
         const Vec2 direction = run_->get_guidance().normalized();
         const Vec2 side{-direction.y, direction.x};
@@ -460,14 +463,16 @@ protected:
         }
         if (run_->needs_neutral_input()) {
             canvas.draw_text({22, y + 34}, "RELEASE MOVEMENT TO TAKE CONTROL", kAmber);
-        } else if (run_->is_walking()) {
-            canvas.draw_text({22, y + 34}, device == InputDevice::Gamepad ? "STICK TO WALK" : "ARROWS TO WALK", kInk);
         } else {
+            const bool walking = run_->is_walking();
             const auto throttle = prompt_for_action("accelerate", device);
             const auto brake = prompt_for_action("brake", device);
-            canvas.draw_text({22, y + 34}, device == InputDevice::Gamepad ? "STICK STEER" : "LEFT/RIGHT STEER", kInk);
-            draw_prompt_line(canvas, {164, y + 34}, "THROTTLE ", throttle, "", 1, kInk, kAmber);
-            draw_prompt_line(canvas, {300, y + 34}, "BRAKE ", brake, "", 1, kInk, kAmber);
+            const bool pad = device == InputDevice::Gamepad;
+            const char* steering = walking ? (pad ? "STICK TURN" : "LEFT/RIGHT TURN")
+                                           : (pad ? "STICK STEER" : "LEFT/RIGHT STEER");
+            canvas.draw_text({22, y + 34}, steering, kInk);
+            draw_prompt_line(canvas, {164, y + 34}, walking ? "FORWARD " : "THROTTLE ", throttle, "", 1, kInk, kAmber);
+            draw_prompt_line(canvas, {300, y + 34}, walking ? "BACK UP " : "BRAKE ", brake, "", 1, kInk, kAmber);
         }
         draw_prompt_line(canvas, {view.x - 156, y + 10}, "RETRY ", prompt_for_action("restart", device),
                          "", 1, kInk, kAmber);
