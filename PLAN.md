@@ -800,6 +800,12 @@ liftoff comes from lining up and reaching speed on the runway, not from
 an elapsed timer. Try automatic liftoff first; add a separate pull-up
 control only if it gives the player a meaningful choice.
 
+**Slice 1 is in place:** `pl run wheels_up` opens the
+[flight test](games/wheels_up/README.md). Fixed-tick tests complete the
+route from apron to overflight. The jet art
+is a placeholder; it does not block the car-to-jet handoff. Keep camera
+and handling tuning open for playtesting.
+
 ### Slices
 
 1. **Prove the flight first.** Spawn in the Strix on the apron in a test

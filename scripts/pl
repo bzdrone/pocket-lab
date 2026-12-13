@@ -46,6 +46,7 @@ Commands:
   build [preset]         Configure (if needed) and build (default: PL_PRESET)
   test  [preset]         Build and run CTest for preset (default: PL_PRESET)
   run   [scene] [args..] Build and launch pocket_lab (default scene: PL_SCENE)
+                         wheels_up launches the Wheels Up prototype
   retro                  Build the handheld ARM64 port (via WSL on MSYS2)
   package                Package the handheld port into build/port/
   package-windows        Build windows-native and zip it to share, with its
@@ -86,6 +87,10 @@ cmd_run() {
   if [ $# -gt 0 ] && [[ "$1" != -* ]]; then
     scene="$1"
     shift
+  fi
+  # Keep the short name when the full escape scene replaces the prototype.
+  if [[ "$scene" == wheels_up && ! -f "$ROOT/games/wheels_up/scenes/wheels_up.scene" ]]; then
+    scene=wheels_up_flight
   fi
   cmd_build "$PL_PRESET"
   "$ROOT/build/$PL_PRESET/$BIN_NAME" --scene "$scene" "$@"

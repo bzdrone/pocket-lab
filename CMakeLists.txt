@@ -84,7 +84,8 @@ add_executable(pocket_lab
     src/game/online_scene.cpp
     src/game/side_scene.cpp
     games/town_sweep/town_sweep.cpp
-    games/time_to_spare/time_to_spare.cpp)
+    games/time_to_spare/time_to_spare.cpp
+    games/wheels_up/flight.cpp)
 target_include_directories(pocket_lab PRIVATE ${CMAKE_SOURCE_DIR})
 target_link_libraries(pocket_lab PRIVATE pocket_game_common pocket_vehicle_combat pocket_leaderboard)
 
@@ -97,6 +98,8 @@ add_custom_target(pocket_scenes ALL
         ${CMAKE_SOURCE_DIR}/games/town_sweep/scenes ${CMAKE_BINARY_DIR}/scenes
     COMMAND ${CMAKE_COMMAND} -E copy_directory
         ${CMAKE_SOURCE_DIR}/games/time_to_spare/scenes ${CMAKE_BINARY_DIR}/scenes
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+        ${CMAKE_SOURCE_DIR}/games/wheels_up/scenes ${CMAKE_BINARY_DIR}/scenes
     COMMAND ${CMAKE_COMMAND} -E copy_directory
         ${CMAKE_SOURCE_DIR}/assets ${CMAKE_BINARY_DIR}/assets
     COMMENT "Copying scenes and assets")
@@ -277,6 +280,11 @@ add_executable(rally_tests
 target_include_directories(rally_tests PRIVATE ${CMAKE_SOURCE_DIR})
 target_link_libraries(rally_tests PRIVATE pocket_game_common pocket_leaderboard)
 add_test(NAME rally_tests COMMAND rally_tests "${CMAKE_CURRENT_BINARY_DIR}/rally-online-test-credential")
+add_executable(wheels_up_tests tests/wheels_up_tests.cpp games/wheels_up/flight.cpp)
+target_include_directories(wheels_up_tests PRIVATE ${CMAKE_SOURCE_DIR})
+target_link_libraries(wheels_up_tests PRIVATE pocket_game_common)
+add_test(NAME wheels_up_tests COMMAND wheels_up_tests
+    "${CMAKE_CURRENT_SOURCE_DIR}/games/wheels_up/scenes/wheels_up_flight.scene")
 add_executable(leaderboard_tests tests/leaderboard_tests.cpp)
 target_link_libraries(leaderboard_tests PRIVATE pocket_leaderboard)
 add_test(NAME leaderboard_tests COMMAND leaderboard_tests "${CMAKE_CURRENT_BINARY_DIR}/leaderboard-test-saves")
@@ -306,4 +314,5 @@ set_tests_properties(headless_townsweep_lose PROPERTIES
     PASS_REGULAR_EXPRESSION "lives 0, health 100, wave 1/4, town 1/3 OLD TOWN, lost")
 add_test(NAME headless_input COMMAND pocket_lab --headless --scene input --frames 10)
 add_test(NAME headless_time_to_spare COMMAND pocket_lab --headless --scene time_to_spare --frames 10)
+add_test(NAME headless_wheels_up COMMAND pocket_lab --headless --scene wheels_up_flight --frames 10)
 add_test(NAME headless_menu COMMAND pocket_lab --headless --scene menu --frames 10)

@@ -49,6 +49,7 @@ ctest --preset native-debug            # run the tests
 ./build/native-release/pocket_lab      # open the window (after a release build)
 ./build/native-release/pocket_lab --scene townsweep      # three towns
 ./build/native-release/pocket_lab --scene time_to_spare  # eight-stage rally
+./build/native-release/pocket_lab --scene wheels_up_flight  # Wheels Up flight test
 ./build/native-debug/pocket_lab --headless --scene side   # no window, scripted input
 ./build/native-debug/pocket_lab --headless --scene townsweep --frames 1800 --fire  # ...only holding fire
 ```
