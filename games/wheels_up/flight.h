@@ -1,5 +1,7 @@
 #pragma once
 
+#include <string>
+
 #include "engine/physics/character_body_2d.h"
 
 namespace pocket {
@@ -66,6 +68,8 @@ protected:
 private:
     void reset_flight();
 
+    std::string jet_texture_;
+    std::string burner_texture_;
     bool practice_ = true;
 
     const WheelsUpField* field_ = nullptr;

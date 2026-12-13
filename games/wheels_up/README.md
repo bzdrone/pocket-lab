@@ -1,5 +1,9 @@
 # Wheels Up 2D
 
+Take as long as you need to read the controls at the start or after a
+retry. The cruiser starts chasing when the Bruiser moves or you get out.
+Stopping later keeps the chase active.
+
 Drive the Bruiser from Port Calloway through the gate at Halberd Field.
 Park near the Strix, get out, and walk to its cockpit to board. Follow
 the yellow taxi line north, slow for the turn, then point east within
@@ -34,6 +38,8 @@ Both names also work with `pocket_lab --scene NAME` in an existing build.
 The car must be stopped or moving slowly with at least one clear door.
 On foot you can get back in the car or board the jet from near its
 cockpit. Release held movement after a handoff to control the new body.
+If you board while holding movement, the jet stays parked and shows
+`RELEASE MOVEMENT TO TAXI`. Release the controls, then apply throttle.
 Retry works at any point and starts the selected scene over.
 
 The jet lifts automatically when lined up and fast enough. It climbs on
@@ -47,8 +53,17 @@ active body assignment, ground movement and handoff rules. `pursuit.cpp`
 handles the response zones, the road-following cruiser, and capture. The
 standalone apron layout is `scenes/wheels_up_flight.scene`. Both use `flight.cpp` for
 taxi, flight and finish rules. Camera lead, aircraft scale, shadow and
-burner are presentation only. Vehicles use placeholder art; the city
-reuses Pocket Lab block sprites. There's no menu entry yet.
+burner are presentation only. Both scenes use the [Strix and burner sheets](../../assets/sprites/README.md#wheels-up-aircraft).
+The canopy closes on boarding. The jet and its shadow rotate continuously,
+with a separate flame that flickers at half and full power.
+
+The [ground sheet](../../assets/sprites/README.md#wheels-up-ground-sprites)
+covers the Bruiser, police cruiser, MP jeep and driver. Each uses the
+nearest of 32 headings and rotates the remaining angle in `ground_sprite.h`.
+Braking lights the Bruiser's tail lights. Each light bar flashes in sync
+with its glow and goes dark when idle. The driver takes alternating steps
+based on distance traveled. The city reuses Pocket Lab block sprites.
+There's no menu entry yet.
 
 `wheels_up_tests` drives the scene from the starting car through boarding
 and flight to finish. It also checks handoff and takeoff rules, pursuit

@@ -56,6 +56,8 @@ limit_right = 2480
 limit_bottom = 1600
 
 [node name="Jet" type="WheelsUpJet" parent="."]
+jet_texture = "res://assets/sprites/wheels-up-jet-48.png"
+burner_texture = "res://assets/sprites/wheels-up-burner-48.png"
 position = Vector2(460, 780)
 heading_degrees = -90
 

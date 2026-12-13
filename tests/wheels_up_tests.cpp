@@ -368,7 +368,13 @@ void test_pursuit_zones(const char* path) {
     using Alert = WheelsUpPursuit::Alert;
     const Vec2 parked_jeep = run.jeep->position;
     const Vec2 start_cruiser = run.cruiser->position;
+    run.step(600);
+    CHECK(run.pursuit->get_alert() == Alert::Ready);
+    CHECK(run.pursuit->get_capture_fraction() == 0);
+    CHECK(run.cruiser->position == start_cruiser);
+    run.tree.input().press("move_up");
     run.step(20);
+    run.tree.input().release("move_up");
     CHECK(run.cruiser->position.x > start_cruiser.x);
     CHECK(run.jeep->position == parked_jeep);
     CHECK(run.pursuit->get_alert() == Alert::City);
@@ -421,10 +427,22 @@ void test_jeep_follows_driver(const char* path) {
     CHECK(run.car->position == abandoned_car);
 }
 
+void test_exit_starts_pursuit(const char* path) {
+    EscapeTest run;
+    if (!run.load(path)) return;
+    run.interact();
+    CHECK(run.get_controlled_body() == run.driver);
+    CHECK(run.pursuit->get_alert() == WheelsUpPursuit::Alert::City);
+}
+
 void test_capture_retry(const char* path) {
     EscapeTest run;
     if (!run.load(path)) return;
     const Vec2 spawn = run.car->position;
+    // A brief throttle tap starts pursuit even when the car then stops.
+    run.tree.input().press("accelerate");
+    run.step();
+    run.tree.input().release("accelerate");
     for (int i = 0; i < 180 && run.pursuit->get_capture_fraction() == 0; ++i) run.step();
     CHECK(run.pursuit->get_capture_fraction() > 0);
     CHECK(!run.pursuit->is_caught());
@@ -445,7 +463,7 @@ void test_capture_retry(const char* path) {
     run.tree.advance(run.tree.get_physics_delta());
     Node* root = run.tree.get_current_scene();
     auto* pursuit = static_cast<WheelsUpPursuit*>(root->get_node("Pursuit"));
-    CHECK(pursuit && !pursuit->is_caught() && !pursuit->has_base_response());
+    CHECK(pursuit && pursuit->get_alert() == WheelsUpPursuit::Alert::Ready && !pursuit->has_base_response());
     Node* player = run.get_controlled_body();
     CHECK(player && player->as_node2d()->position == spawn);
 }
@@ -461,6 +479,7 @@ int main(int argc, char** argv) {
     test_full_escape(argv[2]);
     test_pursuit_zones(argv[2]);
     test_jeep_follows_driver(argv[2]);
+    test_exit_starts_pursuit(argv[2]);
     test_capture_retry(argv[2]);
     if (failures == 0) std::puts("Wheels Up tests passed");
     return failures == 0 ? 0 : 1;

@@ -8,6 +8,7 @@
 #include "game/common.h"
 #include "game/scenes.h"
 #include "games/wheels_up/flight.h"
+#include "games/wheels_up/ground_sprite.h"
 #include "games/wheels_up/pursuit.h"
 
 namespace pocket {
@@ -104,21 +105,17 @@ public:
     }
 
 protected:
+    bool _set(std::string_view key, const Value& value) override {
+        if (key == "texture") return value.get(&texture_);
+        return CharacterBody2D::_set(key, value);
+    }
+
     void _draw(Canvas& canvas) override {
-        canvas.fill_rect({-18, -8}, {40, 21}, {26, 29, 23, 120});
-        canvas.fill_rect({-20, -10}, {40, 20}, {214, 97, 40});
-        canvas.fill_rect({-10, -8}, {17, 16}, {38, 52, 56});
-        canvas.fill_rect({-5, -8}, {7, 16}, {194, 84, 34});
-        canvas.fill_rect({8, -4}, {11, 2}, {52, 45, 44});
-        canvas.fill_rect({8, 2}, {11, 2}, {52, 45, 44});
-        const Color rear = braking_ ? Color{255, 99, 68} : Color{127, 48, 35};
-        for (const real_t y : {-8.0f, 4.0f}) {
-            canvas.fill_rect({-20, y}, {3, 4}, rear);
-            canvas.fill_rect({18, y}, {2, 4}, kInk);
-        }
+        draw_ground_sprite(canvas, texture_, braking_ ? GroundPose::Brake : GroundPose::Drive, rotation);
     }
 
 private:
+    std::string texture_;
     real_t yaw_rate_ = 0;
     bool braking_ = false;
 };
@@ -135,6 +132,7 @@ public:
         visible = on_foot;
         collision_layer = on_foot ? kLayerPlayer : 0;
         collision_mask = on_foot ? kGroundMask : 0;
+        stride_ = 0;
         velocity = {};
     }
 
@@ -143,16 +141,29 @@ public:
         if (direction.dot(direction) > 1) direction = direction.normalized();
         velocity = direction * 120;
         if (velocity != Vec2{}) rotation = std::atan2(velocity.y, velocity.x);
+        const Vec2 before = position;
         move_and_slide();
+        // Four eight-pixel steps per cycle at the normal walking speed.
+        const real_t distance = (position - before).length();
+        stride_ = distance > 0 ? std::fmod(stride_ + distance, 32.0f) : 0;
     }
 
 protected:
-    void _draw(Canvas& canvas) override {
-        canvas.fill_circle({1, 2}, 8, {27, 29, 23, 155});
-        canvas.fill_rect({-6, -7}, {9, 14}, {211, 195, 155});
-        canvas.fill_circle({3, 0}, 5, {212, 158, 100});
-        canvas.fill_circle({1, 0}, 4, {68, 45, 35});
+    bool _set(std::string_view key, const Value& value) override {
+        if (key == "texture") return value.get(&texture_);
+        return CharacterBody2D::_set(key, value);
     }
+
+    void _draw(Canvas& canvas) override {
+        constexpr GroundPose cycle[] = {GroundPose::Stand, GroundPose::StepLeft,
+                                        GroundPose::Stand, GroundPose::StepRight};
+        const auto pose = velocity == Vec2{} ? GroundPose::Stand : cycle[static_cast<int>(stride_ / 8)];
+        draw_ground_sprite(canvas, texture_, pose, rotation);
+    }
+
+private:
+    std::string texture_;
+    real_t stride_ = 0;
 };
 
 class WheelsUpEscape : public Node {
@@ -163,6 +174,7 @@ public:
     WheelsUpEscape() : Node("WheelsUpEscape") { add_to_group("wheels_up_escape"); }
 
     bool is_before_flight() const { return car_ && driver_ && jet_ && mode_ != Mode::Jet; }
+    bool is_ready_to_start() const { return pursuit_ && pursuit_->get_alert() == WheelsUpPursuit::Alert::Ready; }
     bool is_walking() const { return mode_ == Mode::Foot; }
     bool needs_neutral_input() const { return wait_for_neutral_; }
 
@@ -256,6 +268,7 @@ protected:
                                    mode_ == Mode::Foot, jet_->has_ground_clearance(), dt);
             if (pursuit_->is_caught()) {
                 body_->velocity = {};
+                wait_for_neutral_ = false;
                 interaction_ = Interaction::None;
                 return;
             }
@@ -343,11 +356,20 @@ protected:
     }
 
     void _draw(Canvas& canvas) override {
-        if (!run_ || !run_->is_before_flight()) return;
+        if (!run_) return;
+        constexpr Color panel{23, 28, 32, 225};
+        if (!run_->is_before_flight()) {
+            // The flight HUD takes over immediately, even when walking input is still held.
+            if (run_->needs_neutral_input()) {
+                canvas.fill_rect({12, 70}, {420, 32}, panel);
+                canvas.draw_text({22, 78}, "RELEASE MOVEMENT TO TAXI", kAmber, 2);
+            }
+            return;
+        }
         using Interaction = WheelsUpEscape::Interaction;
         const Vec2 view = get_tree()->viewport_size;
         const InputDevice device = get_tree()->input().active_device();
-        constexpr Color panel{23, 28, 32, 225};
+
         canvas.fill_rect({12, 12}, {view.x - 24, 50}, panel);
         canvas.draw_text({22, 19}, run_->is_walking() ? "HALBERD FIELD / ON FOOT" : "PORT CALLOWAY / BRUISER", kAmber);
         canvas.draw_text({22, 37}, run_->get_objective(), kInk, 2);
@@ -361,13 +383,18 @@ protected:
         const real_t y = view.y - 75;
         canvas.fill_rect({12, y}, {view.x - 24, 50}, panel);
         const auto interact = prompt_for_action("interact", device);
-        switch (run_->get_interaction()) {
-            case Interaction::GetOut: draw_prompt_line(canvas, {22, y + 10}, "GET OUT ", interact, "", 2, kInk, kAmber); break;
-            case Interaction::BoardCar: draw_prompt_line(canvas, {22, y + 10}, "GET IN BRUISER ", interact, "", 2, kInk, kAmber); break;
-            case Interaction::BoardJet: draw_prompt_line(canvas, {22, y + 10}, "GET IN STRIX ", interact, "", 2, kInk, kAmber); break;
-            case Interaction::SlowDown: canvas.draw_text({22, y + 10}, "SLOW TO GET OUT", kInk, 2); break;
-            case Interaction::ExitBlocked: canvas.draw_text({22, y + 10}, "EXIT BLOCKED", kInk, 2); break;
-            case Interaction::None: break;
+        if (run_->is_ready_to_start()) {
+            draw_prompt_line(canvas, {22, y + 10}, "HOLD ", prompt_for_action("accelerate", device),
+                             " TO DRIVE", 2, kInk, kAmber);
+        } else {
+            switch (run_->get_interaction()) {
+                case Interaction::GetOut: draw_prompt_line(canvas, {22, y + 10}, "GET OUT ", interact, "", 2, kInk, kAmber); break;
+                case Interaction::BoardCar: draw_prompt_line(canvas, {22, y + 10}, "GET IN BRUISER ", interact, "", 2, kInk, kAmber); break;
+                case Interaction::BoardJet: draw_prompt_line(canvas, {22, y + 10}, "GET IN STRIX ", interact, "", 2, kInk, kAmber); break;
+                case Interaction::SlowDown: canvas.draw_text({22, y + 10}, "SLOW TO GET OUT", kInk, 2); break;
+                case Interaction::ExitBlocked: canvas.draw_text({22, y + 10}, "EXIT BLOCKED", kInk, 2); break;
+                case Interaction::None: break;
+            }
         }
         if (run_->needs_neutral_input()) {
             canvas.draw_text({22, y + 34}, "RELEASE MOVEMENT TO TAKE CONTROL", kAmber);

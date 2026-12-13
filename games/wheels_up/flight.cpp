@@ -56,18 +56,6 @@ void follow_wheels_up_camera(Node2D& body, Vec2 velocity, real_t delta, bool sna
 
 namespace {
 
-// Greybox art until the reviewed sprite sheets can be imported. The
-// local +x axis points through the nose, as it does in the sprite atlas.
-void draw_jet(Canvas& canvas, Color color) {
-    // Canvas polygons are convex, so draw the fuselage and wings separately.
-    const Vec2 body[] = {{50, 0}, {30, 7}, {-46, 12}, {-46, -12}, {30, -7}};
-    const Vec2 wing_r[] = {{8, 7}, {-14, 29}, {-27, 28}, {-21, 7}};
-    const Vec2 wing_l[] = {{-21, -7}, {-27, -28}, {-14, -29}, {8, -7}};
-    canvas.fill_polygon(body, 5, color);
-    canvas.fill_polygon(wing_r, 4, color);
-    canvas.fill_polygon(wing_l, 4, color);
-}
-
 class WheelsUpFlightHud : public Node {
 public:
     WheelsUpFlightHud() : Node("WheelsUpFlightHud") {}
@@ -238,6 +226,8 @@ WheelsUpJet::WheelsUpJet() : CharacterBody2D("WheelsUpJet") {
 
 bool WheelsUpJet::_set(std::string_view key, const Value& value) {
     if (key == "heading_degrees") return value.get(&spawn_heading_degrees_);
+    if (key == "jet_texture") return value.get(&jet_texture_);
+    if (key == "burner_texture") return value.get(&burner_texture_);
     if (key == "practice") return value.get(&practice_);
     return CharacterBody2D::_set(key, value);
 }
@@ -332,22 +322,35 @@ void WheelsUpJet::step_flight(const Input& input, real_t dt) {
 }
 
 void WheelsUpJet::_draw(Canvas& canvas) {
+    // The right-facing cells share a pivot. Rotate all layers together,
+    // keeping the shadow offset in world space and the flame off the wing axis.
     const Transform2D draw = canvas.get_transform();
-    const real_t wing = 1 - 0.22f * std::abs(bank_);
-    const Vec2 shadow_offset = Vec2{0.55f, 0.75f} * (6 + altitude_ * 112);
-    canvas.set_transform(draw * Transform2D::from(shadow_offset, heading_, {1, wing}));
-    draw_jet(canvas, {30, 36, 30, static_cast<uint8_t>(100 - altitude_ * 55)});
+    constexpr Vec2 cell{144, 144};
+    constexpr real_t ground_scale = 96.0f / 125.0f;  // car48: 120 world units at 48/46 px per unit
+    const real_t visual_scale = ground_scale * (1 + altitude_ * 0.53f);
+    const bool banked = std::abs(bank_) > 0.5f;
+    // Undo the bank pose's baked wing compression before applying the smooth roll.
+    const real_t wing = (1 - 0.22f * std::abs(bank_)) / (banked ? std::cos(0.65f * 1.25f) : 1.0f);
+    const Vec2 offset = Vec2{0.55f, 0.75f} * (6 + altitude_ * 112);
+    canvas.set_transform(draw * Transform2D::from(offset, heading_, {ground_scale, ground_scale * wing}));
+    const auto alpha = static_cast<uint8_t>(255 * (1 - altitude_ * 0.55f));
+    canvas.draw_texture_region(jet_texture_, {0, cell.y * (banked ? 5 : 4)}, cell,
+                               cell * -0.5f, cell, {255, 255, 255, alpha});
 
-    const real_t visual_scale = 1 + altitude_ * 0.53f;
-    canvas.set_transform(draw * Transform2D::from({}, heading_, {visual_scale, visual_scale * wing}));
     if (burner_ > 0.08f) {
-        const Vec2 flame[] = {{-42, -5}, {-42 - 32 * burner_, 0}, {-42, 5}};
-        canvas.fill_polygon(flame, 3, kAmber);
+        constexpr Vec2 flame{240, 240};
+        constexpr int flicker[] = {0, 2, 1, 3, 2, 0, 3, 1};
+        const int column = flicker[(get_tree()->get_physics_tick() / 3) % 8];
+        const bool half = burner_ < 0.75f;
+        const auto intensity = static_cast<uint8_t>(255 * std::min(1.0f, burner_ * (half ? 2 : 1)));
+        canvas.set_transform(draw * Transform2D::from({}, heading_, {visual_scale, visual_scale}));
+        canvas.draw_texture_region(burner_texture_, {flame.x * column, half ? flame.y : 0}, flame,
+                                   flame * -0.5f, flame, {255, 255, 255, intensity});
     }
-    draw_jet(canvas, {173, 186, 199});
-    canvas.fill_rect({17, -3}, {15, 6}, {58, 79, 90});
-    canvas.fill_circle({-16, -24}, 2, {248, 82, 65});
-    canvas.fill_circle({-16, 24}, 2, {119, 224, 135});
+
+    const int pose = !is_in_group("players") ? 0 : !banked ? 1 : bank_ < 0 ? 2 : 3;
+    canvas.set_transform(draw * Transform2D::from({}, heading_, {visual_scale, visual_scale * wing}));
+    canvas.draw_texture_region(jet_texture_, {0, cell.y * pose}, cell, cell * -0.5f, cell);
     canvas.set_transform(draw);
 }
 

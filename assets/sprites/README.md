@@ -91,3 +91,48 @@ changes, then update this file.
   - Rows: 0 rally car (bonnet lamps lit, light frost dusting), 1 rally car
     braking (tail lights lit).
   - Drop shadows fall bottom-right in every column.
+
+## Wheels Up aircraft
+
+- **Source** — [video-toolkit](https://github.com/bzdrone/video-toolkit),
+  code-rendered still set `stills/2026-12-12-wheels-up-sprites`, format
+  `car48`. The generator was an uncommitted working copy based on
+  `c54d942d3205da8c11f816bcc4de7391a33f2506`. The PNG hashes below
+  identify the exact renders.
+- **License** — [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
+  by bzdrone, generated from MIT code. Credit bzdrone, link the source
+  and license, and indicate changes.
+- **wheels-up-jet-48.png** — 144 × 864, one column of six 144 px
+  squares. From `large-car48.png` (SHA-256
+  `4449c397d9a3907a087b9e050f02ebd3c82afd16b52d2ff21dba2e74437ee9c3`),
+  copy column 0 of rows 0, 2, 4, 6, 8 and 10 in order without resizing.
+  The poses are open canopy, occupied, left bank, right bank, level
+  shadow and banked shadow. SHA-256 of the strip
+  `257a286e04da6b0a8ca95e0c49e8c6115e58f32405a750a9440c7750431bc006`.
+- **wheels-up-burner-48.png** — unchanged `burner-car48.png`, 960 × 480,
+  four columns and two rows of 240 px squares. Full power above half
+  power, shortest to longest across each row. SHA-256
+  `ad9663294c7945e75c7b77a34761efece50358dd4ad8ad68ce8c6209a22aa701`.
+- Both sheets face right and pivot about the centre of each cell.
+  The flame shares the jet pivot, including the space behind the nozzle.
+
+## Wheels Up ground sprites
+
+- **Source** — [video-toolkit](https://github.com/bzdrone/video-toolkit),
+  code-rendered still set `stills/2026-12-12-wheels-up-sprites`, page
+  `vehicles`, format `car40`. The generator was an uncommitted working
+  copy based on `c54d942d3205da8c11f816bcc4de7391a33f2506`.
+  SHA-256 of `vehicles-car40.png`
+  `47ac829647cf16ff681744a795e493f80d8173e64c45a850592a37a44a6d73e5`.
+- **License** — [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
+  by bzdrone, generated from MIT code. Credit bzdrone, link the source
+  and license, and indicate changes.
+- **wheels-up-ground-40.png** — copied source rows 0–1, 10–15 and 17–19
+  in order, counting from zero, without resizing. SHA-256
+  `8b7369d7dafdd973e99b70da29daba337483fec8c85ea35c48c1e6b9d9b1cac2`.
+- **Layout** — 1728 × 594, 32 columns × 11 rows of 54 px squares.
+  Each cell includes its shadow and pivots at (27, 27). Column 0 faces
+  right and each successive column turns clockwise by 11.25°.
+  Rows 0–1 show the Bruiser driving and braking, 2–4 the cruiser with
+  red, blue and unlit light bar, 5–7 the jeep with red, amber and unlit
+  light bar, and 8–10 the driver standing, stepping left and stepping right.

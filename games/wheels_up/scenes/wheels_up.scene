@@ -136,6 +136,7 @@ limit_bottom = 1600
 [node name="Pursuit" type="WheelsUpPursuit" parent="."]
 
 [node name="Cruiser" type="WheelsUpPursuer" parent="."]
+texture = "res://assets/sprites/wheels-up-ground-40.png"
 position = Vector2(142, 1280)
 top_speed = 175
 
@@ -143,6 +144,7 @@ top_speed = 175
 shape = Circle(18)
 
 [node name="Jeep" type="WheelsUpPursuer" parent="."]
+texture = "res://assets/sprites/wheels-up-ground-40.png"
 position = Vector2(1260, 1210)
 rotation_degrees = -90
 military = true
@@ -152,12 +154,15 @@ top_speed = 137
 shape = Circle(17)
 
 [node name="Car" type="WheelsUpCar" parent="."]
+texture = "res://assets/sprites/wheels-up-ground-40.png"
 position = Vector2(280, 1280)
 
 [node name="Shape" type="CollisionShape2D" parent="Car"]
 shape = Circle(18)
 
 [node name="Jet" type="WheelsUpJet" parent="."]
+jet_texture = "res://assets/sprites/wheels-up-jet-48.png"
+burner_texture = "res://assets/sprites/wheels-up-burner-48.png"
 position = Vector2(1410, 780)
 heading_degrees = -90
 practice = false
@@ -167,6 +172,7 @@ collision_mask = 7
 shape = Circle(28)
 
 [node name="Driver" type="WheelsUpDriver" parent="."]
+texture = "res://assets/sprites/wheels-up-ground-40.png"
 
 [node name="Shape" type="CollisionShape2D" parent="Driver"]
 shape = Circle(7)

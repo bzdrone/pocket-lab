@@ -11,7 +11,7 @@ class WheelsUpPursuer;
 // Knows the route and response zones, not which body the player occupies.
 class WheelsUpPursuit : public Node {
 public:
-    enum class Alert { City, Base, Clear, Caught };
+    enum class Alert { Ready, City, Base, Clear, Caught };
 
     WheelsUpPursuit();
     void set_city_route(Vec2 first_turn, Vec2 second_turn, Vec2 gate);
@@ -31,7 +31,7 @@ private:
     WheelsUpPursuer* jeep_ = nullptr;
     std::array<Vec2, 4> city_route_{};
     Vec2 gate_{};
-    Alert alert_ = Alert::City;
+    Alert alert_ = Alert::Ready;
     real_t alarm_time_ = 0;
     real_t capture_time_ = 0;
     bool base_started_ = false;

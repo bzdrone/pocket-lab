@@ -12,6 +12,7 @@
 #include "engine/scene_tree.h"
 #include "game/common.h"
 #include "game/scenes.h"
+#include "games/wheels_up/ground_sprite.h"
 
 namespace pocket {
 namespace {
@@ -123,6 +124,7 @@ public:
 
 protected:
     bool _set(std::string_view key, const Value& value) override {
+        if (key == "texture") return value.get(&texture_);
         if (key == "military") return value.get(&military_);
         if (key == "top_speed") return value.get(&top_speed_);
         return CharacterBody2D::_set(key, value);
@@ -137,19 +139,16 @@ protected:
             glow.a = 52;
             canvas.fill_circle({}, 30, glow);
         }
-        const real_t half_length = military_ ? 17.0f : 20.0f;
-        canvas.fill_rect({-half_length + 2, -8}, {2 * half_length, 20}, {27, 29, 23, 125});
-        canvas.fill_rect({-half_length, -10}, {2 * half_length, 20},
-                         military_ ? Color{81, 96, 56} : Color{39, 57, 79});
-        canvas.fill_rect({-12, -9}, {20, 18}, military_ ? Color{125, 133, 83} : Color{224, 223, 213});
-        canvas.fill_rect({4, -8}, {6, 16}, {48, 66, 78});
-        canvas.fill_rect({-6, -8}, {4, 8}, siren_ && red_tick ? kRed : Color{96, 55, 50});
-        canvas.fill_rect({-6, 0}, {4, 8}, siren_ && !red_tick ? other : Color{63, 67, 80});
-        canvas.fill_rect({half_length - 2, -8}, {2, 4}, kInk);
-        canvas.fill_rect({half_length - 2, 4}, {2, 4}, kInk);
+        GroundPose pose = military_ ? GroundPose::JeepOff : GroundPose::CruiserOff;
+        if (siren_) {
+            if (military_) pose = red_tick ? GroundPose::JeepRed : GroundPose::JeepAmber;
+            else pose = red_tick ? GroundPose::CruiserRed : GroundPose::CruiserBlue;
+        }
+        draw_ground_sprite(canvas, texture_, pose, rotation);
     }
 
 private:
+    std::string texture_;
     real_t top_speed_ = 155;
     bool military_ = false;
     bool siren_ = false;
@@ -191,6 +190,8 @@ void WheelsUpPursuit::step_pursuit(Vec2 target, real_t speed, bool on_foot,
     }
 
     const bool inside = target.x >= gate_.x;
+    // Give the player time to read the controls. Stopping later never pauses pursuit.
+    if (alert_ == Alert::Ready && !inside && !on_foot && speed == 0) return;
     if (inside && !base_started_ && std::abs(target.y - gate_.y) <= kGateHalfGap) {
         base_started_ = true;
         alarm_time_ = 2.0f;
@@ -240,6 +241,7 @@ protected:
         if (!pursuit_) return;
         using Alert = WheelsUpPursuit::Alert;
         const Alert alert = pursuit_->get_alert();
+        if (alert == Alert::Ready) return;
         const Vec2 screen = get_tree()->viewport_size;
         const Color panel{23, 28, 32, 230};
         if (alert == Alert::Caught) {

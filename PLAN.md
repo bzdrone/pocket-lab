@@ -838,8 +838,10 @@ markers; it doesn't need a path search. The jeep follows the active
 body inside the gate. A recoverable capture meter, base warning and
 clear-of-pursuit cue mark the transitions. `pl run wheels_up_flight`
 keeps the standalone apron-to-overflight test without pursuers.
-Fixed-tick tests complete the chase and check its boundaries. Vehicles
-still use placeholder art. Playtest guidance, pursuit speeds and capture
+The opening waits for the first movement or exit before pursuit starts.
+Held movement at boarding keeps the jet parked with a release prompt.
+Fixed-tick tests complete the chase and check its boundaries.
+Playtest guidance, pursuit speeds and capture
 margin by hand before adding more traffic or routes.
 
 ### Slices
@@ -877,16 +879,17 @@ margin by hand before adding more traffic or routes.
 
 ### Assets and verification
 
-- Start the on-screen check with the 40 px muscle-car format. The
-  proposed import uses the road/driver, large-vehicle and burner sheets
-  at the same scale. Jet states span two rows of 16 headings; use the
-  existing `Sprite2D` grid and game-owned frame selection. Check at
-  720×480 before settling size, and check texture loads on the handheld
-  before claiming device support. Import only after asset review; record
-  the source revision, format, checksum, layout and license alongside
-  the sheets. Use the existing city block sprites and draw streets,
-  concrete and runway markings from scene geometry; block out airfield
-  buildings rather than blocking flight on a separate scenery export.
+- Use the right-facing jet and shadow poses from the 48 px car format
+  and rotate them continuously with the burner. The compact strip keeps
+  texture dimensions small and preserves smooth steering at 720×480.
+  Keep the existing ground length and altitude scaling independent of
+  the collision shape. Check texture loading on the handheld before
+  claiming device support. Use the 40 px car format for the Bruiser,
+  cruiser, MP jeep and driver. Keep all 32 headings for the baked
+  shadows and rotate the remaining angle for continuous steering.
+  Record source, checksum, layout and license
+  alongside imported sheets. Use the existing city block sprites and
+  draw streets, concrete and runway markings from scene geometry.
 - Keep capture, handoff, flight tuning and mission policy game-owned;
   reconsider shared kit interfaces after a second concrete use. Exercise
   blocked exit, valid boarding, no stale input after handoff, low-speed
