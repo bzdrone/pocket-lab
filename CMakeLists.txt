@@ -86,7 +86,8 @@ add_executable(pocket_lab
     games/town_sweep/town_sweep.cpp
     games/time_to_spare/time_to_spare.cpp
     games/wheels_up/flight.cpp
-    games/wheels_up/escape.cpp)
+    games/wheels_up/escape.cpp
+    games/wheels_up/pursuit.cpp)
 target_include_directories(pocket_lab PRIVATE ${CMAKE_SOURCE_DIR})
 target_link_libraries(pocket_lab PRIVATE pocket_game_common pocket_vehicle_combat pocket_leaderboard)
 
@@ -282,7 +283,8 @@ target_include_directories(rally_tests PRIVATE ${CMAKE_SOURCE_DIR})
 target_link_libraries(rally_tests PRIVATE pocket_game_common pocket_leaderboard)
 add_test(NAME rally_tests COMMAND rally_tests "${CMAKE_CURRENT_BINARY_DIR}/rally-online-test-credential")
 add_executable(wheels_up_tests
-    tests/wheels_up_tests.cpp games/wheels_up/flight.cpp games/wheels_up/escape.cpp)
+    tests/wheels_up_tests.cpp
+    games/wheels_up/flight.cpp games/wheels_up/escape.cpp games/wheels_up/pursuit.cpp)
 target_include_directories(wheels_up_tests PRIVATE ${CMAKE_SOURCE_DIR})
 target_link_libraries(wheels_up_tests PRIVATE pocket_game_common)
 add_test(NAME wheels_up_tests COMMAND wheels_up_tests

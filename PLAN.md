@@ -800,12 +800,16 @@ liftoff comes from lining up and reaching speed on the runway, not from
 an elapsed timer. Try automatic liftoff first; add a separate pull-up
 control only if it gives the player a meaningful choice.
 
-**Slices 1–2 are in place:** `pl run wheels_up` opens the
-[escape run](games/wheels_up/README.md) without pursuit.
-`pl run wheels_up_flight` opens the standalone apron-to-overflight test.
-Fixed-tick tests complete the connected route and exercise the handoff
-and retry rules. Vehicles still use placeholder art; test route guidance,
-controls and camera feel by hand before tuning the pursuit slice.
+**First playable is in place:** `pl run wheels_up` opens the
+[escape run](games/wheels_up/README.md) with one cruiser and one MP jeep.
+The cruiser follows the unbranched city road using the authored turn
+markers; it doesn't need a path search. The jeep follows the active
+body inside the gate. A recoverable capture meter, base warning and
+clear-of-pursuit cue mark the transitions. `pl run wheels_up_flight`
+keeps the standalone apron-to-overflight test without pursuers.
+Fixed-tick tests complete the chase and check its boundaries. Vehicles
+still use placeholder art. Playtest guidance, pursuit speeds and capture
+margin by hand before adding more traffic or routes.
 
 ### Slices
 

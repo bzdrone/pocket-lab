@@ -9,6 +9,7 @@
 #include "game/common.h"
 #include "game/scenes.h"
 #include "games/wheels_up/flight.h"
+#include "games/wheels_up/pursuit.h"
 
 using namespace pocket;
 
@@ -189,12 +190,16 @@ struct EscapeTest {
     CharacterBody2D* car = nullptr;
     CharacterBody2D* driver = nullptr;
     WheelsUpJet* jet = nullptr;
+    WheelsUpPursuit* pursuit = nullptr;
+    CharacterBody2D* cruiser = nullptr;
+    CharacterBody2D* jeep = nullptr;
 
     bool load(const char* path) {
         register_engine_types(registry);
         register_common_types(registry);
         register_wheels_up_types(registry);
         register_wheels_up_escape_types(registry);
+        register_wheels_up_pursuit_types(registry);
         tree.registry = &registry;
         SceneError error;
         if (!tree.change_scene_now(path, &error)) {
@@ -206,8 +211,11 @@ struct EscapeTest {
         car = static_cast<CharacterBody2D*>(scene->get_node("Car"));
         driver = static_cast<CharacterBody2D*>(scene->get_node("Driver"));
         jet = static_cast<WheelsUpJet*>(scene->get_node("Jet"));
-        CHECK(car && driver && jet);
-        return car && driver && jet;
+        pursuit = static_cast<WheelsUpPursuit*>(scene->get_node("Pursuit"));
+        cruiser = static_cast<CharacterBody2D*>(scene->get_node("Cruiser"));
+        jeep = static_cast<CharacterBody2D*>(scene->get_node("Jeep"));
+        CHECK(car && driver && jet && pursuit && cruiser && jeep);
+        return car && driver && jet && pursuit && cruiser && jeep;
     }
 
     Node* get_controlled_body() const {
@@ -241,6 +249,7 @@ void test_exit_rules(const char* path) {
     Input& input = run.tree.input();
     CHECK(run.get_controlled_body() == run.car);
     CHECK(!run.driver->visible && run.driver->collision_layer == 0);
+    CHECK(run.cruiser->set("top_speed", Value::of(0)));
     const Vec2 parked_jet = run.jet->position;
     input.press("move_up");
     run.step(45);
@@ -274,7 +283,7 @@ void set_stick_axes(Input& input, Vec2 axes) {
 
 void drive_to(EscapeTest& run, Vec2 waypoint) {
     Input& input = run.tree.input();
-    for (int i = 0; i < 550; ++i) {
+    for (int i = 0; i < 550 && !run.pursuit->is_caught(); ++i) {
         const Vec2 to = waypoint - run.car->position;
         if (to.length() < 35) return;
         const real_t error = std::remainder(std::atan2(to.y, to.x) - run.car->rotation,
@@ -308,9 +317,12 @@ void test_full_escape(const char* path) {
                                Vec2{984, 880}, Vec2{1265, 880}, Vec2{1340, 823}}) {
         drive_to(run, waypoint);
     }
+    set_stick_axes(input, {0, 1});
+    for (int i = 0; i < 60 && run.car->velocity.length() > 26; ++i) run.step();
     set_stick_axes(input, {});
-    run.step(90);
     CHECK(run.car->position.x > 1120);
+    CHECK(run.pursuit->has_base_response());
+    CHECK(!run.pursuit->is_caught());
     run.interact();
     CHECK(run.get_controlled_body() == run.driver);
     if (run.get_controlled_body() != run.driver) return;
@@ -341,12 +353,101 @@ void test_full_escape(const char* path) {
     set_stick_axes(input, {});
     run.step();
     fly_from_apron(run.tree, *run.jet, 2050);
+    CHECK(run.pursuit->get_alert() == WheelsUpPursuit::Alert::Clear);
 
     input.press("restart");
     run.tree.advance(run.tree.get_physics_delta());
     Node* new_car = run.tree.get_current_scene()->get_node("Car");
     CHECK(run.get_controlled_body() == new_car);
     CHECK(new_car && new_car->as_node2d()->position == spawn);
+}
+
+void test_pursuit_zones(const char* path) {
+    EscapeTest run;
+    if (!run.load(path)) return;
+    using Alert = WheelsUpPursuit::Alert;
+    const Vec2 parked_jeep = run.jeep->position;
+    const Vec2 start_cruiser = run.cruiser->position;
+    run.step(20);
+    CHECK(run.cruiser->position.x > start_cruiser.x);
+    CHECK(run.jeep->position == parked_jeep);
+    CHECK(run.pursuit->get_alert() == Alert::City);
+    CHECK(!run.pursuit->has_base_response());
+
+    // Put the car just across the gate and exercise NPC movement against a
+    // fast target, so the test can wait at the jurisdiction line safely.
+    run.car->position = {1130, 880};
+    const auto tick = static_cast<real_t>(run.tree.get_physics_delta());
+    run.pursuit->step_pursuit(run.car->position, 110, false, false, tick);
+    CHECK(run.pursuit->get_alert() == Alert::Base);
+    CHECK(run.pursuit->shows_base_alarm());
+    CHECK(run.tree.audio().pending().size() == 1);
+    for (int i = 0; i < 620; ++i) {
+        run.pursuit->step_pursuit(run.car->position, 110, false, false, tick);
+        CHECK(run.cruiser->position.x < 1120);
+        CHECK(run.jeep->position.x > 1120);
+    }
+    CHECK(run.cruiser->position.x > 1050);
+    CHECK(run.jeep->position.y < parked_jeep.y - 80);
+    CHECK(!run.pursuit->shows_base_alarm());
+    CHECK(run.tree.audio().pending().size() == 1);
+
+    const Vec2 jeep_at_gate = run.jeep->position;
+    run.pursuit->step_pursuit({1080, 880}, 110, false, false, tick);
+    CHECK(run.pursuit->get_alert() == Alert::City);
+    CHECK(run.jeep->position == jeep_at_gate && run.jeep->velocity == Vec2{});
+    run.pursuit->step_pursuit(run.car->position, 110, false, false, tick);
+    CHECK(run.tree.audio().pending().size() == 1);
+    run.pursuit->step_pursuit(run.car->position, 110, false, true, tick);
+    CHECK(run.pursuit->get_alert() == Alert::Clear);
+    CHECK(run.cruiser->velocity == Vec2{} && run.jeep->velocity == Vec2{});
+}
+
+void test_jeep_follows_driver(const char* path) {
+    EscapeTest run;
+    if (!run.load(path)) return;
+    run.car->position = {1140, 880};
+    run.step();
+    CHECK(run.pursuit->has_base_response());
+    run.interact();
+    CHECK(run.get_controlled_body() == run.driver);
+    if (run.get_controlled_body() != run.driver) return;
+
+    // Away from the parked Bruiser and on the other side of the MP jeep.
+    const Vec2 abandoned_car = run.car->position;
+    run.driver->position = run.jeep->position + Vec2{88, 0};
+    for (int i = 0; i < 250 && !run.pursuit->is_caught(); ++i) run.step();
+    CHECK(run.pursuit->is_caught());
+    CHECK(run.car->position == abandoned_car);
+}
+
+void test_capture_retry(const char* path) {
+    EscapeTest run;
+    if (!run.load(path)) return;
+    const Vec2 spawn = run.car->position;
+    for (int i = 0; i < 180 && run.pursuit->get_capture_fraction() == 0; ++i) run.step();
+    CHECK(run.pursuit->get_capture_fraction() > 0);
+    CHECK(!run.pursuit->is_caught());
+    // Brief contact is recoverable; distance clears the meter.
+    run.step(25);
+    CHECK(!run.pursuit->is_caught());
+    run.car->position.x += 95;
+    run.step();
+    CHECK(run.pursuit->get_capture_fraction() == 0);
+    for (int i = 0; i < 240 && !run.pursuit->is_caught(); ++i) run.step();
+    CHECK(run.pursuit->is_caught());
+    const Vec2 caught_at = run.car->position;
+    run.tree.input().press("move_up");
+    run.step(20);
+    CHECK(run.car->position == caught_at);
+    run.tree.input().release("move_up");
+    run.tree.input().press("restart");
+    run.tree.advance(run.tree.get_physics_delta());
+    Node* root = run.tree.get_current_scene();
+    auto* pursuit = static_cast<WheelsUpPursuit*>(root->get_node("Pursuit"));
+    CHECK(pursuit && !pursuit->is_caught() && !pursuit->has_base_response());
+    Node* player = run.get_controlled_body();
+    CHECK(player && player->as_node2d()->position == spawn);
 }
 
 }  // namespace
@@ -358,6 +459,9 @@ int main(int argc, char** argv) {
     test_escape_from_apron(argv[1]);
     test_exit_rules(argv[2]);
     test_full_escape(argv[2]);
+    test_pursuit_zones(argv[2]);
+    test_jeep_follows_driver(argv[2]);
+    test_capture_retry(argv[2]);
     if (failures == 0) std::puts("Wheels Up tests passed");
     return failures == 0 ? 0 : 1;
 }

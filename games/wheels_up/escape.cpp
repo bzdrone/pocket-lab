@@ -8,11 +8,12 @@
 #include "game/common.h"
 #include "game/scenes.h"
 #include "games/wheels_up/flight.h"
+#include "games/wheels_up/pursuit.h"
 
 namespace pocket {
 namespace {
 
-constexpr uint32_t kGroundMask = kLayerWorld | kLayerPlayer;
+constexpr uint32_t kGroundMask = kLayerWorld | kLayerPlayer | kLayerEnemy;
 constexpr real_t kExitSpeed = 32;
 constexpr real_t kDoorOffset = 29;
 constexpr real_t kBoardRange = 27;
@@ -220,7 +221,9 @@ protected:
         car_ = static_cast<WheelsUpCar*>(find("wheels_up_car"));
         driver_ = static_cast<WheelsUpDriver*>(find("wheels_up_driver"));
         jet_ = static_cast<WheelsUpJet*>(find("wheels_up_jet"));
+        pursuit_ = static_cast<WheelsUpPursuit*>(find("wheels_up_pursuit"));
         if (!car_ || !driver_ || !jet_) return;
+        if (pursuit_) pursuit_->set_city_route(first_turn_, second_turn_, gate_);
         body_ = car_;
         body_->add_to_group("players");
         follow_wheels_up_camera(*body_, {}, 0, true);
@@ -235,24 +238,28 @@ protected:
             get_tree()->reload_current_scene();
             return;
         }
-        if (input.is_action_just_pressed("interact") && try_interact(input)) {
-            interaction_ = select_interaction();
-            return;
+        if (pursuit_ && pursuit_->is_caught()) return;
+        const auto dt = static_cast<real_t>(delta);
+        const bool handed_off = input.is_action_just_pressed("interact") && try_interact(input);
+        if (!handed_off && wait_for_neutral_ && !movement_held(input)) wait_for_neutral_ = false;
+        const bool apply_controls = !handed_off && !wait_for_neutral_;
+        if (apply_controls) {
+            switch (mode_) {
+                case Mode::Car: car_->drive(input, dt); break;
+                case Mode::Foot: driver_->walk(input); break;
+                case Mode::Jet: jet_->step_flight(input, dt); break;
+            }
         }
-        if (wait_for_neutral_) {
-            if (movement_held(input)) {
-                follow_wheels_up_camera(*body_, {}, static_cast<real_t>(delta));
+        if (mode_ != Mode::Jet || !apply_controls) follow_wheels_up_camera(*body_, body_->velocity, dt);
+        if (pursuit_ && jet_->get_phase() != WheelsUpJet::Phase::Failed) {
+            pursuit_->step_pursuit(body_->get_global_position(), body_->velocity.length(),
+                                   mode_ == Mode::Foot, jet_->has_ground_clearance(), dt);
+            if (pursuit_->is_caught()) {
+                body_->velocity = {};
+                interaction_ = Interaction::None;
                 return;
             }
-            wait_for_neutral_ = false;
         }
-        const auto dt = static_cast<real_t>(delta);
-        switch (mode_) {
-            case Mode::Car: car_->drive(input, dt); break;
-            case Mode::Foot: driver_->walk(input); break;
-            case Mode::Jet: jet_->step_flight(input, dt); return;
-        }
-        follow_wheels_up_camera(*body_, body_->velocity, dt);
         interaction_ = select_interaction();
     }
 
@@ -309,12 +316,12 @@ private:
         // Walking or driving input held across a handoff must not taxi the jet
         // or move the driver until the player releases the old controls.
         wait_for_neutral_ = movement_held(input);
-        follow_wheels_up_camera(*body_, {}, static_cast<real_t>(get_tree()->get_physics_delta()));
     }
 
     WheelsUpCar* car_ = nullptr;
     WheelsUpDriver* driver_ = nullptr;
     WheelsUpJet* jet_ = nullptr;
+    WheelsUpPursuit* pursuit_ = nullptr;
     CharacterBody2D* body_ = nullptr;
     Mode mode_ = Mode::Car;
     Vec2 first_turn_{};

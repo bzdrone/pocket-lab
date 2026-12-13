@@ -1,4 +1,4 @@
-; First escape run, without pursuit. The player starts in the Bruiser.
+; First escape run. The player starts in the Bruiser with a cruiser behind.
 [scene format=1]
 
 [node name="WheelsUp" type="WheelsUpEscape"]
@@ -109,11 +109,47 @@ position = Vector2(1161, 976)
 size = Vector2(52, 48)
 color = Color8(137, 126, 105)
 
+[node name="FieldBoundary" type="StaticBody2D" parent="."]
+
+[node name="North" type="CollisionShape2D" parent="FieldBoundary"]
+position = Vector2(1750, -10)
+shape = Rectangle(3500, 20)
+
+[node name="South" type="CollisionShape2D" parent="FieldBoundary"]
+position = Vector2(1750, 1610)
+shape = Rectangle(3500, 20)
+
+[node name="West" type="CollisionShape2D" parent="FieldBoundary"]
+position = Vector2(-10, 800)
+shape = Rectangle(20, 1600)
+
+[node name="East" type="CollisionShape2D" parent="FieldBoundary"]
+position = Vector2(3510, 800)
+shape = Rectangle(20, 1600)
+
 [node name="Camera" type="Camera2D" parent="."]
 limit_left = 0
 limit_top = 0
 limit_right = 3500
 limit_bottom = 1600
+
+[node name="Pursuit" type="WheelsUpPursuit" parent="."]
+
+[node name="Cruiser" type="WheelsUpPursuer" parent="."]
+position = Vector2(142, 1280)
+top_speed = 175
+
+[node name="Shape" type="CollisionShape2D" parent="Cruiser"]
+shape = Circle(18)
+
+[node name="Jeep" type="WheelsUpPursuer" parent="."]
+position = Vector2(1260, 1210)
+rotation_degrees = -90
+military = true
+top_speed = 137
+
+[node name="Shape" type="CollisionShape2D" parent="Jeep"]
+shape = Circle(17)
 
 [node name="Car" type="WheelsUpCar" parent="."]
 position = Vector2(280, 1280)
@@ -125,7 +161,7 @@ shape = Circle(18)
 position = Vector2(1410, 780)
 heading_degrees = -90
 practice = false
-collision_mask = 3
+collision_mask = 7
 
 [node name="Shape" type="CollisionShape2D" parent="Jet"]
 shape = Circle(28)
@@ -140,3 +176,5 @@ shape = Circle(7)
 [node name="GroundHud" type="WheelsUpGroundHud" parent="HudLayer"]
 
 [node name="FlightHud" type="WheelsUpFlightHud" parent="HudLayer"]
+
+[node name="ChaseHud" type="WheelsUpChaseHud" parent="HudLayer"]

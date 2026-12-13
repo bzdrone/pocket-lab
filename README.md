@@ -347,9 +347,9 @@ events have arrived.
   `Side Yard`, `Input Test`, and `Quit`). The default scene for `pocket_lab`
   and for `PocketLab.sh` on the handheld; `Select`, `Menu` (Guide), or `Esc`
   returns here from a launched game and quits from the menu.
-- **`wheels_up`**: drive from Port Calloway to Halberd Field, get out of
-  the car, board the jet, then take off and bank back over town. Pursuit
-  is not in this slice. Use `wheels_up_flight` to start on the apron.
+- **`wheels_up`**: escape a city cruiser, get past the MP jeep at Halberd
+  Field, and take off in the Strix. Bank back over Port Calloway to finish.
+  Use `wheels_up_flight` to practice from the apron without pursuit.
   See the [Wheels Up README](games/wheels_up/README.md).
 - **`side`**: a side-on yard twice the screen's width, with
   the camera following the player. Move with the arrows or A/D, jump

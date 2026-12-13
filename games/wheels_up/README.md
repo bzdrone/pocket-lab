@@ -5,8 +5,14 @@ Park near the Strix, get out, and walk to its cockpit to board. Follow
 the yellow taxi line north, slow for the turn, then point east within
 runway 09's centre lane. Hold throttle until liftoff. Once clear, bank
 right and follow the HUD arrow back over the marked circle in town.
-Flying over the circle at altitude ends the run. The current slice has
-no pursuit, so you can learn the route without a timer.
+Flying over the circle at altitude ends the run. The cruiser follows
+roads but stays outside the gate. Crossing the gate sounds the base
+alarm, and the MP jeep pursues whichever body you're controlling on the
+ground. Pursuit ends once the jet clears ground obstacles.
+
+If a pursuer stays near you for 1.6 seconds while you're slow or on foot,
+you're caught. The `BREAK CONTACT` bar shows that countdown. Move away
+or pick up speed to clear it; a single bump isn't an automatic loss.
 
 ```sh
 pl run wheels_up          # the complete car → foot → jet run
@@ -37,15 +43,16 @@ prototype's cruising height. Hitting an obstacle during the low part of
 the climb or leaving the flight area ends the run.
 
 `scenes/wheels_up.scene` owns the escape layout; `escape.cpp` owns the
-active body assignment, ground movement and handoff rules. The standalone
-apron layout is `scenes/wheels_up_flight.scene`. Both use `flight.cpp` for
+active body assignment, ground movement and handoff rules. `pursuit.cpp`
+handles the response zones, the road-following cruiser, and capture. The
+standalone apron layout is `scenes/wheels_up_flight.scene`. Both use `flight.cpp` for
 taxi, flight and finish rules. Camera lead, aircraft scale, shadow and
 burner are presentation only. Vehicles use placeholder art; the city
 reuses Pocket Lab block sprites. There's no menu entry yet.
 
 `wheels_up_tests` drives the scene from the starting car through boarding
-and flight to finish, and checks runway rules, ground clearance, refused
-handoffs, held input and retry. First-run guidance, handling and
-handheld controls still need a hand playtest. See the
-[proposed first playable](../../PLAN.md#wheels-up-2d--proposed-first-playable)
-for the pursuit slice.
+and flight to finish. It also checks handoff and takeoff rules, pursuit
+at the gate, capture and retry. First-run guidance, chase balance,
+handling and handheld controls still need a hand playtest. See the
+[first playable plan](../../PLAN.md#wheels-up-2d--proposed-first-playable)
+for the scope and open work.
