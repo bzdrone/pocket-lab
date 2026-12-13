@@ -656,6 +656,37 @@ Dijkstra maps, flow field tiles, and steering behaviors.
   background loop (`town-sweep-loop`) and victory fanfare (`town-sweep-win`).
   `engine-loop.wav` (continuous tank engine sound) is deferred to a second pass.
 
+## Town Sweep — known issues and open work (reviewed 2026-12-12)
+
+See [games/town_sweep/README.md](games/town_sweep/README.md) for current rules
+and file layout. Open bugs and design choices identified during review:
+
+- **`Vehicle` heading/rotation mismatch (`src/features/vehicle_combat.cpp`):**
+  `show_heading()` rotates `Hull` and `Turret` sprites smoothly by the
+  sub-column remainder (`h - column_angle`), while `steer()` and firing snap to
+  22.5°-quantized `shown(heading)` / `shown(turret_heading)`. Movement and
+  shots can therefore deviate up to ±11.25° from where the rotated sprite
+  visibly points. Open choice: drive/fire along continuous headings (keeping
+  smooth sprite rotation) or remove remainder sprite rotation so visuals stay
+  locked to the 16 snapped directions.
+- **Central plaza fountain has no collider:** `Streets::_draw` draws the 88×72
+  plaza island and fountain at `(440, 240)` in `games/town_sweep/town_sweep.cpp`,
+  but `games/town_sweep/scenes/towns/old_town.scene` has no static collider there,
+  so the player tank can drive straight through the fountain (bots avoid it via
+  `TownRoadMap`).
+- **No `PauseMenu` in `townsweep.scene`:** Pressing `Select`/`Esc` returns
+  immediately to the menu instead of pausing (unlike `scenes/side.scene`).
+- **Previs parity and unused assets:** pickups and powerups are placed
+  statically from frame 0 (`assets/sfx/item-spawn.wav` is imported but unused;
+  Bonus Star frame `98` on `town-sweep-units-48.png` is unused while `Pickup`
+  draws procedural circles). Old Town has 4 waves (12 enemies) vs. the
+  previs's 5 waves (16), a fixed player turret (`turret_turn_speed = 0`),
+  and pulsing rings instead of directional road chevrons.
+- **`game.conf` omits navigation:** `games/town_sweep/game.conf` declares
+  vehicle combat, teams and damage attribution, but does not yet list
+  navigation even though `town_sweep.cpp` uses `features/navigation.h`
+  (reconcile when runtime `game.yaml` feature validation lands).
+
 ## Town Sweep tour
 
 - The default menu entry runs three towns with four waves apiece. The tour
