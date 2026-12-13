@@ -779,6 +779,82 @@ Keep rally rules, stage progression, and terrain-material handling in
 shared terrain interface. The local board remains independent of the
 online reporting path.
 
+## Wheels Up 2D — proposed first playable
+
+One solo, replayable escape from Port Calloway to Halberd Field and back
+**over** the city. Start in the Bruiser with a cruiser already behind it.
+Drive a compact route with two corners and a final approach to the gate.
+The city cruiser stops outside; the base alarm and an MP jeep take over.
+Stop on the apron, get out, run to the Strix, board, taxi and take off.
+Finish by climbing and banking back over a marked landmark in town. The
+chase sets up the flight; liftoff isn't the finish.
+
+The [2D previs](docs/PLE-SCOPING.md#games-and-candidate-games) suggests
+several cues worth keeping: a break in the pursuit at the gate, an open
+canopy and a `GET IN` prompt at the cockpit, a marked taxi line, a
+spooling burner, and a shadow that drops away on climb-out. Use its
+avenue → turns → gate → apron → taxiway → runway → bank layout as a
+reference, not its distances or frame-keyed routes. In play the alarm
+responds to crossing the gate, the jeep follows the active body, and
+liftoff comes from lining up and reaching speed on the runway, not from
+an elapsed timer. Try automatic liftoff first; add a separate pull-up
+control only if it gives the player a meaningful choice.
+
+### Slices
+
+1. **Prove the flight first.** Spawn in the Strix on the apron in a test
+   scene. Build a marked taxiway and runway with scene geometry; implement
+   taxi, takeoff roll, climb and a steerable bank back over a landmark.
+   Use a distinct clearance threshold so low flight still meets ground
+   obstacles and enough height clears them. Start with velocity lead on
+   the existing following camera. It has no zoom: test the 720×480 view
+   at flight speed and add a small, presentation-only zoom only if lead
+   doesn't give enough lookahead and sense of height. Keep the jet image,
+   shadow and burner separate; their visual scale and offsets don't affect
+   collision. Reset quickly when testing a missed approach or failed roll.
+2. **Connect car → foot → jet.** Add the city blocks, gate and compact
+   apron, with one full run in `games/wheels_up/scenes/wheels_up.scene`.
+   Use Time to Spare as the handling reference for steering, braking and
+   drift, without coupling to rally stages, tyres or combat. Use one
+   interact action for exit and entry: allow a slow/stopped car exit only
+   where there is room, and board near the jet's cockpit. Keep one player
+   identity and switch input and camera target together on the fixed tick;
+   a refused handoff leaves the current body in control. Use `GET OUT` /
+   `GET IN` prompts and a visible taxi/flight objective. Make the complete
+   run and one-action retry reachable on keyboard and gamepad.
+3. **Put the pressure back in.** Add one road-following cruiser and one MP
+   jeep. Use the existing road graph if it suits the route; the gate is
+   game policy, not an engine rule. Trigger the base response on crossing
+   and make the jeep pursue the current ground body. Try a short, visible
+   capture grace period when a pursuer closes on a stopped or slow player;
+   don't end the run for a single bump. Give the player room to recover
+   from a poor approach. Once this works, try one traffic car or a second
+   route only if the drive needs another decision. Three choreographed
+   jeeps, a forced runway block, a fuel-truck explosion, wanted tiers, and
+   a harbour district are not required for the first playable.
+
+### Assets and verification
+
+- Start the on-screen check with the 40 px muscle-car format. The
+  proposed import uses the road/driver, large-vehicle and burner sheets
+  at the same scale. Jet states span two rows of 16 headings; use the
+  existing `Sprite2D` grid and game-owned frame selection. Check at
+  720×480 before settling size, and check texture loads on the handheld
+  before claiming device support. Import only after asset review; record
+  the source revision, format, checksum, layout and license alongside
+  the sheets. Use the existing city block sprites and draw streets,
+  concrete and runway markings from scene geometry; block out airfield
+  buildings rather than blocking flight on a separate scenery export.
+- Keep capture, handoff, flight tuning and mission policy game-owned;
+  reconsider shared kit interfaces after a second concrete use. Exercise
+  blocked exit, valid boarding, no stale input after handoff, low-speed
+  and off-runway takeoff rejection, obstacle clearance, gate pursuit
+  boundaries, finish and retry in fixed-tick tests. Use screenshots for
+  legibility and a hand playtest for handling and timing. A first-time
+  player should be able to find the jet, take off, and steer back over
+  town without coaching. The first slice is the flight test, not a
+  commitment to change the existing project's work order.
+
 ## Next
 
 - Time to Spare: hand playtest the eight-stage run, including whether the
