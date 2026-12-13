@@ -349,7 +349,9 @@ events have arrived.
   returns here from a launched game and quits from the menu.
 - **`wheels_up`**: escape a city cruiser, get past the MP jeep at Halberd
   Field, and take off in the Strix. Bank back over Port Calloway to finish.
-  Use `wheels_up_flight` to practice from the apron without pursuit.
+  The score follows the chase, base alert and flight. Engines, sirens and
+  the alarm fade independently. Use `wheels_up_flight` to practice from
+  the apron without pursuit.
   See the [Wheels Up README](games/wheels_up/README.md).
 - **`side`**: a side-on yard twice the screen's width, with
   the camera following the player. Move with the arrows or A/D, jump

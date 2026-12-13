@@ -17,12 +17,17 @@ struct SoundPlay {
     real_t gain = 1.0f;
 };
 
+// Track zero is music. Scenes can use the other tracks for independently looping sounds.
+inline constexpr int kAudioTracks = 4;
+
 struct MusicCommand {
     enum class Kind : uint8_t { Play, Stop };
     Kind kind = Kind::Stop;
     std::string path;
     real_t gain = 1.0f;
     bool loop = true;
+    int track = 0;
+    int fade_ms = 0;
 };
 
 // Per-frame sound and music request queues on SceneTree. Game/kit code calls
@@ -33,6 +38,8 @@ public:
     void play(std::string_view path, real_t gain = 1.0f);
     void play_music(std::string_view path, real_t gain = 0.35f, bool loop = true);
     void stop_music();
+    void play_track(int track, std::string_view path, real_t gain, bool loop, int fade_ms);
+    void stop_track(int track, int fade_ms);
 
     const std::vector<SoundPlay>& pending() const { return pending_; }
     std::vector<SoundPlay> take_pending();
@@ -51,7 +58,7 @@ private:
 };
 
 // Thread-safe mono float mixer shared by the SDL2 and SDL3 platforms: up to
-// kMaxVoices overlapping one-shot SFX plus one dedicated music channel.
+// kMaxVoices overlapping one-shot SFX plus independently replaceable tracks.
 // Clips are added on the main thread (empty samples cache failed loads so
 // errors are reported once); mix() is called from the platform audio thread.
 class SoundMixer {
@@ -65,6 +72,8 @@ public:
     void trigger(int clip_index, float gain);
     void play_music(int clip_index, float gain, bool loop);
     void stop_music();
+    void play_track(int track, int clip_index, float gain, bool loop, int fade_ms);
+    void stop_track(int track, int fade_ms);
     void mix(float* out, size_t frames);
 
 private:
@@ -78,18 +87,24 @@ private:
         size_t cursor = 0;
         float gain = 1.0f;
     };
-    struct MusicVoice {
+    struct TrackVoice {
         bool active = false;
         int clip = -1;
         size_t cursor = 0;
-        float gain = 0.35f;
+        float gain = 0;
         bool loop = true;
+        float target = 0;
+        int remaining = 0;
+    };
+    struct Track {
+        TrackVoice current;
+        TrackVoice outgoing;
     };
 
     mutable std::mutex mutex_;
     std::deque<Clip> clips_;
     Voice voices_[kMaxVoices]{};
-    MusicVoice music_{};
+    Track tracks_[kAudioTracks]{};
 };
 
 }  // namespace pocket

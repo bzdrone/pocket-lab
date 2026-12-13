@@ -184,3 +184,5 @@ shape = Circle(7)
 [node name="FlightHud" type="WheelsUpFlightHud" parent="HudLayer"]
 
 [node name="ChaseHud" type="WheelsUpChaseHud" parent="HudLayer"]
+
+[node name="Audio" type="WheelsUpAudio" parent="."]

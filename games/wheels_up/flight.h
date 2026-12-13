@@ -49,6 +49,7 @@ public:
 
     bool is_practice() const { return practice_; }
     Phase get_phase() const { return phase_; }
+    real_t get_burner() const { return burner_; }
     real_t get_speed() const { return speed_; }
     real_t get_altitude() const { return altitude_; }
     real_t get_heading() const { return heading_; }

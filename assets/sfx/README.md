@@ -22,3 +22,5 @@ Synthesized one-shot sound effects copied from [video-toolkit](https://github.co
 | `warning.wav` | 0.50 s | 0.35 | Incoming enemy wave start or first entry through the Halberd Field gate | `464d559845f15514f8e63347683a3e01c203152b58ee9682bc6f0c92b407bb95` |
 | `boom.wav` | 1.80 s | 0.70 | Buggy destroyed | `0a6cf173a47bc659ae7e7de20c83b5d6a7b948160246d5dffa35c7ccae74e99f` |
 | `big-boom.wav` | 2.40 s | 0.85 | Tank destroyed | `18df0c4f0d9d65a6d2475c2d1adf941e45f38718e021f49312af277ee6c98832` |
+
+See [Wheels Up](wheels-up/) for its separate pack, playback gains and checksums.

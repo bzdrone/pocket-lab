@@ -67,3 +67,5 @@ shape = Circle(28)
 [node name="HudLayer" type="CanvasLayer" parent="."]
 
 [node name="FlightHud" type="WheelsUpFlightHud" parent="HudLayer"]
+
+[node name="Audio" type="WheelsUpAudio" parent="."]

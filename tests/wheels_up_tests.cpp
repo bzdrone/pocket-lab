@@ -308,6 +308,17 @@ void walk_to(EscapeTest& run, Vec2 waypoint) {
     CHECK(false);
 }
 
+int cue_count(const SceneTree& tree, std::string_view filename) {
+    int count = 0;
+    for (const auto& cmd : tree.audio().pending_music()) {
+        if (cmd.path.ends_with(filename)) ++count;
+    }
+    for (const auto& shot : tree.audio().pending()) {
+        if (shot.path.ends_with(filename)) ++count;
+    }
+    return count;
+}
+
 void test_full_escape(const char* path) {
     EscapeTest run;
     if (!run.load(path)) return;
@@ -354,6 +365,16 @@ void test_full_escape(const char* path) {
     run.step();
     fly_from_apron(run.tree, *run.jet, 2050);
     CHECK(run.pursuit->get_alert() == WheelsUpPursuit::Alert::Clear);
+    for (const char* cue : {"title.wav", "chase.wav", "police-siren.wav", "gate-crash.wav", "base.wav",
+                            "mp-siren.wav", "base-alarm.wav", "canopy.wav", "spool.wav", "flight.wav", "escaped.wav"}) {
+        CHECK(cue_count(run.tree, cue) == 1);
+    }
+    CHECK(cue_count(run.tree, "door.wav") == 3);
+    CHECK(cue_count(run.tree, "step-a.wav") > 0);
+    CHECK(cue_count(run.tree, "step-b.wav") > 0);
+    CHECK(cue_count(run.tree, "burner.wav") > 0);
+    CHECK(cue_count(run.tree, "cruise.wav") == 1);
+    CHECK(cue_count(run.tree, "caught.wav") == 0);
 
     input.press("restart");
     run.tree.advance(run.tree.get_physics_delta());
@@ -458,6 +479,7 @@ void test_capture_retry(const char* path) {
     run.tree.input().press("move_up");
     run.step(20);
     CHECK(run.car->position == caught_at);
+    CHECK(cue_count(run.tree, "caught.wav") == 1);
     run.tree.input().release("move_up");
     run.tree.input().press("restart");
     run.tree.advance(run.tree.get_physics_delta());

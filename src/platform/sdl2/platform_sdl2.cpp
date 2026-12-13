@@ -621,11 +621,11 @@ void Sdl2Platform::play_sound(std::string_view path, real_t gain) {
 
 void Sdl2Platform::apply_music(const MusicCommand& cmd) {
     if (cmd.kind == MusicCommand::Kind::Stop) {
-        mixer_.stop_music();
+        mixer_.stop_track(cmd.track, cmd.fade_ms);
         return;
     }
     if (audio_device_ == 0) return;
-    mixer_.play_music(load_clip(cmd.path), static_cast<float>(cmd.gain), cmd.loop);
+    mixer_.play_track(cmd.track, load_clip(cmd.path), static_cast<float>(cmd.gain), cmd.loop, cmd.fade_ms);
 }
 
 void Sdl2Platform::end_frame(SceneTree& tree) {

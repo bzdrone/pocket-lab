@@ -1015,6 +1015,25 @@ void test_music_channel() {
     CHECK(near(buf[1], 0.30));
     CHECK(near(buf[2], 0.0));
     CHECK(near(buf[3], 0.0));
+
+    // A motor can change speed and fade out while music and a siren keep looping.
+    const int low = mixer.add_clip("low", {0.1f});
+    const int high = mixer.add_clip("high", {0.3f});
+    mixer.play_music(low, 1, true);
+    mixer.play_track(1, low, 1, true, 0);
+    mixer.play_track(2, low, 1, true, 0);
+    mixer.play_track(1, high, 1, true, 10);
+    float ramp[442]{};
+    mixer.mix(ramp, 442);
+    CHECK(near(ramp[0], 0.3 + 0.2 / 441));
+    CHECK(near(ramp[440], 0.5));
+    CHECK(near(ramp[441], 0.5));
+    mixer.stop_track(1, 10);
+    mixer.mix(ramp, 442);
+    CHECK(near(ramp[441], 0.2));
+    mixer.stop_track(2, 0);
+    mixer.mix(buf, 1);
+    CHECK(near(buf[0], 0.1));
 }
 
 }  // namespace

@@ -195,7 +195,7 @@ void WheelsUpPursuit::step_pursuit(Vec2 target, real_t speed, bool on_foot,
     if (inside && !base_started_ && std::abs(target.y - gate_.y) <= kGateHalfGap) {
         base_started_ = true;
         alarm_time_ = 2.0f;
-        get_tree()->audio().play("res://assets/sfx/warning.wav", 0.55f);
+        get_tree()->audio().play("res://assets/sfx/wheels-up/gate-crash.wav", 0.62f);
     }
     const bool base_active = inside && base_started_;
     const Alert next_alert = base_active ? Alert::Base : Alert::City;

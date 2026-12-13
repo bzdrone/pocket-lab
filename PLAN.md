@@ -649,7 +649,8 @@ Dijkstra maps, flow field tiles, and steering behaviors.
   (`Audio::play_music`, `Audio::stop_music`), `HeadlessPlatform` clears them
   silently, and both `Sdl3Platform` (`SDL_AudioStream`) and `Sdl2Platform`
   (`SDL_OpenAudioDevice` callback) load, convert, cache, and mix 24 SFX voices
-  plus one dedicated looping/one-shot music voice in `SoundMixer`.
+  plus four tracks with optional crossfades in `SoundMixer`. Track zero
+  retains immediate music changes for existing callers.
 - **Town Sweep triggers:** `player-shot`, `enemy-shot`, `armour-hit`,
   `shield-hit`, `boom` (buggy), `big-boom` (tanks), `item-get` (`Pickup` /
   `Powerup`), and `warning` (`Waves::start_wave`), plus `Match`-driven
@@ -838,6 +839,9 @@ markers; it doesn't need a path search. The jeep follows the active
 body inside the gate. A recoverable capture meter, base warning and
 clear-of-pursuit cue mark the transitions. `pl run wheels_up_flight`
 keeps the standalone apron-to-overflight test without pursuers.
+Wheels Up uses separate tracks for the score, motor, siren and base
+alarm. They change on game events, with 180 ms music fades and 90 ms
+effect fades. Brief impacts and footsteps use the one-shot pool.
 The opening waits for the first movement or exit before pursuit starts.
 Held movement at boarding keeps the jet parked with a release prompt.
 Fixed-tick tests complete the chase and check its boundaries.

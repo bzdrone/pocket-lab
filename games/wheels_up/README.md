@@ -65,6 +65,22 @@ with its glow and goes dark when idle. The driver takes alternating steps
 based on distance traveled. The city reuses Pocket Lab block sprites.
 There's no menu entry yet.
 
+## Sound
+
+The [score](../../assets/music/wheels-up/) plays the title once while
+you wait. Moving or exiting starts the city loop. The gate brings in the
+base loop, and liftoff switches to the flight theme. Escape and failure
+each have a one-shot ending. Practice starts with the base loop and taxi
+engine, without sirens.
+
+The [effects](../../assets/sfx/wheels-up/) follow speed, tyre slip,
+door and canopy changes, walking distance and jet power. The gate impact
+starts a two-second alarm. The MP siren ends at ground clearance.
+The Audio node runs after the simulation and only changes tracks when
+the selected clip changes. Scene exit fades the active tracks.
+
+## Tests
+
 `wheels_up_tests` drives the scene from the starting car through boarding
 and flight to finish. It also checks handoff and takeoff rules, pursuit
 at the gate, capture and retry. First-run guidance, chase balance,

@@ -12,6 +12,7 @@
 #include "engine/scene_tree.h"
 #include "game/common.h"
 #include "game/scenes.h"
+#include "games/wheels_up/audio.h"
 
 namespace pocket {
 namespace {
@@ -355,6 +356,7 @@ void WheelsUpJet::_draw(Canvas& canvas) {
 }
 
 void register_wheels_up_types(NodeRegistry& registry) {
+    registry.add<WheelsUpAudio>("WheelsUpAudio");
     registry.add<WheelsUpField>("WheelsUpField");
     registry.add<WheelsUpJet>("WheelsUpJet");
     registry.add<WheelsUpFlightHud>("WheelsUpFlightHud");

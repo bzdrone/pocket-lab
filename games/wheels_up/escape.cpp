@@ -102,6 +102,11 @@ public:
         velocity = forward * std::clamp(speed, -62.0f, 242.0f) + right * slip;
         move_and_slide();
         braking_ = brake > 0 || handbrake;
+        skid_delay_ = std::max(0.0f, skid_delay_ - dt);
+        if (skid_delay_ == 0 && (std::abs(slip) > 32 || (braking_ && std::abs(speed) > 110))) {
+            get_tree()->audio().play("res://assets/sfx/wheels-up/skid.wav", 0.22f);
+            skid_delay_ = 0.85f;
+        }
     }
 
 protected:
@@ -116,6 +121,7 @@ protected:
 
 private:
     std::string texture_;
+    real_t skid_delay_ = 0;
     real_t yaw_rate_ = 0;
     bool braking_ = false;
 };
@@ -145,7 +151,10 @@ public:
         move_and_slide();
         // Four eight-pixel steps per cycle at the normal walking speed.
         const real_t distance = (position - before).length();
-        stride_ = distance > 0 ? std::fmod(stride_ + distance, 32.0f) : 0;
+        const real_t next = stride_ + distance;
+        if (stride_ < 8 && next >= 8) get_tree()->audio().play("res://assets/sfx/wheels-up/step-a.wav", 0.35f);
+        if (stride_ < 24 && next >= 24) get_tree()->audio().play("res://assets/sfx/wheels-up/step-b.wav", 0.35f);
+        stride_ = distance > 0 ? std::fmod(next, 32.0f) : 0;
     }
 
 protected:
@@ -321,6 +330,7 @@ private:
     }
 
     void select_body(Mode mode, CharacterBody2D& body, const Input& input) {
+        if (mode == Mode::Car || mode_ == Mode::Car) get_tree()->audio().play("res://assets/sfx/wheels-up/door.wav", 0.44f);
         body_->remove_from_group("players");
         driver_->set_on_foot(mode == Mode::Foot);
         mode_ = mode;

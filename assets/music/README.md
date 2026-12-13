@@ -15,3 +15,5 @@ Synthesized music loops and stingers copied from [video-toolkit](https://github.
 |---|---|---:|---:|---|---|
 | `town-sweep-loop.wav` | loop | 25.60 s | 0.35 | Seamless 16-bar 150 BPM Town Sweep gameplay loop | `9909fc652da6cc0599171f904e3c1746ae57fbad981b685e9868be741262e721` |
 | `town-sweep-win.wav` | shot | 5.20 s | 0.55 | G-major victory fanfare on clearing the level | `aea342bb2e1b2d17a103881ff2154f083789ca0836550ec72699f9d9e0e8e4e9` |
+
+See [Wheels Up](wheels-up/) for its separate pack, playback gains and checksums.
