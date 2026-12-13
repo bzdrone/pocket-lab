@@ -10,6 +10,7 @@
 #include "games/wheels_up/flight.h"
 #include "games/wheels_up/ground_sprite.h"
 #include "games/wheels_up/pursuit.h"
+#include "games/wheels_up/town.h"
 
 namespace pocket {
 namespace {
@@ -37,13 +38,48 @@ public:
 protected:
     bool _set(std::string_view key, const Value& value) override {
         if (key == "size") return value.get(&size_);
+        if (key == "verge") return value.get(&verge_);
         return Node2D::_set(key, value);
     }
 
     void _draw(Canvas& canvas) override {
         const bool vertical = size_.y > size_.x;
         const real_t length = vertical ? size_.y : size_.x;
-        canvas.fill_rect({}, size_, {72, 76, 77});
+        if (verge_) {
+            // Dry fields and shelter belts between the last block and the perimeter.
+            canvas.fill_rect({0, -440}, {verge_, size_.y + 880}, {168, 155, 94});
+            for (int side : {-1, 1}) {
+                const real_t edge = side < 0 ? 0 : size_.y;
+                const real_t top = side < 0 ? -390 : edge + 68;
+                for (int i = 0; i < 5; ++i) {
+                    const real_t x = i * verge_ / 5;
+                    canvas.fill_rect({x + 10, top}, {verge_ / 5 - 20, 322},
+                                     (i + side * 2) % 3 ? Color{149, 148, 79} : Color{183, 156, 86});
+                    for (real_t dx = 14; dx < verge_ / 5 - 10; dx += 12)
+                        canvas.fill_rect({x + dx, top}, {3, 322}, {79, 86, 46, 32});
+                }
+                for (int i = 0; i < 47; ++i) {
+                    const Vec2 p{24 + ((i * 211 + (side > 0 ? 413 : 0)) % 1411) * (verge_ - 96) / 1411,
+                                 edge + side * (45.0f + i * 73 % 190)};
+                    const real_t radius = 6.0f + i * 13 % 10;
+                    canvas.fill_circle(p + Vec2{8, 11}, radius, {56, 57, 32, 85});
+                    canvas.fill_circle(p, radius, {68, 100, 49});
+                    canvas.fill_circle(p - Vec2{2, 3}, radius * 0.7f, {101, 130, 61});
+                }
+                for (real_t x = 25; x < verge_ - 36; x += 95) {
+                    canvas.fill_rect({x, edge + side * 12}, {6, 6}, kInk);
+                    canvas.fill_rect({x, edge + side * 12}, {3, 6}, kAmber);
+                }
+            }
+        }
+        canvas.fill_rect({}, size_, {68, 72, 79});
+        if (verge_) {
+            for (real_t y : {5.0f, size_.y - 7}) canvas.fill_rect({0, y}, {verge_, 2}, kInk);
+            canvas.draw_text({verge_ - 214, 23}, "SLOW", kInk, 2);
+            canvas.draw_text({verge_ - 214, size_.y - 39}, "SLOW", kInk, 2);
+            for (int i = 0; i < 5; ++i)
+                canvas.fill_rect({verge_ - 110 + i * 9.0f, 8}, {4, size_.y - 16}, kAmber);
+        }
         for (real_t d = 16; d + 24 <= length - 16; d += 58) {
             const Vec2 origin = vertical ? Vec2{size_.x / 2 - 1, d} : Vec2{d, size_.y / 2 - 1};
             canvas.fill_rect(origin, vertical ? Vec2{2, 24} : Vec2{24, 2}, {205, 184, 107});
@@ -52,6 +88,7 @@ protected:
 
 private:
     Vec2 size_{};
+    real_t verge_ = 0;
 };
 
 class WheelsUpCar : public CharacterBody2D {
@@ -187,20 +224,32 @@ public:
     bool is_walking() const { return mode_ == Mode::Foot; }
     bool needs_neutral_input() const { return wait_for_neutral_; }
 
+    bool at_base() const { return pursuit_ && pursuit_->get_alert() == WheelsUpPursuit::Alert::Base; }
+
     Vec2 get_guidance() const {
         const Vec2 player = body_->get_global_position();
-        if (mode_ == Mode::Car && player.x < gate_.x) {
+        if (mode_ == Mode::Car && !at_base()) {
             if (player.x < first_turn_.x - 48 && player.y > first_turn_.y - 48) return first_turn_ - player;
             if (player.y > second_turn_.y + 46) return second_turn_ - player;
             return gate_ - player;
         }
+        if (!at_base()) return gate_ - player;
+        if (player.x < apron_turn_.x - 48 && player.y > apron_turn_.y - 80) return apron_turn_ - player;
         return jet_->get_cockpit_position() - player;
     }
 
     const char* get_objective() const {
+        const Vec2 p = body_->get_global_position();
+        if (!at_base()) {
+            if (p.y > first_turn_.y - 48 && std::abs(p.x - first_turn_.x) < 240) return "TURN NORTH AT THE CROSSING";
+            if (p.y < first_turn_.y - 48 && p.y > second_turn_.y + 46)
+                return p.y < second_turn_.y + 260 ? "TURN EAST FOR HALBERD FIELD" : "FOLLOW THE ROAD NORTH";
+            if (p.x > gate_.x - 500 && pursuit_ && !pursuit_->has_base_response()) return "BREAK THROUGH THE BARRIER";
+            return "DRIVE TO HALBERD FIELD";
+        }
         if (mode_ == Mode::Foot) return "REACH THE STRIX COCKPIT";
-        return get_guidance().length() < 165 && body_->get_global_position().x > gate_.x
-                   ? "PARK NEAR THE STRIX" : "DRIVE TO HALBERD FIELD";
+        if (p.y > apron_turn_.y - 80) return "TURN NORTH ONTO THE APRON";
+        return get_guidance().length() < 240 ? "PARK NEAR THE STRIX" : "FIND THE STRIX ON THE APRON";
     }
 
     Interaction get_interaction() const { return interaction_; }
@@ -230,6 +279,7 @@ protected:
     bool _set(std::string_view key, const Value& value) override {
         if (key == "first_turn") return value.get(&first_turn_);
         if (key == "second_turn") return value.get(&second_turn_);
+        if (key == "apron_turn") return value.get(&apron_turn_);
         if (key == "gate_position") return value.get(&gate_);
         return Node::_set(key, value);
     }
@@ -350,6 +400,7 @@ private:
     Vec2 first_turn_{};
     Vec2 second_turn_{};
     Vec2 gate_{};
+    Vec2 apron_turn_{};
     Interaction interaction_ = Interaction::None;
     bool wait_for_neutral_ = false;
     bool restart_queued_ = false;
@@ -381,7 +432,8 @@ protected:
         const InputDevice device = get_tree()->input().active_device();
 
         canvas.fill_rect({12, 12}, {view.x - 24, 50}, panel);
-        canvas.draw_text({22, 19}, run_->is_walking() ? "HALBERD FIELD / ON FOOT" : "PORT CALLOWAY / BRUISER", kAmber);
+        canvas.draw_text({22, 19}, run_->is_walking() ? "ON FOOT" :
+                         run_->at_base() ? "HALBERD FIELD / BRUISER" : "PORT CALLOWAY / BRUISER", kAmber);
         canvas.draw_text({22, 37}, run_->get_objective(), kInk, 2);
         const Vec2 direction = run_->get_guidance().normalized();
         const Vec2 side{-direction.y, direction.x};
@@ -429,6 +481,8 @@ private:
 
 void register_wheels_up_escape_types(NodeRegistry& registry) {
     registry.add<WheelsUpEscape>("WheelsUpEscape");
+    registry.add<WheelsUpTown>("WheelsUpTown");
+    registry.add<WheelsUpHangar>("WheelsUpHangar");
     registry.add<WheelsUpRoad>("WheelsUpRoad");
     registry.add<WheelsUpCar>("WheelsUpCar");
     registry.add<WheelsUpDriver>("WheelsUpDriver");

@@ -18,6 +18,8 @@ public:
     void step_pursuit(Vec2 target, real_t speed, bool on_foot, bool clear_of_ground, real_t dt);
 
     Alert get_alert() const { return alert_; }
+    Vec2 gate_position() const { return gate_; }
+    real_t impact_y() const { return impact_y_; }
     bool has_base_response() const { return base_started_; }
     bool shows_base_alarm() const { return alarm_time_ > 0; }
     bool is_caught() const { return alert_ == Alert::Caught; }
@@ -34,6 +36,7 @@ private:
     Alert alert_ = Alert::Ready;
     real_t alarm_time_ = 0;
     real_t capture_time_ = 0;
+    real_t impact_y_ = 0;
     bool base_started_ = false;
 };
 

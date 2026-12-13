@@ -1,143 +1,102 @@
-; First escape run. The player starts in the Bruiser with a cruiser behind.
+; Port Calloway to Halberd Field. At 40 pixels per car, a city block spans 520 pixels.
 [scene format=1]
 
 [node name="WheelsUp" type="WheelsUpEscape"]
-first_turn = Vector2(880, 1280)
-second_turn = Vector2(880, 880)
-gate_position = Vector2(1120, 880)
+first_turn = Vector2(3420, 1710)
+second_turn = Vector2(3420, 1190)
+gate_position = Vector2(5700, 1190)
+apron_turn = Vector2(6100, 1190)
 
 [node name="Field" type="WheelsUpField" parent="."]
-field_size = Vector2(3500, 1600)
-runway_origin = Vector2(1190, 350)
-runway_size = Vector2(1490, 120)
-apron_origin = Vector2(1250, 600)
-apron_size = Vector2(390, 248)
-taxiway_x = 1410
-landmark_position = Vector2(615, 1175)
-landmark_radius = 126
+field_size = Vector2(10000, 2700)
+runway_origin = Vector2(6110, 345)
+runway_size = Vector2(2710, 130)
+apron_origin = Vector2(6000, 600)
+apron_size = Vector2(910, 435)
+taxiway_x = 6340
+landmark_position = Vector2(2900, 1190)
+landmark_radius = 145
 
-[node name="MarketAvenue" type="WheelsUpRoad" parent="."]
-position = Vector2(75, 1220)
-size = Vector2(865, 120)
-
-[node name="DepotStreet" type="WheelsUpRoad" parent="."]
-position = Vector2(820, 820)
-size = Vector2(120, 460)
+[node name="Town" type="WheelsUpTown" parent="."]
+position = Vector2(300, 670)
+spacing = 520
+columns = 8
+rows = 4
+town_sheet = "res://assets/sprites/town-sweep-blocks-88.png"
+main_sheet = "res://assets/sprites/main-street-blocks-88.png"
 
 [node name="BaseApproach" type="WheelsUpRoad" parent="."]
-position = Vector2(820, 820)
-size = Vector2(672, 120)
+position = Vector2(4200, 1130)
+size = Vector2(1960, 120)
+verge = 1500
 
 [node name="ApronAccess" type="WheelsUpRoad" parent="."]
-position = Vector2(1374, 797)
-size = Vector2(118, 144)
+position = Vector2(6040, 1035)
+size = Vector2(120, 155)
 
-[node name="Diner" type="Block" parent="."]
-position = Vector2(239, 1150)
-size = Vector2(88, 72)
+[node name="Hangar" type="WheelsUpHangar" parent="."]
+position = Vector2(6430, 1150)
+size = Vector2(218, 194)
 
-[node name="Sprite" type="Sprite2D" parent="Diner"]
-texture = "res://assets/sprites/main-street-blocks-88.png"
-hframes = 4
-vframes = 2
-frame = 3
+[node name="HangarEast" type="WheelsUpHangar" parent="."]
+position = Vector2(6740, 1150)
+size = Vector2(218, 194)
 
-[node name="Storefronts" type="Block" parent="."]
-position = Vector2(389, 1150)
-size = Vector2(88, 72)
+[node name="Tower" type="WheelsUpHangar" parent="."]
+position = Vector2(7010, 830)
+size = Vector2(86, 86)
 
-[node name="Sprite" type="Sprite2D" parent="Storefronts"]
-texture = "res://assets/sprites/main-street-blocks-88.png"
-hframes = 4
-vframes = 2
-frame = 4
+[node name="Barracks" type="WheelsUpHangar" parent="."]
+position = Vector2(5940, 1480)
+size = Vector2(190, 76)
 
-[node name="Hall" type="Block" parent="."]
-position = Vector2(598, 1090)
-size = Vector2(88, 72)
-
-[node name="Sprite" type="Sprite2D" parent="Hall"]
-texture = "res://assets/sprites/town-sweep-blocks-88.png"
-hframes = 4
-vframes = 2
-frame = 0
-
-[node name="Depot" type="Block" parent="."]
-position = Vector2(739, 1108)
-size = Vector2(88, 72)
-
-[node name="Sprite" type="Sprite2D" parent="Depot"]
-texture = "res://assets/sprites/town-sweep-blocks-88.png"
-hframes = 4
-vframes = 2
-frame = 7
-
-[node name="School" type="Block" parent="."]
-position = Vector2(419, 1400)
-size = Vector2(88, 72)
-
-[node name="Sprite" type="Sprite2D" parent="School"]
-texture = "res://assets/sprites/main-street-blocks-88.png"
-hframes = 4
-vframes = 2
-frame = 1
-
-[node name="TownSquare" type="Sprite2D" parent="."]
-position = Vector2(615, 1175)
-texture = "res://assets/sprites/main-street-blocks-88.png"
-hframes = 4
-vframes = 2
-frame = 7
-
-[node name="Hangar" type="Block" parent="."]
-position = Vector2(1669, 683)
-size = Vector2(104, 138)
-color = Color8(95, 103, 102)
+[node name="Offices" type="WheelsUpHangar" parent="."]
+position = Vector2(6190, 1480)
+size = Vector2(190, 76)
 
 [node name="NorthFence" type="Block" parent="."]
-position = Vector2(1120, 410)
-size = Vector2(14, 820)
+position = Vector2(5700, 565)
+size = Vector2(14, 1130)
 color = Color8(93, 98, 84)
 
 [node name="SouthFence" type="Block" parent="."]
-position = Vector2(1120, 1270)
-size = Vector2(14, 660)
+position = Vector2(5700, 1975)
+size = Vector2(14, 1450)
 color = Color8(93, 98, 84)
 
-[node name="Gatehouse" type="Block" parent="."]
-position = Vector2(1161, 976)
-size = Vector2(52, 48)
-color = Color8(137, 126, 105)
+[node name="Gatehouse" type="WheelsUpHangar" parent="."]
+position = Vector2(5770, 1080)
+size = Vector2(94, 60)
 
 [node name="FieldBoundary" type="StaticBody2D" parent="."]
 
 [node name="North" type="CollisionShape2D" parent="FieldBoundary"]
-position = Vector2(1750, -10)
-shape = Rectangle(3500, 20)
+position = Vector2(5000, -10)
+shape = Rectangle(10000, 20)
 
 [node name="South" type="CollisionShape2D" parent="FieldBoundary"]
-position = Vector2(1750, 1610)
-shape = Rectangle(3500, 20)
+position = Vector2(5000, 2710)
+shape = Rectangle(10000, 20)
 
 [node name="West" type="CollisionShape2D" parent="FieldBoundary"]
-position = Vector2(-10, 800)
-shape = Rectangle(20, 1600)
+position = Vector2(-10, 1350)
+shape = Rectangle(20, 2700)
 
 [node name="East" type="CollisionShape2D" parent="FieldBoundary"]
-position = Vector2(3510, 800)
-shape = Rectangle(20, 1600)
+position = Vector2(10010, 1350)
+shape = Rectangle(20, 2700)
 
 [node name="Camera" type="Camera2D" parent="."]
 limit_left = 0
 limit_top = 0
-limit_right = 3500
-limit_bottom = 1600
+limit_right = 10000
+limit_bottom = 2700
 
 [node name="Pursuit" type="WheelsUpPursuit" parent="."]
 
 [node name="Cruiser" type="WheelsUpPursuer" parent="."]
 texture = "res://assets/sprites/wheels-up-ground-40.png"
-position = Vector2(142, 1280)
+position = Vector2(162, 1710)
 top_speed = 175
 
 [node name="Shape" type="CollisionShape2D" parent="Cruiser"]
@@ -145,7 +104,7 @@ shape = Circle(18)
 
 [node name="Jeep" type="WheelsUpPursuer" parent="."]
 texture = "res://assets/sprites/wheels-up-ground-40.png"
-position = Vector2(1260, 1210)
+position = Vector2(5970, 1860)
 rotation_degrees = -90
 military = true
 top_speed = 137
@@ -155,7 +114,7 @@ shape = Circle(17)
 
 [node name="Car" type="WheelsUpCar" parent="."]
 texture = "res://assets/sprites/wheels-up-ground-40.png"
-position = Vector2(280, 1280)
+position = Vector2(300, 1710)
 
 [node name="Shape" type="CollisionShape2D" parent="Car"]
 shape = Circle(18)
@@ -163,7 +122,7 @@ shape = Circle(18)
 [node name="Jet" type="WheelsUpJet" parent="."]
 jet_texture = "res://assets/sprites/wheels-up-jet-48.png"
 burner_texture = "res://assets/sprites/wheels-up-burner-48.png"
-position = Vector2(1410, 780)
+position = Vector2(6340, 780)
 heading_degrees = -90
 practice = false
 collision_mask = 7
@@ -176,6 +135,8 @@ texture = "res://assets/sprites/wheels-up-ground-40.png"
 
 [node name="Shape" type="CollisionShape2D" parent="Driver"]
 shape = Circle(7)
+
+[node name="Barrier" type="WheelsUpBarrier" parent="."]
 
 [node name="HudLayer" type="CanvasLayer" parent="."]
 

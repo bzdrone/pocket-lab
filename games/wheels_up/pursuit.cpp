@@ -27,7 +27,7 @@ constexpr Color kInk{237, 234, 211};
 constexpr Color kAmber{255, 206, 86};
 constexpr Color kRed{248, 94, 72};
 
-// The city only has one road to the gate. Chase the target's projection
+// The signed route runs through the city grid. Chase the target projection
 // onto that road instead of routing through buildings or replaying a path.
 using CityRoute = std::array<Vec2, 4>;
 
@@ -86,7 +86,7 @@ public:
         siren_ = false;
     }
 
-    void drive_toward(Vec2 target, bool siren, real_t gate_x, real_t dt) {
+    void drive_toward(Vec2 target, bool siren, real_t gate_x, real_t dt, real_t catch_up = 0) {
         siren_ = siren;
         const Vec2 offset = target - get_global_position();
         const real_t distance = offset.length();
@@ -99,7 +99,7 @@ public:
         rotation += std::clamp(turn, -3.6f * dt, 3.6f * dt);
         rotation = std::remainder(rotation, 2 * std::numbers::pi_v<real_t>);
         const real_t alignment = std::max(0.0f, std::cos(angle - rotation));
-        const real_t goal_speed = std::min(distance * 5, top_speed_) * alignment;
+        const real_t goal_speed = std::min(distance * 5, top_speed_ + std::min(top_speed_ * 0.5f, catch_up)) * alignment;
         const real_t speed = velocity.length();
         const real_t next_speed = speed + std::clamp(goal_speed - speed, -480 * dt, 270 * dt);
         velocity = Vec2{next_speed, 0}.rotated(rotation);
@@ -189,11 +189,14 @@ void WheelsUpPursuit::step_pursuit(Vec2 target, real_t speed, bool on_foot,
         return;
     }
 
-    const bool inside = target.x >= gate_.x;
+    // Break on bumper contact, before the centre of the car reaches the boom.
+    const real_t reach = on_foot ? 7.0f : 20.0f;
+    const bool inside = target.x + reach >= gate_.x;
     // Give the player time to read the controls. Stopping later never pauses pursuit.
     if (alert_ == Alert::Ready && !inside && !on_foot && speed == 0) return;
     if (inside && !base_started_ && std::abs(target.y - gate_.y) <= kGateHalfGap) {
         base_started_ = true;
+        impact_y_ = target.y - gate_.y;
         alarm_time_ = 2.0f;
         get_tree()->audio().play("res://assets/sfx/wheels-up/gate-crash.wav", 0.62f);
     }
@@ -202,8 +205,12 @@ void WheelsUpPursuit::step_pursuit(Vec2 target, real_t speed, bool on_foot,
     if (next_alert != alert_) capture_time_ = 0;
     alert_ = next_alert;
     const Vec2 cruiser_goal = inside ? city_route_.back() : target;
-    cruiser_->drive_toward(road_target(city_route_, cruiser_->get_global_position(), cruiser_goal),
-                           true, gate_.x, dt);
+    const Vec2 cruiser_pos = cruiser_->get_global_position();
+    // On the long straights let the cruiser close a large gap, easing back
+    // to its normal pursuit speed before it reaches the player.
+    const real_t gap = (cruiser_goal - cruiser_pos).length();
+    const real_t catch_up = std::clamp((gap - 132) * 1.15f, 0.0f, 82.0f);
+    cruiser_->drive_toward(road_target(city_route_, cruiser_pos, cruiser_goal), true, gate_.x, dt, catch_up);
     if (base_active) {
         const Vec2 goal{std::max(target.x, gate_.x + kGateBuffer), target.y};
         jeep_->drive_toward(goal, true, gate_.x, dt);
@@ -226,6 +233,71 @@ void WheelsUpPursuit::step_pursuit(Vec2 target, real_t speed, bool on_foot,
 }
 
 namespace {
+
+// The two halves separate at the contact point. Fragments settle off the
+// travel lane and stay there until the scene is reloaded.
+class WheelsUpBarrier : public Node2D {
+public:
+    WheelsUpBarrier() : Node2D("WheelsUpBarrier") {}
+
+protected:
+    void _ready() override {
+        pursuit_ = static_cast<WheelsUpPursuit*>(get_parent()->get_node("Pursuit"));
+    }
+    void _physics_process(double delta) override {
+        if (pursuit_ && pursuit_->has_base_response()) age_ = std::min(1.0f, age_ + static_cast<real_t>(delta));
+    }
+    void _draw(Canvas& canvas) override {
+        if (!pursuit_) return;
+        const Vec2 gate = pursuit_->gate_position();
+        const Transform2D world = canvas.get_transform();
+        const bool broken = pursuit_->has_base_response();
+        const real_t hit = pursuit_->impact_y();
+        const real_t u = std::min(1.0f, age_ / 0.75f);
+        const real_t travel = u * (2 - u);
+        constexpr Color red{211, 52, 39};
+        for (int side : {-1, 1}) {
+            const real_t dir = static_cast<real_t>(side);
+            const Vec2 post = gate + Vec2{0, dir * 61};
+            canvas.fill_rect(post - Vec2{11, 9}, {22, 18}, {39, 44, 50});
+            canvas.fill_rect(post - Vec2{9, 7}, {18, 14}, kAmber);
+            const bool flash = broken && (get_tree()->get_physics_tick() / 8) % 2 == 0;
+            if (flash) canvas.fill_circle(post, 21, {255, 62, 34, 78});
+            canvas.fill_circle(post, 5, flash ? kInk : red);
+            const real_t length = 61 - dir * hit;
+            const Vec2 pivot = post + Vec2{travel * (dir > 0 ? 51.0f : 28.0f), dir * travel * 9};
+            const real_t turn = dir * travel * (dir > 0 ? 1.77f : 1.52f);
+            canvas.set_transform(world * Transform2D::from(pivot, turn, {1, -dir}));
+            canvas.fill_rect({-2, 3}, {10, length}, {0, 0, 0, 85});
+            canvas.fill_rect({-5, 0}, {10, length}, kInk);
+            for (real_t y = 0; y < length; y += 22)
+                canvas.fill_rect({-5, y}, {10, std::min(11.0f, length - y)}, red);
+            canvas.set_transform(world);
+        }
+        if (!broken) return;
+        for (int i = 0; i < 26; ++i) {
+            const real_t dir = i % 2 ? -1.0f : 1.0f;
+            const real_t t = std::min(1.0f, age_ * (1.1f + (i % 5) * 0.16f));
+            const Vec2 start = gate + Vec2{0, hit};
+            const Vec2 drift{25.0f + (i * 43 % 133), dir * (24 + (i * 17 % 65)) - hit};
+            const Vec2 ground = start + drift * (t * (2 - t));
+            const real_t jump = 4 * t * (1 - t) * (10 + i % 21);
+            const Vec2 piece{3.0f + i % 7, 3};
+            canvas.fill_rect(ground + Vec2{3, 4}, piece, {23, 26, 29, 90});
+            canvas.set_transform(world * Transform2D::from(ground - Vec2{0, jump}, t * (i + 5), {1, 1}));
+            canvas.fill_rect({}, piece, i % 3 == 0 ? red : kInk);
+            canvas.set_transform(world);
+            if (age_ < 0.25f) {
+                const Vec2 v{std::cos(i * 2.4f), std::sin(i * 2.4f)};
+                const Vec2 tip = start + v * (age_ * (210 + i * 5));
+                canvas.draw_line(tip, tip + v * (14 - age_ * 56), kAmber);
+            }
+        }
+    }
+private:
+    WheelsUpPursuit* pursuit_ = nullptr;
+    real_t age_ = 0;
+};
 
 class WheelsUpChaseHud : public Node {
 public:
@@ -273,6 +345,7 @@ private:
 }  // namespace
 
 void register_wheels_up_pursuit_types(NodeRegistry& registry) {
+    registry.add<WheelsUpBarrier>("WheelsUpBarrier");
     registry.add<WheelsUpPursuit>("WheelsUpPursuit");
     registry.add<WheelsUpPursuer>("WheelsUpPursuer");
     registry.add<WheelsUpChaseHud>("WheelsUpChaseHud");

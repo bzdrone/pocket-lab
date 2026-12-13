@@ -192,6 +192,28 @@ void WheelsUpField::_draw(Canvas& canvas) {
         const Vec2 a = apron_origin_ + Vec2{0, y};
         canvas.draw_line(a, a + Vec2{apron_size_.x, 0}, {151, 149, 133});
     }
+    // Parking bays and a broken ring around the aircraft stand.
+    if (jet_ && !jet_->is_practice()) {
+        for (real_t x = apron_origin_.x + 30; x < apron_origin_.x + apron_size_.x - 95; x += 120) {
+            canvas.fill_rect({x, apron_origin_.y + apron_size_.y - 74}, {2, 70}, kInk);
+            canvas.fill_rect({x, apron_origin_.y + apron_size_.y - 74}, {54, 2}, kInk);
+        }
+        const Vec2 stand{taxiway_x_, apron_origin_.y + 180};
+        for (int i = 0; i < 20; ++i) {
+            const real_t angle = i * std::numbers::pi_v<real_t> / 10;
+            const Vec2 a = stand + Vec2{82, 0}.rotated(angle);
+            const Vec2 b = stand + Vec2{82, 0}.rotated(angle + 0.19f);
+            canvas.draw_line(a, b, kAmber);
+            canvas.draw_line(a + Vec2{1, 1}, b + Vec2{1, 1}, kAmber);
+        }
+        canvas.draw_text(stand + Vec2{101, -8}, "A-01", kInk, 2);
+        for (real_t x = runway_origin_.x; x < runway_origin_.x + runway_size_.x; x += 70) {
+            for (real_t y : {runway_origin_.y - 8, runway_origin_.y + runway_size_.y + 8}) {
+                canvas.fill_circle({x, y}, 5, {255, 238, 155, 74});
+                canvas.fill_circle({x, y}, 2, kInk);
+            }
+        }
+    }
     canvas.fill_rect(runway_origin_, runway_size_, pavement);
     for (const real_t y : {runway_origin_.y + 6, runway_origin_.y + runway_size_.y - 8}) {
         canvas.fill_rect({runway_origin_.x, y}, {runway_size_.x, 2}, kInk);

@@ -4,13 +4,17 @@ Take as long as you need to read the controls at the start or after a
 retry. The cruiser starts chasing when the Bruiser moves or you get out.
 Stopping later keeps the chase active.
 
-Drive the Bruiser from Port Calloway through the gate at Halberd Field.
+Port Calloway has eight north–south streets and four east–west streets
+spaced 520 pixels apart. Drive east for six blocks, turn north for one,
+then head east past the fields. Follow the HUD arrow and smash through
+the striped barrier at Halberd Field. Turn north onto the apron.
 Park near the Strix, get out, and walk to its cockpit to board. Follow
 the yellow taxi line north, slow for the turn, then point east within
 runway 09's centre lane. Hold throttle until liftoff. Once clear, bank
 right and follow the HUD arrow back over the marked circle in town.
 Flying over the circle at altitude ends the run. The cruiser follows
-roads but stays outside the gate. Crossing the gate sounds the base
+the marked route and stops outside the gate. First contact breaks the
+arm without stopping the car. The impact sounds the base
 alarm, and the MP jeep pursues whichever body you're controlling on the
 ground. Pursuit ends once the jet clears ground obstacles.
 

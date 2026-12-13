@@ -815,7 +815,7 @@ online reporting path.
 
 One solo, replayable escape from Port Calloway to Halberd Field and back
 **over** the city. Start in the Bruiser with a cruiser already behind it.
-Drive a compact route with two corners and a final approach to the gate.
+Drive six blocks east, one north and then east again toward the gate.
 The city cruiser stops outside; the base alarm and an MP jeep take over.
 Stop on the apron, get out, run to the Strix, board, taxi and take off.
 Finish by climbing and banking back over a marked landmark in town. The
@@ -826,16 +826,16 @@ several cues worth keeping: a break in the pursuit at the gate, an open
 canopy and a `GET IN` prompt at the cockpit, a marked taxi line, a
 spooling burner, and a shadow that drops away on climb-out. Use its
 avenue → turns → gate → apron → taxiway → runway → bank layout as a
-reference, not its distances or frame-keyed routes. In play the alarm
-responds to crossing the gate, the jeep follows the active body, and
+reference. The escape map scales its blocks, apron and runway to the
+Bruiser’s length. In play the alarm responds to breaking the barrier, the jeep follows the active body, and
 liftoff comes from lining up and reaching speed on the runway, not from
 an elapsed timer. Try automatic liftoff first; add a separate pull-up
 control only if it gives the player a meaningful choice.
 
 **First playable is in place:** `pl run wheels_up` opens the
 [escape run](games/wheels_up/README.md) with one cruiser and one MP jeep.
-The cruiser follows the unbranched city road using the authored turn
-markers; it doesn't need a path search. The jeep follows the active
+The cruiser follows the authored turn markers through the eight-by-four
+street grid. The jeep follows the active
 body inside the gate. A recoverable capture meter, base warning and
 clear-of-pursuit cue mark the transitions. `pl run wheels_up_flight`
 keeps the standalone apron-to-overflight test without pursuers.
