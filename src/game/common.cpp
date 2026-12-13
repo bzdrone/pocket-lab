@@ -324,12 +324,14 @@ void Hud::_draw(Canvas& canvas) {
             char total[32];
             std::snprintf(total, sizeof total, "SCORE %d", points);
             centred(total, screen.y / 2 + 2, 2, Color{220, 230, 240, 255});
-            const PromptGlyph restart = prompt_for_action("restart", device);
-            const std::string_view prefix =
-                (device == InputDevice::Touch || device == InputDevice::Pen) ? "" : "PRESS ";
-            draw_prompt_line_centered(canvas, width, screen.y / 2 + 22, prefix, restart,
-                                      " TO PLAY AGAIN", 2, Color{150, 160, 180, 255},
-                                      Color{255, 230, 150, 255});
+            if (match->auto_reload) {
+                const PromptGlyph restart = prompt_for_action("restart", device);
+                const std::string_view prefix =
+                    (device == InputDevice::Touch || device == InputDevice::Pen) ? "" : "PRESS ";
+                draw_prompt_line_centered(canvas, width, screen.y / 2 + 22, prefix, restart,
+                                          " TO PLAY AGAIN", 2, Color{150, 160, 180, 255},
+                                          Color{255, 230, 150, 255});
+            }
         }
     }
     canvas.fill_rect({0, 0}, {width, 24}, Color{10, 12, 20, 160});

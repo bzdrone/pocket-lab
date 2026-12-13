@@ -1,5 +1,5 @@
 ; Buggy: a bot player (BotController) in an enemy vehicle body,
-; instanced by waves (see scenes/townsweep.scene). Sprites from the Town
+; instanced by waves (see scenes/towns/old_town.scene). Sprites from the Town
 ; sweep sheet; see assets/sprites/README.md.
 
 [scene format=1]

@@ -238,7 +238,10 @@ int main(int argc, char** argv) {
          scene_name.compare(scene_name.size() - 11, 11, "\\menu.scene") == 0);
     add_back_navigator(tree.get_root(), launched_from_menu);
     SceneError error;
-    if (!tree.change_scene_now(scene_path(scene_name, argv[0]), &error)) {
+    // The replay fixture stays on the original arena as the playable game grows.
+    const std::string path = replay_experiment ? "res://scenes/towns/old_town.scene"
+                                               : scene_path(scene_name, argv[0]);
+    if (!tree.change_scene_now(path, &error)) {
         std::fprintf(stderr, "%s\n", error.to_string().c_str());
         return 2;
     }

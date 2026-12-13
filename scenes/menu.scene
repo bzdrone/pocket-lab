@@ -10,7 +10,7 @@ scene = "res://scenes/time_to_spare.scene"
 
 [node name="TownSweep" type="MenuEntry" parent="."]
 title = "TOWN SWEEP"
-subtitle = "TOP-DOWN TANK WAVES"
+subtitle = "TOP-DOWN TANK WAVES (3 TOWNS)"
 scene = "res://scenes/townsweep.scene"
 
 [node name="Side" type="MenuEntry" parent="."]

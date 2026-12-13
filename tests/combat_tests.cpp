@@ -12,6 +12,7 @@
 #include "engine/node2d.h"
 #include "engine/scene_file.h"
 #include "engine/scene_tree.h"
+#include "engine/sprite_2d.h"
 #include "features/navigation.h"
 #include "features/vehicle_combat.h"
 #include "game/common.h"
@@ -1244,9 +1245,123 @@ win_music = "res://assets/music/town-sweep-win.wav"
     }
 }
 
+void test_town_tour(const char* resources) {
+    NodeRegistry registry = make_registry();
+    SceneTree tree;
+    tree.registry = &registry;
+    tree.res_root = resources;
+    SceneError error;
+    if (!tree.change_scene_now("res://scenes/townsweep.scene", &error)) {
+        std::printf("FAIL tour load: %s\n", error.to_string().c_str());
+        ++g_failures;
+        return;
+    }
+
+    static constexpr const char* kSheet[] = {"town-sweep-blocks-88.png",
+                                             "canal-district-blocks-88.png",
+                                             "main-street-blocks-88.png"};
+    static constexpr int kUnits[] = {12, 13, 15};
+    static constexpr int kLives[] = {3, 2, 3};
+    int total = 0;
+    for (int town = 0; town < 3; ++town) {
+        const auto arenas = tree.get_nodes_in_group("vehicle_world");
+        CHECK(arenas.size() == 1);
+        if (arenas.size() != 1) return;
+        Node* arena = arenas.front();
+        Node* human = arena->get_node("You");
+        Match* match = find_match(&tree);
+        Score* score = find_score(&tree);
+        Lives* lives = find_lives(&tree);
+        Events* events = find_events(&tree);
+        CHECK(human && match && score && lives && events);
+        if (!human || !match || !score || !lives || !events) return;
+        CHECK(match->is_playing() && score->score == total * 100 && lives->lives == kLives[town]);
+        CHECK(find_player_health(&tree) && find_player_health(&tree)->health == 100);
+        CHECK(tree.get_nodes_in_group("players").size() == 1);
+        Node* tile = arena->get_node("Block1/Sprite");
+        CHECK(tile && tile->as_sprite2d() &&
+              tile->as_sprite2d()->texture == std::string("res://assets/sprites/") + kSheet[town]);
+        CHECK((arena->get_node("Landmark") != nullptr) == (town != 0));
+
+        if (town == 0) {
+            // Shots must belong to the retiring arena, not the tour itself.
+            tree.input().press("fire");
+            step_ticks(tree, 1);
+            tree.input().release("fire");
+            CHECK(count_bullets(arena) == 1 && tree.get_current_scene()->get_node("Bullet") == nullptr);
+            lives->lose_life();
+            lives->lose_life();
+        }
+
+        // Let each configured spawn and clear delay run, but remove enemies
+        // via the normal destruction event rather than automating combat.
+        int defeated = 0;
+        for (int tick = 0; tick < 2400 && match->is_playing(); ++tick) {
+            for (Node* unit : tree.get_nodes_in_group("participants")) {
+                if (unit == human) continue;
+                UnitDestroyed event;
+                event.victim_id = combat_player_id(*unit);
+                event.attacker_team = 0;
+                event.points = 100;
+                events->unit_destroyed.emit(event);
+                unit->queue_free();
+                ++defeated;
+            }
+            step_ticks(tree, 1);
+        }
+        total += defeated;
+        CHECK(defeated == kUnits[town] && score->score == total * 100);
+        CHECK(match->phase == Match::Phase::Won);
+        if (match->phase != Match::Phase::Won) return;
+
+        if (town < 2) {
+            CHECK(match->banner() == "TOWN CLEAR" && !match->auto_reload);
+            std::string next_status = "town " + std::to_string(town + 2) + "/3 ";
+            bool advanced = false;
+            for (int tick = 0; tick < 150 && !advanced; ++tick) {
+                step_ticks(tree, 1);
+                for (const HudStatus* status : find_hud_status(&tree)) {
+                    if (status->summary_text().starts_with(next_status)) advanced = true;
+                }
+            }
+            CHECK(advanced);
+            if (!advanced) return;
+        } else {
+            CHECK(match->banner() == "TOUR CLEAR" && match->auto_reload);
+        }
+    }
+
+    for (int frame = 0; frame < 70; ++frame) tree.advance(tree.get_physics_delta());
+    tree.input().press("restart");
+    tree.advance(tree.get_physics_delta());
+    tree.input().release("restart");
+    CHECK(find_match(&tree) && find_match(&tree)->is_playing());
+    CHECK(find_score(&tree) && find_score(&tree)->score == 0);
+    CHECK(find_lives(&tree) && find_lives(&tree)->lives == 3);
+    CHECK(tree.get_current_scene()->get_node("TownSweep/Block1/Sprite") != nullptr);
+
+    // A loss in an intermediate town must still allow replaying the tour.
+    if (auto* lives = find_lives(&tree)) {
+        for (int i = 0; i < 3; ++i) lives->lose_life();
+    }
+    CHECK(find_match(&tree) && find_match(&tree)->phase == Match::Phase::Lost);
+    for (int frame = 0; frame < 70; ++frame) tree.advance(tree.get_physics_delta());
+    CHECK(find_match(&tree) && find_match(&tree)->auto_reload);
+    tree.input().press("restart");
+    tree.advance(tree.get_physics_delta());
+    tree.input().release("restart");
+    CHECK(find_match(&tree) && find_match(&tree)->is_playing());
+    CHECK(find_lives(&tree) && find_lives(&tree)->lives == 3);
+}
+
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
+    if (argc == 3 && std::string_view(argv[1]) == "--town-tour") {
+        test_town_tour(argv[2]);
+        return g_failures == 0 ? 0 : 1;
+    }
+    if (argc != 1) return 2;
     test_weapon_mount_validation_and_refresh();
     test_two_vehicles_keep_independent_weapon_state();
     test_rapid_fire_speeds_subsequent_shots_without_cancelling_cooldown();

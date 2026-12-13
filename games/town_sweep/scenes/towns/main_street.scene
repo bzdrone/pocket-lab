@@ -1,0 +1,119 @@
+; Shared arena override: same 5×4 intersections, with its own blocks and waves.
+[scene format=1]
+[node name="MainStreetLayout" type="TownLayout"]
+block_sheet = "res://assets/sprites/main-street-blocks-88.png"
+; Block1..Block11, row-major (0142 / 456 / 6305), excluding the landmark at (440, 240).
+block_frames = "01424566305"
+surface = Color8(69, 73, 82)
+
+; Courthouse Town Square gazebo. The sprite inherits block_sheet.
+[node name="Landmark" type="Block" parent="."]
+position = Vector2(440, 240)
+size = Vector2(88, 72)
+
+[node name="Sprite" type="Sprite2D" parent="Landmark"]
+hframes = 4
+vframes = 2
+frame = 7
+
+[node name="Waves" type="Waves" parent="."]
+first_delay = 2.3
+gap = 2
+
+[node name="Wave1" type="Wave" parent="Waves"]
+
+[node name="Spawn1" type="Spawn" parent="Waves/Wave1"]
+scene = "res://scenes/units/buggy.scene"
+position = Vector2(360, 32)
+heading_degrees = 90
+delay = 0
+
+[node name="Spawn2" type="Spawn" parent="Waves/Wave1"]
+scene = "res://scenes/units/buggy.scene"
+position = Vector2(40, 170)
+heading_degrees = 0
+delay = 0.45
+
+[node name="Spawn3" type="Spawn" parent="Waves/Wave1"]
+scene = "res://scenes/units/buggy.scene"
+position = Vector2(680, 310)
+heading_degrees = 180
+delay = 0.9
+
+[node name="Wave2" type="Wave" parent="Waves"]
+
+[node name="Spawn1" type="Spawn" parent="Waves/Wave2"]
+scene = "res://scenes/units/enemy_tank.scene"
+position = Vector2(520, 32)
+heading_degrees = 90
+delay = 0
+
+[node name="Spawn2" type="Spawn" parent="Waves/Wave2"]
+scene = "res://scenes/units/buggy.scene"
+position = Vector2(680, 170)
+heading_degrees = 180
+delay = 0.45
+
+[node name="Spawn3" type="Spawn" parent="Waves/Wave2"]
+scene = "res://scenes/units/buggy.scene"
+position = Vector2(40, 310)
+heading_degrees = 0
+delay = 1.1
+
+[node name="Wave3" type="Wave" parent="Waves"]
+
+[node name="Spawn1" type="Spawn" parent="Waves/Wave3"]
+scene = "res://scenes/units/buggy.scene"
+position = Vector2(40, 170)
+heading_degrees = 0
+delay = 0
+
+[node name="Spawn2" type="Spawn" parent="Waves/Wave3"]
+scene = "res://scenes/units/enemy_tank.scene"
+position = Vector2(200, 32)
+heading_degrees = 90
+delay = 0.55
+
+[node name="Spawn3" type="Spawn" parent="Waves/Wave3"]
+scene = "res://scenes/units/buggy.scene"
+position = Vector2(680, 310)
+heading_degrees = 180
+delay = 1.05
+
+[node name="Spawn4" type="Spawn" parent="Waves/Wave3"]
+scene = "res://scenes/units/enemy_tank.scene"
+position = Vector2(680, 32)
+heading_degrees = 180
+delay = 1.6
+
+[node name="Wave4" type="Wave" parent="Waves"]
+
+[node name="Spawn1" type="Spawn" parent="Waves/Wave4"]
+scene = "res://scenes/units/enemy_tank.scene"
+position = Vector2(360, 32)
+heading_degrees = 90
+delay = 0
+
+[node name="Spawn2" type="Spawn" parent="Waves/Wave4"]
+scene = "res://scenes/units/buggy.scene"
+position = Vector2(40, 310)
+heading_degrees = 0
+delay = 0.45
+
+[node name="Spawn3" type="Spawn" parent="Waves/Wave4"]
+scene = "res://scenes/units/enemy_tank.scene"
+position = Vector2(680, 170)
+heading_degrees = 180
+delay = 0.9
+
+[node name="Spawn4" type="Spawn" parent="Waves/Wave4"]
+scene = "res://scenes/units/buggy.scene"
+position = Vector2(200, 32)
+heading_degrees = 90
+delay = 1.4
+
+[node name="Spawn5" type="Spawn" parent="Waves/Wave4"]
+scene = "res://scenes/units/enemy_tank.scene"
+position = Vector2(520, 32)
+heading_degrees = 90
+delay = 2.1

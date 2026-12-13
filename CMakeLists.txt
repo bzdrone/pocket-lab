@@ -268,7 +268,9 @@ add_executable(combat_tests
     tests/combat_tests.cpp
     games/town_sweep/town_sweep.cpp)
 target_link_libraries(combat_tests PRIVATE pocket_game_common pocket_vehicle_combat)
+add_dependencies(combat_tests pocket_scenes)
 add_test(NAME combat_tests COMMAND combat_tests)
+add_test(NAME town_sweep_tour COMMAND combat_tests --town-tour "${CMAKE_CURRENT_BINARY_DIR}")
 add_executable(rally_tests
     tests/rally_tests.cpp
     games/time_to_spare/time_to_spare.cpp)
@@ -301,7 +303,7 @@ set_tests_properties(headless_waves_win PROPERTIES
 # Losing: in the real scene a player that only sits and fires runs out of lives.
 add_test(NAME headless_townsweep_lose COMMAND pocket_lab --headless --scene townsweep --frames 5400 --fire)
 set_tests_properties(headless_townsweep_lose PROPERTIES
-    PASS_REGULAR_EXPRESSION "lives 0, health 100, wave 1/4, lost")
+    PASS_REGULAR_EXPRESSION "lives 0, health 100, wave 1/4, town 1/3 OLD TOWN, lost")
 add_test(NAME headless_input COMMAND pocket_lab --headless --scene input --frames 10)
 add_test(NAME headless_time_to_spare COMMAND pocket_lab --headless --scene time_to_spare --frames 10)
 add_test(NAME headless_menu COMMAND pocket_lab --headless --scene menu --frames 10)

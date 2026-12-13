@@ -44,6 +44,35 @@ changes, then update this file.
     gable + tree, 6 crimson gable + olive shop, 7 steel-blue depot + tan
     gable annex.
 
+## canal-district-blocks-88.png
+
+- **Kind:** code-rendered (drawn by code; no generative model).
+- **Source:** [video-toolkit](https://github.com/bzdrone/video-toolkit), commit
+  `c54d942d3205da8c11f816bcc4de7391a33f2506`, still set
+  `stills/2026-12-12-canal-district-blocks`, page `sheet`, format
+  `block88` (`npm run still -- canal-district-blocks sheet block88`).
+- **SHA-256:** `18adef411ecb994a3230b8c0987c82007e5463c02fadae6235fd5a93dc577653`
+- **License:** [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/),
+  credit `bzdrone`; the rendered PNG is copied unchanged from video-toolkit.
+- **Layout:** 480 × 240, 4 × 2 cells of 120 × 120 with the 88 × 72 block
+  centred at (60, 60). Frames 0–7: gable rowhouses, merchant rowhouses,
+  gable hall, east quay, west quay, stone bridge, café terrace, market square.
+
+## main-street-blocks-88.png
+
+- **Kind:** code-rendered (drawn by code; no generative model).
+- **Source:** [video-toolkit](https://github.com/bzdrone/video-toolkit), commit
+  `c54d942d3205da8c11f816bcc4de7391a33f2506`, still set
+  `stills/2026-12-12-main-street-blocks`, page `sheet`, format
+  `block88` (`npm run still -- main-street-blocks sheet block88`).
+- **SHA-256:** `d697ce2a3aba9c09539e17ce9c468e5fd12c1ff9a2d13168272ebb00841ed970`
+- **License:** [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/),
+  credit `bzdrone`; the rendered PNG is copied unchanged from video-toolkit.
+- **Layout:** 480 × 240, 4 × 2 cells of 120 × 120 with the 88 × 72 block
+  centred at (60, 60). Frames 0–7: baseball diamond, schoolhouse, firehouse
+  and water tower, diner, east storefronts, west storefronts, suburban
+  houses, courthouse square.
+
 ## time-to-spare-car-40.png
 
 - **Kind:** code-rendered (drawn by code; no generative model).

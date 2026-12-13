@@ -47,7 +47,7 @@ cmake --preset native-debug            # configure (debug, with sanitizers)
 cmake --build --preset native-debug    # build
 ctest --preset native-debug            # run the tests
 ./build/native-release/pocket_lab      # open the window (after a release build)
-./build/native-release/pocket_lab --scene townsweep
+./build/native-release/pocket_lab --scene townsweep      # three towns
 ./build/native-release/pocket_lab --scene time_to_spare  # eight-stage rally
 ./build/native-debug/pocket_lab --headless --scene side   # no window, scripted input
 ./build/native-debug/pocket_lab --headless --scene townsweep --frames 1800 --fire  # ...only holding fire
@@ -290,8 +290,9 @@ draws without watching it.
 
 ### Local replay experiment (SDL3)
 
-Record a short keyboard-only Town Sweep run and press Esc to finish it.
-Then replay with the same executable, scene content, and machine:
+The SDL3 replay flags run just the original Old Town arena, not the full
+Town Sweep game. Record a short keyboard-only run and press Esc to finish
+it. Then replay with the same executable, scene content, and machine:
 
 ```sh
 pocket_lab --scene townsweep --record build/town-run.replay > build/town-record.txt
@@ -354,17 +355,13 @@ events have arrived.
   and clear the yard (`"YARD CLEAR"`). A patroller on the garage roof
   costs a life. On a touch screen, touch the top band to jump and hold
   the left or right half to move.
-- **`townsweep`**: a fixed top-down view over a grid of city blocks, parks,
-  parking lots and a central plaza. Left/right turn the tank, up/down
-  drive it, Space, Z or J fire. Four waves of enemy tanks and buggies
-  arrive from the left, right and top roads, aim their turrets at you
-  and fire; shells and contact cost health, and at zero a life. Powerups
-  on the streets grant temporary rapid fire or triple shot (with live
-  timers below the top bar) or repair damage. Clear every wave to win
-  ("TOWN CLEAR"); lose your last life and it's "GAME OVER". Then R,
-  Enter or a tap plays again. Hold the mouse, pen or a finger down and
-  the tank steers towards it. No gravity: the same physics, in floating
-  mode.
+- **`townsweep`** (the menu's Town Sweep entry): clear four waves of
+  enemy tanks and buggies in each of Old Town, Canal District and Main
+  Street USA. Score carries over; between towns you get a fresh tank and
+  recover one life, up to three. Clear all three for `TOUR CLEAR`; losing
+  your last life ends the tour. R, Enter or a tap starts over. Left/right
+  turn the tank, up/down drive it, and Space, Z or J fire. Holding a
+  pointer steers and fires. See the [Town Sweep README](games/town_sweep/README.md).
 - **`time_to_spare`**: top-down rally across eight timed stages on tarmac,
   gravel, mud and ice. Bank the seconds left after each stage and spend them
   on tyres or an engine upgrade between stages. Clear Stage 8 to see the

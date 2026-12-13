@@ -108,9 +108,12 @@ private:
     bool bright_;
 };
 
-// The scene's root, where bullets and explosions go (a vehicle's parent
-// may be its Player).
+// Keep effects in the same arena as the vehicle when a game nests arenas
+// inside a larger scene. Standalone scenes use their current scene root.
 Node* world_of(Node* node) {
+    for (Node* parent = node->get_parent(); parent; parent = parent->get_parent()) {
+        if (parent->is_in_group("vehicle_world")) return parent;
+    }
     Node* scene = node->get_tree() ? node->get_tree()->get_current_scene() : nullptr;
     return scene ? scene : node->get_parent();
 }

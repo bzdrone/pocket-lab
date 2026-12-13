@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -210,7 +211,7 @@ private:
 // Properties: first_delay, gap (seconds).
 class Waves : public HudStatus {
 public:
-    Waves() : HudStatus("Waves") {}
+    Waves() : HudStatus("Waves") { add_to_group("town_waves"); }
 
     // The current wave (1-based; 0 before the first) and how many there are.
     int wave = 0;
@@ -219,6 +220,19 @@ public:
     std::string hud_text() const override { return status("WAVE"); }
     std::string summary_text() const override { return status("wave"); }
     void spawn_unit(const std::string& scene, Vec2 position, real_t heading_degrees);
+
+    // Only used while assembling a town, before either node enters the tree.
+    bool use_pattern(Waves& pattern) {
+        if (pattern.get_child_count() == 0) return false;
+        for (int i = 0; i < pattern.get_child_count(); ++i) {
+            if (!pattern.get_child(i)->is_in_group("wave")) return false;
+        }
+        while (get_child_count() > 0) remove_child(get_child(0));
+        while (pattern.get_child_count() > 0) add_child(pattern.remove_child(pattern.get_child(0)));
+        first_delay_ = pattern.first_delay_;
+        gap_ = pattern.gap_;
+        return true;
+    }
 
 protected:
     void _ready() override;
@@ -420,21 +434,8 @@ protected:
     }
 
     void _draw(Canvas& canvas) override {
-        canvas.fill_rect({0, 0}, {720, 480}, Color{71, 75, 83, 255});
-        // Tiled plaza island around the fountain, matching the 88×72 block grid.
-        canvas.fill_rect({396, 204}, {88, 72}, Color{216, 204, 178, 255});
-        canvas.stroke_rect({396, 204}, {88, 72}, Color{158, 149, 133, 255});
-        for (real_t x = 410; x < 484; x += 14) {
-            canvas.draw_line({x, 204}, {x, 276}, Color{196, 182, 153, 255});
-        }
-        for (real_t y = 218; y < 276; y += 14) {
-            canvas.draw_line({396, y}, {484, y}, Color{196, 182, 153, 255});
-        }
-        canvas.fill_circle({440, 240}, 26, Color{207, 197, 176, 255});
-        canvas.stroke_circle({440, 240}, 26, Color{165, 154, 132, 255});
-        canvas.fill_circle({440, 240}, 21, Color{95, 169, 214, 255});
-        canvas.fill_circle({437, 237}, 11, Color{143, 208, 240, 255});
-        canvas.fill_circle({440, 240}, 4, Color{232, 246, 255, 255});
+        canvas.fill_rect({0, 0}, {720, 480}, surface_);
+        if (show_fountain_) draw_fountain(canvas);
 
         if (road_map_ && get_tree() && get_tree()->debug_collisions) {
             const RoadGraph& graph = road_map_->graph();
@@ -451,8 +452,234 @@ protected:
         }
     }
 
+    bool _set(std::string_view key, const Value& value) override {
+        if (key == "surface") return value.get(&surface_);
+        if (key == "show_fountain") return value.get(&show_fountain_);
+        return Node2D::_set(key, value);
+    }
+
 private:
+    void draw_fountain(Canvas& canvas) const {
+        // Tiled plaza island around the fountain, matching the 88×72 block grid.
+        canvas.fill_rect({396, 204}, {88, 72}, Color{216, 204, 178, 255});
+        canvas.stroke_rect({396, 204}, {88, 72}, Color{158, 149, 133, 255});
+        for (real_t x = 410; x < 484; x += 14) {
+            canvas.draw_line({x, 204}, {x, 276}, Color{196, 182, 153, 255});
+        }
+        for (real_t y = 218; y < 276; y += 14) {
+            canvas.draw_line({396, y}, {484, y}, Color{196, 182, 153, 255});
+        }
+        canvas.fill_circle({440, 240}, 26, Color{207, 197, 176, 255});
+        canvas.stroke_circle({440, 240}, 26, Color{165, 154, 132, 255});
+        canvas.fill_circle({440, 240}, 21, Color{95, 169, 214, 255});
+        canvas.fill_circle({437, 237}, 11, Color{143, 208, 240, 255});
+        canvas.fill_circle({440, 240}, 4, Color{232, 246, 255, 255});
+    }
+
     TownRoadMap* road_map_ = nullptr;
+    Color surface_{71, 75, 83, 255};
+    bool show_fountain_ = true;
+};
+
+// A layout changes the shared street grid's art and the Waves' own spawn
+// pattern. Geometry and pickup rules still come from the standalone arena.
+class TownLayout : public Node {
+public:
+    TownLayout() : Node("TownLayout") { add_to_group("town_layout"); }
+
+    bool apply_to(Node& arena) {
+        Node* streets = arena.get_node("Streets");
+        Node* waves = arena.get_node("Waves");
+        Node* pattern = get_node("Waves");
+        Node* landmark = get_node("Landmark");
+        if (!streets || !waves || !waves->is_in_group("town_waves") ||
+            !pattern || !pattern->is_in_group("town_waves") || !landmark ||
+            sheet_.empty() || frames_.size() != kBlockCount) return false;
+
+        Value surface;
+        surface.type = Value::Type::Color;
+        surface.color = surface_;
+        Value no_fountain;
+        no_fountain.type = Value::Type::Bool;
+        if (!streets->set("surface", surface) || !streets->set("show_fountain", no_fountain)) return false;
+
+        for (size_t i = 0; i < kBlockCount; ++i) {
+            Node* sprite = arena.get_node("Block" + std::to_string(i + 1) + "/Sprite");
+            if (!sprite || !sprite->as_sprite2d()) return false;
+            sprite->as_sprite2d()->texture = sheet_;
+            sprite->as_sprite2d()->frame = frames_[i] - '0';
+        }
+        Node* sprite = landmark->get_node("Sprite");
+        if (!sprite || !sprite->as_sprite2d()) return false;
+        sprite->as_sprite2d()->texture = sheet_;
+        arena.add_child(remove_child(landmark));
+        return static_cast<Waves*>(waves)->use_pattern(*static_cast<Waves*>(pattern));
+    }
+
+protected:
+    bool _set(std::string_view key, const Value& value) override {
+        if (key == "block_sheet") return value.get(&sheet_);
+        if (key == "block_frames") {
+            return value.get(&frames_) && frames_.size() == kBlockCount &&
+                   frames_.find_first_not_of("01234567") == std::string::npos;
+        }
+        if (key == "surface") return value.get(&surface_);
+        return Node::_set(key, value);
+    }
+
+private:
+    static constexpr size_t kBlockCount = 11;
+    std::string sheet_;
+    std::string frames_;
+    Color surface_{71, 75, 83, 255};
+};
+
+class TownStop : public Node {
+public:
+    TownStop() : Node("TownStop") { add_to_group("town_stop"); }
+    std::string title;
+    std::string layout;
+
+protected:
+    bool _set(std::string_view key, const Value& value) override {
+        if (key == "title") return value.get(&title) && !title.empty();
+        if (key == "layout") return value.get(&layout);
+        return Node::_set(key, value);
+    }
+};
+
+class TownStatus : public HudStatus {
+public:
+    TownStatus(size_t number, size_t count, const std::string& title)
+        : HudStatus("TownStatus"),
+          status_(std::to_string(number) + "/" + std::to_string(count) + " " + title) {}
+    std::string hud_text() const override { return "TOWN " + status_; }
+    std::string summary_text() const override { return "town " + status_; }
+
+private:
+    std::string status_;
+};
+
+// The current arena is one subtree: retiring it also retires its camera,
+// enemies, shots and pickups. Only the score and remaining lives carry on.
+class TownTour : public Node {
+public:
+    TownTour() : Node("TownTour") {}
+
+protected:
+    bool _set(std::string_view key, const Value& value) override {
+        if (key == "arena") return value.get(&arena_file_) && !arena_file_.empty();
+        if (key == "clear_delay") {
+            return value.get(&clear_delay_) && std::isfinite(clear_delay_) && clear_delay_ >= 0;
+        }
+        return Node::_set(key, value);
+    }
+
+    void _ready() override {
+        for (int i = 0; i < get_child_count(); ++i) {
+            Node* child = get_child(i);
+            if (child->is_in_group("town_stop")) stops_.push_back(static_cast<TownStop*>(child));
+        }
+        if (stops_.empty()) {
+            std::fprintf(stderr, "TownTour needs at least one TownStop\n");
+            trigger_back(get_tree());
+        } else if (auto first = build_town(0)) {
+            enter_town(std::move(first));
+        } else {
+            trigger_back(get_tree());
+        }
+    }
+
+    void _physics_process(double delta) override {
+        if (pending_) {
+            // queue_free retired the old subtree at the end of the last tick.
+            ++current_;
+            enter_town(std::move(pending_));
+            return;
+        }
+        Match* match = find_match(get_tree());
+        if (!active_ || !match || match->is_playing()) return;
+        if (match->phase == Match::Phase::Lost) {
+            match->auto_reload = true;
+            return;
+        }
+        if (current_ + 1 >= stops_.size() || next_failed_) return;
+        if (remaining_ < 0) remaining_ = clear_delay_;
+        remaining_ -= delta;
+        if (remaining_ > 0) return;
+
+        pending_ = build_town(current_ + 1);
+        if (!pending_) {
+            next_failed_ = true;
+            match->auto_reload = true;
+            return;
+        }
+        if (const Score* score = find_score(get_tree())) points_ = score->score;
+        if (const Lives* lives = find_lives(get_tree())) lives_ = lives->lives;
+        active_->queue_free();
+        active_ = nullptr;
+    }
+
+private:
+    std::unique_ptr<Node> build_town(size_t index) {
+        SceneError error;
+        auto arena = get_tree()->instantiate(arena_file_, &error);
+        if (!arena) {
+            std::fprintf(stderr, "%s\n", error.to_string().c_str());
+            return nullptr;
+        }
+        const TownStop& stop = *stops_[index];
+        if (!stop.layout.empty()) {
+            auto layout = get_tree()->instantiate(stop.layout, &error);
+            if (!layout) {
+                std::fprintf(stderr, "%s\n", error.to_string().c_str());
+                return nullptr;
+            }
+            if (!layout->is_in_group("town_layout") || !static_cast<TownLayout*>(layout.get())->apply_to(*arena)) {
+                std::fprintf(stderr, "%s: incomplete town layout or incompatible arena\n", stop.layout.c_str());
+                return nullptr;
+            }
+        }
+
+        Node* match = arena->get_node("Match");
+        if (!match || !match->is_in_group("match")) {
+            std::fprintf(stderr, "%s: TownTour arena needs a Match node\n", arena_file_.c_str());
+            return nullptr;
+        }
+        const bool last = index + 1 == stops_.size();
+        static_cast<Match*>(match)->auto_reload = last;
+        if (last && stops_.size() > 1) {
+            Value banner;
+            banner.type = Value::Type::String;
+            banner.string = "TOUR CLEAR";
+            match->set("win_text", banner);
+        }
+        arena->add_to_group("vehicle_world");
+        arena->add_child<TownStatus>(index + 1, stops_.size(), stop.title);
+        return arena;
+    }
+
+    void enter_town(std::unique_ptr<Node> arena) {
+        active_ = add_child(std::move(arena));
+        if (current_ > 0) {
+            if (Score* score = find_score(get_tree())) score->score = points_;
+            // A fresh tank and one replacement life, up to the town's starting limit.
+            if (Lives* lives = find_lives(get_tree())) lives->lives = std::min(lives->lives, lives_ + 1);
+        }
+        if (Match* match = find_match(get_tree())) match->announce(stops_[current_]->title, 1.4);
+        remaining_ = -1;
+    }
+
+    std::string arena_file_ = "res://scenes/towns/old_town.scene";
+    std::vector<TownStop*> stops_;
+    std::unique_ptr<Node> pending_;
+    Node* active_ = nullptr;
+    size_t current_ = 0;
+    int points_ = 0;
+    int lives_ = 0;
+    double clear_delay_ = 2.0;
+    double remaining_ = -1;
+    bool next_failed_ = false;
 };
 
 // A Town Sweep powerup on the street. Only the player's tank can collect
@@ -640,6 +867,9 @@ private:
 void register_town_sweep_types(NodeRegistry& registry) {
     registry.add<BotController>("BotController");
     registry.add<Streets>("Streets");
+    registry.add<TownLayout>("TownLayout");
+    registry.add<TownTour>("TownTour");
+    registry.add<TownStop>("TownStop");
     registry.add<Waves>("Waves");
     registry.add<Wave>("Wave");
     registry.add<Spawn>("Spawn");

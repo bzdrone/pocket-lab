@@ -656,6 +656,19 @@ Dijkstra maps, flow field tiles, and steering behaviors.
   background loop (`town-sweep-loop`) and victory fanfare (`town-sweep-win`).
   `engine-loop.wav` (continuous tank engine sound) is deferred to a second pass.
 
+## Town Sweep tour
+
+- The default menu entry runs three towns with four waves apiece. The tour
+  swaps whole arenas at fixed-tick boundaries; score carries and one life
+  is replenished up to three. New towns get fresh pickups and a fresh tank.
+  The SDL3 replay flags still select the original Old Town arena.
+- New towns keep Old Town's road geometry and use different block art,
+  landmarks and spawn schedules. Distinct road layouts or a traversable
+  canal bridge would be separate work.
+- `town_sweep_tour` exercises all authored spawn schedules and win, loss and
+  restart flow. Hand-playtest the full tour to tune enemy pressure, spawn
+  gaps and the between-town life reward.
+
 ## Local replay and trace validation
 
 ### Why we are doing these slices
@@ -775,7 +788,7 @@ online reporting path.
   development service; a DNF there is untested.
 
 1. Play the waves by hand and tune them (wave contents, delays and gaps
-   are in `games/town_sweep/scenes/townsweep.scene`; unit settings are in
+   are in `games/town_sweep/scenes/towns/`; unit settings are in
    its `units/` subdirectory).
    Then: bonus star / dropped powerups from waves, a tile map, camera
    smoothing, or the first netcode experiment.
