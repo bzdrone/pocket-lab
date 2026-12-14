@@ -55,6 +55,26 @@ protected:
     // motion_mode ("grounded" or "floating"), up_direction,
     // floor_max_angle (radians), max_slides.
     bool _set(std::string_view key, const Value& value) override;
+    void _save_state(StateBuffer& out) const override {
+        CollisionObject2D::_save_state(out);
+        out.put(velocity);
+        out.put(on_floor_);
+        out.put(on_wall_);
+        out.put(on_ceiling_);
+        out.put(floor_normal_);
+        out.put(wall_normal_);
+        out.put_vector(collisions_);
+    }
+    void _load_state(StateBuffer& in) override {
+        CollisionObject2D::_load_state(in);
+        in.get(velocity);
+        in.get(on_floor_);
+        in.get(on_wall_);
+        in.get(on_ceiling_);
+        in.get(floor_normal_);
+        in.get(wall_normal_);
+        in.get_vector(collisions_);
+    }
 
 private:
     void record(Vec2 normal, CollisionObject2D* collider);

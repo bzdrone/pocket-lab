@@ -177,6 +177,7 @@ int main(int argc, char** argv) {
     bool fire = false;
     bool wingman = false;
     bool stepping_option = false;
+    bool predict = false;
     AgreedStep agreed = AgreedStep::Normal;
     [[maybe_unused]] bool auto_record = true;
     for (int i = 1; i < argc; ++i) {
@@ -187,6 +188,8 @@ int main(int argc, char** argv) {
             frames_given = true;
         } else if (std::strcmp(argv[i], "--wingman") == 0) {
             wingman = true;
+        } else if (std::strcmp(argv[i], "--predict") == 0) {
+            predict = true;
         } else if (std::strcmp(argv[i], "--agreed-step") == 0 && i + 1 < argc) {
             stepping_option = true;
             const std::string mode = argv[++i];
@@ -218,7 +221,7 @@ int main(int argc, char** argv) {
         } else {
             std::fprintf(stderr,
                          "usage: %s [--scene NAME|PATH] [--headless | --screenshot FILE] [--frames N]"
-                         " [--wingman] [--agreed-step normal|fixed|jitter]"
+                         " [--wingman] [--agreed-step normal|fixed|jitter] [--predict]"
                          " [--save-dir DIR] [--no-auto-record] [--record FILE | --replay FILE]"
                          " [--record-trace PREFIX | --validate-trace PREFIX]\n",
                          argv[0]);
@@ -226,7 +229,7 @@ int main(int argc, char** argv) {
         }
     }
 
-    const bool town_experiment = wingman || stepping_option;
+    const bool town_experiment = wingman || stepping_option || predict;
     if (town_experiment && (scene_name != "townsweep" || !recording_file.empty() || !replay_file.empty())) {
         std::fprintf(stderr, "Town session options require --scene townsweep without SDL recording or playback\n");
         return 2;
@@ -267,7 +270,7 @@ int main(int argc, char** argv) {
     std::unique_ptr<OnlineAccount> account;
     SceneTree tree;
     if (!headless && !replay_experiment && !town_experiment) tree.saves = &saves;
-    if (town_experiment) tree.get_root()->add_child<TownSession>(wingman, agreed);
+    if (town_experiment) tree.get_root()->add_child<TownSession>(wingman, agreed, predict);
     tree.registry = &registry;
     tree.res_root = exe_dir(argv[0]);
     tree.get_root()->add_child<DebugToggles>();

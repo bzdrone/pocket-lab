@@ -198,6 +198,20 @@ private:
     }
 
     bool simulation_bot_;  // external input decisions are not agreed simulation samples
+    void _save_state(StateBuffer& out) const override {
+        if (!simulation_bot_) return;  // the wingman's thinking is not simulation state
+        BotVehicleController::_save_state(out);
+        out.put(rng_);
+        out.put(last_goal_node_);
+    }
+
+    void _load_state(StateBuffer& in) override {
+        if (!simulation_bot_) return;
+        BotVehicleController::_load_state(in);
+        in.get(rng_);
+        in.get(last_goal_node_);
+    }
+
     uint32_t rng_ = 1;
     bool seeded_ = false;
     bool role_set_ = false;
@@ -301,7 +315,7 @@ protected:
     void _physics_process(double delta) override {
         // Waves adds the marker during its tick. Start the warning clock on
         // the next tick, as when markers were siblings of Waves.
-        if (std::exchange(first_tick_, false)) return;
+        if (get_tree()->is_predicting() || std::exchange(first_tick_, false)) return;
         age_ += delta;
         if (age_ < kWarning || is_queued_for_deletion()) return;
         static_cast<Waves*>(get_parent())->spawn_unit(scene_, position, heading_degrees_);
@@ -389,7 +403,8 @@ void Waves::start_wave(int index) {
 }
 
 void Waves::_physics_process(double delta) {
-    if (!connection_) return;
+    // Waves, spawns and their announcements advance only on agreed ticks.
+    if (!connection_ || get_tree()->is_predicting()) return;
     Match* match = find_match(get_tree());
     if (match && !match->is_playing()) return;
     if (spawning_) {
@@ -594,6 +609,7 @@ protected:
     }
 
     void _physics_process(double delta) override {
+        if (get_tree()->is_predicting()) return;  // town changes are never predicted
         if (pending_) {
             // queue_free retired the old subtree at the end of the last tick.
             ++current_;
@@ -705,7 +721,7 @@ protected:
         Node* node = get_node("Icon");
         icon_ = node ? node->as_sprite2d() : nullptr;
         body_entered.connect([this](Node2D* body) {
-            if (is_queued_for_deletion() || !match_playing(get_tree())) return;
+            if (is_queued_for_deletion() || collected_ || !match_playing(get_tree())) return;
             if (!body->is_in_group("players")) return;
             ControlledVehicle* vehicle = as_controlled_vehicle(body);
             if (!vehicle) return;
@@ -722,13 +738,30 @@ protected:
             } else {
                 return;
             }
-            get_tree()->audio().play("res://assets/sfx/item-get.wav", 0.55f);
+            SceneTree* tree = get_tree();
+            if (tree->allows(Feedback::Responsive)) tree->audio().play("res://assets/sfx/item-get.wav", 0.55f);
+            if (tree->is_predicting()) {
+                collected_ = true;  // applied, but it stays until agreed
+                return;
+            }
             queue_free();
         });
     }
 
+    void _save_state(StateBuffer& out) const override {
+        Area2D::_save_state(out);
+        out.put(collected_);
+        out.put(age_);
+    }
+
+    void _load_state(StateBuffer& in) override {
+        Area2D::_load_state(in);
+        in.get(collected_);
+        in.get(age_);
+    }
+
     void _physics_process(double delta) override {
-        if (!match_playing(get_tree()) || is_queued_for_deletion()) return;
+        if (!match_playing(get_tree()) || is_queued_for_deletion() || get_tree()->is_predicting()) return;
         if (lifetime_ > 0) {
             age_ += delta;
             if (age_ >= lifetime_) queue_free();
@@ -819,6 +852,7 @@ private:
     double duration_ = 8.0;
     double lifetime_ = 0;
     double age_ = 0;
+    bool collected_ = false;  // in a predicted tick
     double bob_time_ = 0;
     Sprite2D* icon_ = nullptr;
 };
@@ -875,19 +909,17 @@ class TownPlayers : public Node {
 public:
     TownPlayers() : Node("TownPlayers") { add_to_group("town_crew"); }
 
-    TownInputs collect() const {
-        TownInputs inputs{};
-        if (const auto* tank = as_controlled_vehicle(get_node("You/Tank"))) {
-            inputs[0] = read_player_input(*get_tree(), *tank);
-        }
-        if (const auto* tank = as_controlled_vehicle(get_node("Wingman/Tank"))) {
-            auto* brain = static_cast<BotController*>(get_node("WingmanInput"));
-            if (brain) {
-                const Drive d = brain->drive(*tank, get_tree()->get_physics_delta());
-                inputs[1] = {d.turn, d.drive, brain->wants_fire(*tank)};
-            }
-        }
-        return inputs;
+    PlayerInput collect_local() const {
+        const auto* tank = as_controlled_vehicle(get_node("You/Tank"));
+        return tank ? read_player_input(*get_tree(), *tank) : PlayerInput{};
+    }
+
+    PlayerInput collect_remote() const {
+        const auto* tank = as_controlled_vehicle(get_node("Wingman/Tank"));
+        auto* brain = static_cast<BotController*>(get_node("WingmanInput"));
+        if (!tank || !brain) return {};
+        const Drive d = brain->drive(*tank, get_tree()->get_physics_delta());
+        return {d.turn, d.drive, brain->wants_fire(*tank)};
     }
 
     void apply(const TownInputs& inputs) {
@@ -948,25 +980,91 @@ TownPlayers* find_crew(SceneTree& tree) {
 
 }  // namespace
 
-TownInputs TownSession::collect_inputs() const {
-    const TownPlayers* crew = find_crew(*get_tree());
-    return crew ? crew->collect() : TownInputs{};
+void TownSession::_ready() {
+    get_tree()->tick_driver = this;
+    if (predict_) get_tree()->get_root()->add_child<CosmeticLayer>();
 }
 
-void TownSession::submit_inputs(const TownInputs& inputs) {
-    pending_.push_back(inputs);
-    unsigned steps = 1;
-    if (schedule_ == AgreedStep::Fixed) steps = pending_.size() > 4 ? 1 : 0;
+void TownSession::_exit_tree() { get_tree()->tick_driver = nullptr; }
+
+PlayerInput TownSession::collect_local() {
+    const TownPlayers* crew = find_crew(*get_tree());
+    return crew ? crew->collect_local() : PlayerInput{};
+}
+
+PlayerInput TownSession::collect_remote() {
+    const TownPlayers* crew = find_crew(*get_tree());
+    return crew ? crew->collect_remote() : PlayerInput{};
+}
+
+unsigned TownSession::agreed_steps() {
+    if (schedule_ == AgreedStep::Fixed) return pending_.size() > 4 ? 1 : 0;
     if (schedule_ == AgreedStep::Jitter) {
         constexpr unsigned pattern[] = {0, 0, 3, 1, 0, 2};
-        steps = pattern[phase_];
+        const unsigned steps = pattern[phase_];
         phase_ = (phase_ + 1) % 6;
+        return steps;
     }
-    while (steps-- > 0 && !pending_.empty() && !get_tree()->has_trace_error()) {
-        if (auto* crew = find_crew(*get_tree())) crew->apply(pending_.front());
+    return 1;
+}
+
+void TownSession::restore(SceneTree& tree) {
+    if (!has_checkpoint_) return;
+    has_checkpoint_ = false;
+    // A scene change (restart) replaced the predicted nodes; nothing to undo.
+    if (tree.get_current_scene() != checkpoint_scene_) return;
+    if (!tree.load_state(checkpoint_)) {
+        if (restore_failures_++ == 0) std::fprintf(stderr, "rollback: the tree changed since the checkpoint\n");
+    }
+}
+
+void TownSession::advance_input_tick(SceneTree& tree) {
+    // Read P1 against what P1 sees, then go back to the agreed world.
+    const PlayerInput local = collect_local();
+    restore(tree);
+    const PlayerInput remote = collect_remote();
+    pending_.push_back({local, remote});
+    tree.present_tick = local_tick_++;
+
+    // A tick shown for the first time when agreed is Live; if it was shown
+    // while predicted, only certain outcomes remain to be shown.
+    auto first_showing = [this](uint64_t tick) {
+        const bool first = !presented_any_ || tick > presented_through_;
+        if (first) presented_through_ = tick;
+        presented_any_ = true;
+        return first;
+    };
+
+    TownPlayers* crew = find_crew(tree);
+    for (unsigned steps = agreed_steps(); steps > 0 && !pending_.empty() && !tree.has_trace_error(); --steps) {
+        const bool first = first_showing(tree.get_physics_tick());
+        tree.tick_role = !predict_ || first ? TickRole::Live : TickRole::Agreed;
+        last_agreed_ = pending_.front();
         pending_.pop_front();
-        get_tree()->step_physics();
+        if (crew) crew->apply(last_agreed_);
+        tree.step_physics();
+        ++agreed_tick_;
+        crew = find_crew(tree);  // a restart may have replaced it
     }
+    tree.tick_role = TickRole::Live;
+
+    const Match* match = find_match(&tree);
+    if (!predict_ || pending_.empty() || !crew || !match || !match->is_playing() || tree.has_trace_error()) {
+        return;
+    }
+    if (auto* cosmetics = static_cast<CosmeticLayer*>(tree.cosmetic_root)) {
+        cosmetics->forget_shots_before(tree.get_physics_tick());
+    }
+    checkpoint_.clear();
+    tree.save_state(checkpoint_);
+    checkpoint_scene_ = tree.get_current_scene();
+    has_checkpoint_ = true;
+    for (const TownInputs& queued : pending_) {
+        tree.tick_role = first_showing(tree.get_physics_tick()) ? TickRole::Present : TickRole::Repredicted;
+        crew->apply(guess_inputs(queued));
+        tree.step_predicted();
+    }
+    tree.tick_role = TickRole::Live;
 }
 
 void register_town_sweep_types(NodeRegistry& registry) {

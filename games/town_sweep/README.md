@@ -53,6 +53,7 @@ Use the existing Town Sweep arena and tour. The two options are independent:
 pocket_lab --scene townsweep --wingman
 pocket_lab --scene townsweep --agreed-step fixed
 pocket_lab --scene townsweep --wingman --agreed-step jitter
+pocket_lab --scene townsweep --wingman --agreed-step fixed --predict
 ```
 
 `--wingman` adds a tinted second player tank. Its driver uses the town bot's
@@ -65,10 +66,19 @@ physics ticks behind; `jitter` repeats a release pattern of 0, 0, 3, 1, 0,
 2 ticks per six local input ticks. When the world pauses or catches up,
 both players still choose controls on the same local input clock. Catch-up
 uses the queued controls; it never asks either player to redo a move.
-There is no prediction, network connection, save, or SDL replay recording
-in these runs. Without either option the usual solo tour is unchanged.
+`--predict` hides that delay from P1. Each local tick restores the last
+agreed state, runs any newly agreed ticks, then predicts up to the present:
+P1's queued controls are known, while P2's repeat its last agreed input.
+Predicted ticks never add or remove nodes. Shots, sparks and explosions
+are cosmetic: shown on the local clock and never rolled back. Shots, hits
+and pickup sounds play when first predicted; deaths, explosions, pickup
+removal, lost lives and waves wait until agreed. A dying enemy or a
+collected pickup stays on screen until then.
 
-For the command-level playback and timing regression, run
+There is no network connection, save, or SDL replay recording in these
+runs. Without any of these options the usual solo tour is unchanged.
+
+For the command-level playback, timing and rollback regressions, run
 `ctest --preset windows-debug -R town_sweep_coop` (or use `native-debug`).
 
 ## Files

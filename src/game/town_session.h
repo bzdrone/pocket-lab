@@ -1,36 +1,68 @@
 #pragma once
 
 #include <array>
+#include <cstdint>
 #include <deque>
 
 #include "engine/scene_tree.h"
+#include "engine/state_buffer.h"
 #include "features/vehicle_combat.h"
 
 namespace pocket {
 
-// Local experiment: delay agreement, not input collection. No networking,
-// prediction or rollback. One element in the FIFO represents one local tick.
+// Local experiment: delay agreement, not input collection. No networking.
+// One element in the queue is one local tick's inputs, P1 then P2.
 enum class AgreedStep { Normal, Fixed, Jitter };
 using TownInputs = std::array<PlayerInput, 2>;
 
+// With prediction, each local tick restores the agreed checkpoint, runs any
+// newly agreed ticks, saves a checkpoint and predicts up to the present.
+// P1's queued inputs are known locally; P2's are treated as unknown until
+// agreed, so predicted ticks repeat its last agreed input.
 class TownSession : public Node, public TickDriver {
 public:
-    TownSession(bool wingman, AgreedStep schedule)
-        : Node("TownSession"), wingman_(wingman), schedule_(schedule) { add_to_group("town_session"); }
+    TownSession(bool wingman, AgreedStep schedule, bool predict = false)
+        : Node("TownSession"), wingman_(wingman), predict_(predict), schedule_(schedule) {
+        add_to_group("town_session");
+    }
+
     bool has_wingman() const { return wingman_; }
-    TownInputs collect_inputs() const;
-    void submit_inputs(const TownInputs& inputs);
-    void advance_input_tick(SceneTree&) override { submit_inputs(collect_inputs()); }
+    void advance_input_tick(SceneTree& tree) final;
+
+    // Diagnostics for tests and measurements.
+    uint64_t get_agreed_tick() const { return agreed_tick_; }
+    size_t get_checkpoint_bytes() const { return checkpoint_.size(); }
+    int get_restore_failures() const { return restore_failures_; }
 
 protected:
-    void _ready() override { get_tree()->tick_driver = this; }
-    void _exit_tree() override { get_tree()->tick_driver = nullptr; }
+    // P1, read against the tank as shown (predicted, when predicting).
+    virtual PlayerInput collect_local();
+    // P2, chosen by the wingman from the agreed world.
+    virtual PlayerInput collect_remote();
+    // The inputs a predicted tick uses, given P1's queued input.
+    virtual TownInputs guess_inputs(const TownInputs& queued) const { return {queued[0], last_agreed_[1]}; }
+
+    void _ready() override;
+    void _exit_tree() override;
 
 private:
+    unsigned agreed_steps();
+    void restore(SceneTree& tree);
+
     bool wingman_;
+    bool predict_;
     AgreedStep schedule_;
     std::deque<TownInputs> pending_;
+    TownInputs last_agreed_{};
     unsigned phase_ = 0;
+    uint64_t local_tick_ = 0;
+    uint64_t agreed_tick_ = 0;
+    uint64_t presented_through_ = 0;
+    bool presented_any_ = false;
+    StateBuffer checkpoint_;
+    const Node* checkpoint_scene_ = nullptr;
+    bool has_checkpoint_ = false;
+    int restore_failures_ = 0;
 };
 
 }  // namespace pocket

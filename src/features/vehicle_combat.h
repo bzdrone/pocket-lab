@@ -3,6 +3,7 @@
 #include <string>
 #include <vector>
 
+#include "engine/camera_2d.h"
 #include "engine/physics/character_body_2d.h"
 #include "features/navigation.h"
 
@@ -47,6 +48,10 @@ struct WeaponMount {
     void clear_temporary_weapon();
     void tick(double delta);
 };
+
+// Rollback state of a mount; the base weapon is fixed.
+void save_mount(const WeaponMount& mount, StateBuffer& out);
+void load_mount(WeaponMount& mount, StateBuffer& in);
 
 // Vehicle state and weapon controls exposed to controllers and game rules.
 // The combat kit applies commands and owns movement, damage, and firing.
@@ -114,6 +119,10 @@ public:
     Drive drive(const ControlledVehicle&, double) override { return {input_.turn, input_.drive}; }
     bool wants_fire(const ControlledVehicle&) override { return input_.fire; }
 
+protected:
+    void _save_state(StateBuffer& out) const override { out.put(input_); }
+    void _load_state(StateBuffer& in) override { in.get(input_); }
+
 private:
     PlayerInput input_;
 };
@@ -146,6 +155,8 @@ protected:
 
     virtual MoveOrder choose_move_order(const ControlledVehicle& vehicle, MoveStatus last_status) = 0;
     bool _set(std::string_view key, const Value& value) override;
+    void _save_state(StateBuffer& out) const override;
+    void _load_state(StateBuffer& in) override;
 
 private:
     struct TimedEdgePenalty {
@@ -163,6 +174,38 @@ private:
     bool has_reconsider_timer_ = false;
     std::vector<TimedEdgePenalty> penalties_;
     real_t fire_range_ = 260;
+};
+
+// Where a session that predicts puts cosmetic nodes: shots, sparks and
+// explosions on the local clock. It is SceneTree::cosmetic_root, drawn
+// over the world and under the HUD. While it exists, real shells aren't
+// drawn; each shot shown is a cosmetic shell, and an agreed shot that was
+// never shown gets one where it would be by now.
+class CosmeticLayer : public CanvasLayer {
+public:
+    CosmeticLayer();
+
+    // A cosmetic shell already `ahead` seconds into its flight.
+    void add_shot(Vec2 at, Vec2 velocity, double life, int team, bool bright, double ahead);
+    void add_burst(Vec2 at, real_t size);
+    void record_shot(const void* shooter, uint64_t tick) { shown_.push_back({shooter, tick}); }
+    bool was_shown(const void* shooter, uint64_t tick) const;
+    void forget_shots_before(uint64_t tick);
+
+    int presented_shots = 0;  // shown at the present tick
+    int late_shots = 0;       // shown only when agreed
+
+protected:
+    void _ready() override;
+    void _exit_tree() override;
+    void _process(double delta) override;
+
+private:
+    struct Shown {
+        const void* shooter;
+        uint64_t tick;
+    };
+    std::vector<Shown> shown_;
 };
 
 void register_vehicle_combat_types(NodeRegistry& registry);

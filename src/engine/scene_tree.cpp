@@ -8,6 +8,7 @@
 #include "engine/physics/collision_object_2d.h"
 #include "engine/physics/collision_shape_2d.h"
 #include "engine/scene_file.h"
+#include "engine/state_buffer.h"
 #include "engine/trace.h"
 
 #include <cstdio>
@@ -110,6 +111,79 @@ void SceneTree::step_physics() {
     input_.end_physics_tick();
     flush_deletes();
     ++physics_tick_;
+}
+
+void SceneTree::step_predicted() {
+    if (!current_scene_ || has_trace_error()) return;
+    Trace* trace = sim_trace;
+    sim_trace = nullptr;  // only agreed ticks are traced
+    predicting_ = true;
+    const bool tick_paused = paused;
+    current_scene_->propagate_physics_process(physics_delta_, tick_paused);
+    if (!tick_paused) physics_space_.update_areas();
+    predicting_ = false;
+    sim_trace = trace;
+    flush_deletes();  // empty unless a violation queued something
+    ++physics_tick_;
+}
+
+bool SceneTree::is_cosmetic(const Node* node) const {
+    for (; node && cosmetic_root; node = node->get_parent()) {
+        if (node == cosmetic_root) return true;
+    }
+    return false;
+}
+
+void SceneTree::check_tree_change(const Node* node) {
+    if (!predicting_ || is_cosmetic(node)) return;
+    if (prediction_violations_++ == 0) {
+        std::fprintf(stderr, "tick %llu: a predicted tick changed the scene tree at '%s'\n",
+                     static_cast<unsigned long long>(physics_tick_), node->get_name().c_str());
+    }
+}
+
+namespace {
+// Nodes in tree order, each with its identity and child count, so a
+// restore into a changed tree is detected instead of misread.
+void save_node(const Node& node, StateBuffer& out, void (*save)(const Node&, StateBuffer&)) {
+    out.put(reinterpret_cast<uintptr_t>(&node));
+    out.put(static_cast<uint32_t>(node.get_child_count()));
+    save(node, out);
+    for (int i = 0; i < node.get_child_count(); ++i) save_node(*node.get_child(i), out, save);
+}
+
+bool load_node(Node& node, StateBuffer& in, void (*load)(Node&, StateBuffer&)) {
+    uintptr_t id = 0;
+    uint32_t children = 0;
+    in.get(id);
+    in.get(children);
+    if (!in.ok() || id != reinterpret_cast<uintptr_t>(&node) ||
+        children != static_cast<uint32_t>(node.get_child_count())) {
+        return false;
+    }
+    load(node, in);
+    for (int i = 0; i < node.get_child_count(); ++i) {
+        if (!load_node(*node.get_child(i), in, load)) return false;
+    }
+    return in.ok();
+}
+}  // namespace
+
+void SceneTree::save_state(StateBuffer& out) const {
+    out.put(physics_tick_);
+    if (current_scene_) {
+        save_node(*current_scene_, out, [](const Node& n, StateBuffer& b) { n._save_state(b); });
+    }
+}
+
+bool SceneTree::load_state(StateBuffer& in) {
+    in.rewind();
+    uint64_t tick = 0;
+    in.get(tick);
+    const bool ok = !current_scene_ ||
+                    load_node(*current_scene_, in, [](Node& n, StateBuffer& b) { n._load_state(b); });
+    if (ok && in.ok()) physics_tick_ = tick;
+    return ok && in.ok();
 }
 
 Transform2D SceneTree::get_canvas_transform() const {

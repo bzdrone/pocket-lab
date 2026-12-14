@@ -4,6 +4,7 @@
 
 #include "engine/math.h"
 #include "engine/node.h"
+#include "engine/state_buffer.h"
 
 namespace pocket {
 
@@ -130,6 +131,26 @@ public:
     int get_current_waypoint_index() const { return static_cast<int>(waypoint_index_); }
     NavNodeId get_blocked_from_node() const;
     NavNodeId get_blocked_to_node() const;
+
+    // Rollback state; the config is fixed.
+    void save_state(StateBuffer& out) const {
+        out.put_vector(path_.nodes);
+        out.put_vector(path_.waypoints);
+        out.put(path_.reachable);
+        out.put(status_);
+        out.put(waypoint_index_);
+        out.put(best_dist_);
+        out.put(no_progress_time_);
+    }
+    void load_state(StateBuffer& in) {
+        in.get_vector(path_.nodes);
+        in.get_vector(path_.waypoints);
+        in.get(path_.reachable);
+        in.get(status_);
+        in.get(waypoint_index_);
+        in.get(best_dist_);
+        in.get(no_progress_time_);
+    }
 
     PathFollowConfig& config() { return config_; }
     const PathFollowConfig& config() const { return config_; }

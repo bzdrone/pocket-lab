@@ -18,6 +18,7 @@ class CollisionObject2D;
 class Node2D;
 class SceneTree;
 class Sprite2D;
+class StateBuffer;
 struct Value;
 
 // The base of everything in a scene, as in Godot. A node has a name, a
@@ -112,6 +113,11 @@ protected:
     // Handles one property; subclasses handle theirs, then pass anything
     // else on to their base class's _set().
     virtual bool _set(std::string_view key, const Value& value);
+    // Rollback state (see SceneTree::save_state): what a predicted tick may
+    // change. Types write theirs after calling the base, and read in the same
+    // order. Leave out state that _process() changes on the local clock.
+    virtual void _save_state(StateBuffer& out) const { (void)out; }
+    virtual void _load_state(StateBuffer& in) { (void)in; }
 
 private:
     friend class SceneTree;

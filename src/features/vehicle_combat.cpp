@@ -57,6 +57,19 @@ private:
 
 class Vehicle;
 
+// A shell in flight, real or cosmetic.
+void draw_shell(Canvas& canvas, Vec2 velocity, bool bright) {
+    if (bright) {
+        // A bright streak along its path.
+        Vec2 back = velocity.normalized() * -14.0f;
+        canvas.draw_line(back, {}, Color{56, 200, 255, 120});
+        canvas.fill_circle({}, 3, Color{160, 244, 255, 255});
+    } else {
+        canvas.fill_circle({}, 6, Color{255, 106, 42, 80});
+        canvas.fill_circle({}, 3.5f, Color{255, 210, 122, 255});
+    }
+}
+
 // One hit on a vehicle: how much, who caused it (attacker id 0:
 // unknown), and which weapon fired it, for scoring and attribution.
 struct Hit {
@@ -84,26 +97,44 @@ protected:
     void _ready() override;
 
     void _physics_process(double delta) override {
+        if (spent_) return;
         position += velocity_ * static_cast<real_t>(delta);
         life_ -= delta;
-        if (life_ <= 0) queue_free();
+        if (life_ <= 0) retire();
     }
 
     void _draw(Canvas& canvas) override {
-        if (bright_) {
-            // A bright streak along its path.
-            Vec2 back = velocity_.normalized() * -14.0f;
-            canvas.draw_line(back, {}, Color{56, 200, 255, 120});
-            canvas.fill_circle({}, 3, Color{160, 244, 255, 255});
-        } else {
-            canvas.fill_circle({}, 6, Color{255, 106, 42, 80});
-            canvas.fill_circle({}, 3.5f, Color{255, 210, 122, 255});
+        if (get_tree()->cosmetic_root) return;  // its cosmetic shell shows it
+        draw_shell(canvas, velocity_, bright_);
+    }
+
+    void _save_state(StateBuffer& out) const override {
+        Area2D::_save_state(out);
+        out.put(life_);
+        out.put(spent_);
+    }
+
+    void _load_state(StateBuffer& in) override {
+        Area2D::_load_state(in);
+        in.get(life_);
+        in.get(spent_);
+    }
+
+    // An agreed tick removes it; a predicted tick only marks it spent.
+    void retire() {
+        if (!get_tree()->is_predicting()) {
+            queue_free();
+            return;
         }
+        spent_ = true;
+        monitoring = false;
+        visible = false;
     }
 
 private:
     Vec2 velocity_;
     double life_;
+    bool spent_ = false;
     Hit hit_;
     bool bright_;
 };
@@ -158,7 +189,7 @@ public:
 
     virtual void take_damage(const Hit& hit) = 0;
     // Whether opponents should aim at it now (not while destroyed).
-    virtual bool is_targetable() const { return true; }
+    virtual bool is_targetable() const { return !predicted_dead_; }
 
     // Taken over by a player: its controller, id, name and team. The
     // team sets its collision layers: on its team's layer, blocked by the
@@ -263,6 +294,7 @@ protected:
     void _physics_process(double delta) override {
         const real_t dt = static_cast<real_t>(delta);
         if (!match_playing(get_tree())) return;
+        if (predicted_dead_) return;  // dying in a prediction: held until agreed
         if (!tick_body(delta)) return;
         Drive d = controller_ ? controller_->drive(*this, delta) : Drive{};
         steer(d.turn, d.drive, dt);
@@ -279,6 +311,22 @@ protected:
             const real_t base_angle = shown(turret_heading);
             const int count = std::max(1, w.projectile_count);
             const real_t spread_rad = w.spread_degrees * kPi / 180.0f;
+            SceneTree* tree = get_tree();
+            auto* cosmetics = static_cast<CosmeticLayer*>(tree->cosmetic_root);
+            const uint64_t tick = tree->get_physics_tick();
+            // Agreed ticks create real shells; predicted ticks only show one.
+            bool show = tree->allows(Feedback::Responsive);
+            double ahead = 0;
+            if (cosmetics && tree->tick_role == TickRole::Agreed && !cosmetics->was_shown(this, tick)) {
+                // Agreed but never shown (a guessed input said no shot):
+                // show it where it is by now.
+                show = true;
+                ahead = static_cast<double>(tree->present_tick - tick) * tree->get_physics_delta();
+                ++cosmetics->late_shots;
+            } else if (cosmetics && tree->tick_role == TickRole::Present) {
+                cosmetics->record_shot(this, tick);
+                ++cosmetics->presented_shots;
+            }
             Node* world = world_of(this);
             const uint32_t targets = opponent_layers(team);
             for (int i = 0; i < count; ++i) {
@@ -288,12 +336,18 @@ protected:
                     angle = base_angle + t * spread_rad;
                 }
                 Vec2 dir = direction(angle);
-                Hit hit{w.shell_damage, owner_id, team, "shell", w.id};
-                world->add_child<Bullet>(position + dir * w.muzzle, dir * w.shell_speed, w.shell_life,
-                                         std::move(hit), targets, w.bright_shells);
+                const Vec2 at = position + dir * w.muzzle;
+                if (!tree->is_predicting()) {
+                    Hit hit{w.shell_damage, owner_id, team, "shell", w.id};
+                    world->add_child<Bullet>(at, dir * w.shell_speed, w.shell_life, std::move(hit), targets,
+                                             w.bright_shells);
+                }
+                if (cosmetics && show) {
+                    cosmetics->add_shot(at, dir * w.shell_speed, w.shell_life, team, w.bright_shells, ahead);
+                }
             }
             mount_.cooldown = mount_.get_shot_interval();
-            if (!shot_sfx_.empty()) get_tree()->audio().play(shot_sfx_, shot_sfx_gain_);
+            if (show && !shot_sfx_.empty()) tree->audio().play(shot_sfx_, shot_sfx_gain_);
         }
         if (Trace* trace = get_tree()->sim_trace) {
             trace->value(position.x);
@@ -329,6 +383,31 @@ protected:
         canvas.fill_circle({0, 0}, 7, Color{120, 190, 120, 255});        // turret
     }
 
+    void _save_state(StateBuffer& out) const override {
+        ControlledVehicle::_save_state(out);
+        out.put(heading);
+        out.put(turret_heading);
+        out.put(health);
+        out.put(predicted_dead_);
+        save_mount(mount_, out);
+    }
+
+    void _load_state(StateBuffer& in) override {
+        ControlledVehicle::_load_state(in);
+        in.get(heading);
+        in.get(turret_heading);
+        in.get(health);
+        in.get(predicted_dead_);
+        load_mount(mount_, in);
+    }
+
+    // Feedback for a hit that isn't fatal; a predicted tick shows it once.
+    void show_hit(const char* sound, real_t gain) {
+        if (!get_tree()->allows(Feedback::Responsive)) return;
+        start_flash();
+        get_tree()->audio().play(sound, gain);
+    }
+
     // Sets the alpha the sprites are drawn with (for blinking).
     virtual uint8_t tint_alpha() const { return 255; }
 
@@ -348,6 +427,15 @@ protected:
     Controller* controller() const { return controller_; }
 
     // Tells the scene's Events this vehicle was destroyed by `hit`.
+    // Where explosions go: the cosmetic layer when a session predicts.
+    void add_explosion(real_t size) {
+        if (auto* cosmetics = static_cast<CosmeticLayer*>(get_tree()->cosmetic_root)) {
+            cosmetics->add_burst(position, size);
+        } else {
+            world_of(this)->add_child<Explosion>(position, size);
+        }
+    }
+
     void report_destroyed(const Hit& hit, int points) {
         Events* events = find_events(get_tree());
         if (!events) return;
@@ -367,6 +455,9 @@ protected:
     // The vehicle's mounted weapon (set by each vehicle type; reload and
     // shell_damage are also scene properties). Shells hit opponents.
     WeaponMount mount_;
+    // Destroyed in a predicted tick: it stops acting but stays until the
+    // destruction is agreed.
+    bool predicted_dead_ = false;
     std::string shot_sfx_;
     real_t shot_sfx_gain_ = 1.0f;
 
@@ -433,12 +524,65 @@ const Node2D* Vehicle::nearest_opponent() const {
 
 void Bullet::_ready() {
     body_entered.connect([this](Node2D* body) {
-        if (is_queued_for_deletion()) return;
+        if (is_queued_for_deletion() || spent_) return;
         if (body->is_in_group("vehicles")) static_cast<Vehicle*>(body)->take_damage(hit_);
-        get_parent()->add_child<Explosion>(position, 8.0f);
-        queue_free();
+        // With cosmetic shells, the shell that was shown makes the spark.
+        if (!get_tree()->cosmetic_root) get_parent()->add_child<Explosion>(position, 8.0f);
+        retire();
     });
 }
+
+// A shell shown on the local clock. It flies on its own and stops at the
+// first wall or opponent it meets in the world as shown, but never
+// touches the simulation: the real shell decides what was hit.
+class CosmeticShot : public Node2D {
+public:
+    CosmeticShot(Vec2 at, Vec2 velocity, double life, int team, bool bright)
+        : Node2D("CosmeticShot"), velocity_(velocity), life_(life), team_(team), bright_(bright) {
+        position = at;
+    }
+
+protected:
+    void _process(double delta) override {
+        position += velocity_ * static_cast<real_t>(delta);
+        life_ -= delta;
+        if (life_ <= 0) {
+            queue_free();
+        } else if (meets_something()) {
+            static_cast<CosmeticLayer*>(get_parent())->add_burst(position, 8.0f);
+            queue_free();
+        }
+    }
+
+    void _draw(Canvas& canvas) override { draw_shell(canvas, velocity_, bright_); }
+
+private:
+    bool meets_something() const {
+        const Shape2D shell = Shape2D::circle(3);
+        for (CollisionObject2D* object : get_tree()->physics_space().get_objects()) {
+            bool stops = false;
+            if (object->kind() == CollisionObject2D::Kind::Static) {
+                stops = (object->collision_layer & kLayerWorld) != 0;
+            } else if (object->is_in_group("vehicles")) {
+                const auto* vehicle = static_cast<const Vehicle*>(object);
+                stops = vehicle->team != team_ && vehicle->is_targetable() && vehicle->visible;
+            }
+            if (!stops) continue;
+            for (const CollisionShape2D* s : object->get_shapes()) {
+                Contact contact;
+                if (!s->disabled && collide_shapes(shell, position, s->shape, s->get_global_position(), &contact)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    Vec2 velocity_;
+    double life_;
+    int team_;
+    bool bright_;
+};
 
 // The player's tank body (team 0 by default; its player sets the team),
 // with its turret fixed forward. It has health;
@@ -465,15 +609,17 @@ public:
     static constexpr double kHitSafe = 0.4;
 
     void take_damage(const Hit& hit) override {
-        if (safe_time_ > 0) return;
+        if (safe_time_ > 0 || predicted_dead_) return;
         health -= hit.amount;
-        start_flash();
         safe_time_ = kHitSafe;
-        if (health <= 0) {
+        if (health <= 0 && get_tree()->is_predicting()) {
+            predicted_dead_ = true;  // losing a life waits for agreement
+        } else if (health <= 0) {
+            if (get_tree()->allows(Feedback::Responsive)) start_flash();
             get_tree()->audio().play("res://assets/sfx/big-boom.wav", 0.85f);
             report_destroyed(hit, 0);
             if (Lives* lives = find_lives(get_tree())) lives->lose_life();
-            world_of(this)->add_child<Explosion>(position, 24.0f);
+            add_explosion(24.0f);
             position = start_position_;
             heading = start_heading_;
             velocity = {};
@@ -482,7 +628,7 @@ public:
             clear_weapon_boosts();
             clear_temporary_weapon();
         } else {
-            get_tree()->audio().play("res://assets/sfx/shield-hit.wav", 0.45f);
+            show_hit("res://assets/sfx/shield-hit.wav", 0.45f);
         }
         report_health();
     }
@@ -505,6 +651,16 @@ protected:
     bool tick_body(double delta) override {
         safe_time_ = std::max(0.0, safe_time_ - delta);
         return true;
+    }
+
+    void _save_state(StateBuffer& out) const override {
+        Vehicle::_save_state(out);
+        out.put(safe_time_);
+    }
+
+    void _load_state(StateBuffer& in) override {
+        Vehicle::_load_state(in);
+        in.get(safe_time_);
     }
 
     uint8_t tint_alpha() const override {
@@ -556,13 +712,17 @@ public:
     }
 
     void take_damage(const Hit& hit) override {
-        if (dead_) return;
+        if (dead_ || predicted_dead_) return;
         health -= hit.amount;
-        start_flash();
         if (health > 0) {
-            get_tree()->audio().play("res://assets/sfx/armour-hit.wav", 0.25f);
+            show_hit("res://assets/sfx/armour-hit.wav", 0.25f);
             return;
         }
+        if (get_tree()->is_predicting()) {
+            predicted_dead_ = true;  // stays drawn until the death is agreed
+            return;
+        }
+        if (get_tree()->allows(Feedback::Responsive)) start_flash();
         dead_ = true;
         get_tree()->audio().play(
             max_health >= 4 ? "res://assets/sfx/big-boom.wav" : "res://assets/sfx/boom.wav",
@@ -570,7 +730,7 @@ public:
         clear_weapon_boosts();
         clear_temporary_weapon();
         report_destroyed(hit, score_);
-        world_of(this)->add_child<Explosion>(position, 24.0f);
+        add_explosion(24.0f);
         if (respawn_seconds_ <= 0) {
             queue_free();
             return;
@@ -604,7 +764,19 @@ protected:
         return Vehicle::_set(key, value);
     }
 
-    bool is_targetable() const override { return !dead_; }
+    bool is_targetable() const override { return !dead_ && Vehicle::is_targetable(); }
+
+    void _save_state(StateBuffer& out) const override {
+        Vehicle::_save_state(out);
+        out.put(dead_);
+        out.put(respawn_time_);
+    }
+
+    void _load_state(StateBuffer& in) override {
+        Vehicle::_load_state(in);
+        in.get(dead_);
+        in.get(respawn_time_);
+    }
 
     bool tick_body(double delta) override {
         if (!dead_) return true;
@@ -703,8 +875,13 @@ protected:
 
     void _physics_process(double delta) override {
         (void)delta;
+        // Removal is a tree change, so it waits for an agreed tick.
+        if (get_tree()->is_predicting()) return;
         if (!body_name_.empty() && !get_node(body_name_) && !is_queued_for_deletion()) queue_free();
     }
+
+    void _save_state(StateBuffer& out) const override { out.put(score); }
+    void _load_state(StateBuffer& in) override { in.get(score); }
 
     bool _set(std::string_view key, const Value& value) override {
         if (key == "position" || key == "heading_degrees") {
@@ -750,6 +927,50 @@ PlayerInput read_player_input(const SceneTree& tree, const ControlledVehicle& ve
         }
     }
     return d;
+}
+
+namespace {
+void save_weapon(const Weapon& w, StateBuffer& out) {
+    out.put_string(w.id);
+    out.put(w.muzzle);
+    out.put(w.shell_speed);
+    out.put(w.shell_life);
+    out.put(w.shell_damage);
+    out.put(w.bright_shells);
+    out.put(w.shot_interval);
+    out.put(w.projectile_count);
+    out.put(w.spread_degrees);
+}
+
+void load_weapon(Weapon& w, StateBuffer& in) {
+    in.get_string(w.id);
+    in.get(w.muzzle);
+    in.get(w.shell_speed);
+    in.get(w.shell_life);
+    in.get(w.shell_damage);
+    in.get(w.bright_shells);
+    in.get(w.shot_interval);
+    in.get(w.projectile_count);
+    in.get(w.spread_degrees);
+}
+}  // namespace
+
+void save_mount(const WeaponMount& m, StateBuffer& out) {
+    save_weapon(m.temporary_weapon, out);
+    out.put(m.temporary_weapon_active);
+    out.put(m.temporary_weapon_remaining);
+    out.put(m.cooldown);
+    out.put(m.fire_rate_interval_multiplier);
+    out.put(m.fire_rate_remaining);
+}
+
+void load_mount(WeaponMount& m, StateBuffer& in) {
+    load_weapon(m.temporary_weapon, in);
+    in.get(m.temporary_weapon_active);
+    in.get(m.temporary_weapon_remaining);
+    in.get(m.cooldown);
+    in.get(m.fire_rate_interval_multiplier);
+    in.get(m.fire_rate_remaining);
 }
 
 double WeaponMount::get_shot_interval() const {
@@ -962,6 +1183,58 @@ bool BotVehicleController::wants_fire(const ControlledVehicle& vehicle) {
     const real_t aim = std::atan2(to.y, to.x);
     const real_t diff = std::remainder(aim - vehicle.shown(vehicle.turret_heading), 2 * kPi);
     return std::fabs(diff) < 0.2f && to.length() < fire_range_;
+}
+
+void BotVehicleController::_save_state(StateBuffer& out) const {
+    follower_.save_state(out);
+    out.put(goal_node_);
+    out.put(reconsider_time_);
+    out.put(head_on_cooldown_);
+    out.put(has_reconsider_timer_);
+    out.put_vector(penalties_);
+}
+
+void BotVehicleController::_load_state(StateBuffer& in) {
+    follower_.load_state(in);
+    in.get(goal_node_);
+    in.get(reconsider_time_);
+    in.get(head_on_cooldown_);
+    in.get(has_reconsider_timer_);
+    in.get_vector(penalties_);
+}
+
+CosmeticLayer::CosmeticLayer() {
+    set_name("Cosmetics");
+    layer = 0;  // over the world, under the HUD
+}
+
+void CosmeticLayer::_ready() {
+    if (!get_tree()->cosmetic_root) get_tree()->cosmetic_root = this;
+}
+
+void CosmeticLayer::_exit_tree() {
+    if (get_tree()->cosmetic_root == this) get_tree()->cosmetic_root = nullptr;
+}
+
+void CosmeticLayer::_process(double delta) {
+    (void)delta;
+    offset = get_tree()->get_canvas_transform().origin;
+}
+
+void CosmeticLayer::add_shot(Vec2 at, Vec2 velocity, double life, int team, bool bright, double ahead) {
+    if (ahead >= life) return;
+    add_child<CosmeticShot>(at + velocity * static_cast<real_t>(ahead), velocity, life - ahead, team, bright);
+}
+
+void CosmeticLayer::add_burst(Vec2 at, real_t size) { add_child<Explosion>(at, size); }
+
+bool CosmeticLayer::was_shown(const void* shooter, uint64_t tick) const {
+    return std::any_of(shown_.begin(), shown_.end(),
+                       [&](const Shown& s) { return s.shooter == shooter && s.tick == tick; });
+}
+
+void CosmeticLayer::forget_shots_before(uint64_t tick) {
+    std::erase_if(shown_, [tick](const Shown& s) { return s.tick < tick; });
 }
 
 bool BotVehicleController::_set(std::string_view key, const Value& value) {

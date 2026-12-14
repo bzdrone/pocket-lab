@@ -15,6 +15,7 @@ namespace pocket {
 
 class NodeRegistry;
 class SaveData;
+class StateBuffer;
 class ScoreReporter;
 class Trace;
 struct SceneError;
@@ -31,6 +32,15 @@ struct SceneError;
 // covers (up to a cap), then one process frame.
 class OnlineAccount;
 class SceneTree;
+
+// Which kind of tick is being simulated, when a session predicts ahead of
+// the agreed state. Only two moments may create feedback (sounds and
+// cosmetic effects): the present tick, for responsive feedback that may be
+// wrong, and a newly agreed tick, for certain outcomes. Live ticks are
+// both at once (no prediction, or the first time a tick is shown is when
+// it's agreed). Re-predicted ticks create none.
+enum class TickRole : uint8_t { Live, Agreed, Repredicted, Present };
+enum class Feedback : uint8_t { Responsive, Certain };
 
 // Optional session driver: for each local fixed-time input opportunity,
 // consume zero or more agreed inputs by calling step_physics().
@@ -63,6 +73,37 @@ public:
     double get_physics_remainder() const { return accumulator_; }
     // Runs exactly one physics tick, without a process frame.
     void step_physics();
+
+    // --- Rollback ---
+    // Runs one predicted physics tick of the current scene: no input edges,
+    // no simulation trace, and nothing outside the scene. A predicted tick
+    // may only change state on nodes that already exist; adding, removing
+    // or freeing a node outside cosmetic_root is reported as a violation.
+    void step_predicted();
+    bool is_predicting() const { return predicting_; }
+    // Writes the current scene's rollback state and the tick number.
+    void save_state(StateBuffer& out) const;
+    // Restores it into the same nodes. False if the tree has changed since.
+    bool load_state(StateBuffer& in);
+    TickRole tick_role = TickRole::Live;
+    // The newest local tick: where responsive feedback is shown from.
+    uint64_t present_tick = 0;
+    bool allows(Feedback feedback) const {
+        switch (tick_role) {
+            case TickRole::Live: return true;
+            case TickRole::Agreed: return feedback == Feedback::Certain;
+            case TickRole::Present: return feedback == Feedback::Responsive;
+            case TickRole::Repredicted: return false;
+        }
+        return false;
+    }
+    // Optional, non-owning: where cosmetic nodes live. They may read the
+    // simulation, never change it, and aren't rolled back.
+    Node* cosmetic_root = nullptr;
+    bool is_cosmetic(const Node* node) const;
+    // Called before any tree change; counts changes made by a predicted tick.
+    void check_tree_change(const Node* node);
+    int get_prediction_violations() const { return prediction_violations_; }
 
     // --- Drawing ---
     // Size of the game screen in pixels (Godot's viewport size). The
@@ -175,6 +216,8 @@ private:
     uint64_t physics_tick_ = 0;
     uint64_t frame_ = 0;
     bool quitting_ = false;
+    bool predicting_ = false;
+    int prediction_violations_ = 0;
 };
 
 }  // namespace pocket

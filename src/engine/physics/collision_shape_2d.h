@@ -24,6 +24,14 @@ public:
 protected:
     // shape (Rectangle(w, h) or Circle(r)), disabled, one_way_collision.
     bool _set(std::string_view key, const Value& value) override;
+    void _save_state(StateBuffer& out) const override {
+        Node2D::_save_state(out);
+        out.put(disabled);
+    }
+    void _load_state(StateBuffer& in) override {
+        Node2D::_load_state(in);
+        in.get(disabled);
+    }
     void _enter_tree() override;
     void _exit_tree() override;
 

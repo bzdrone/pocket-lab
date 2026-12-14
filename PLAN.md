@@ -957,14 +957,25 @@ store platform events, normalized inputs per physics tick, or both?
      example, the first shot after P2 starts firing), the agreed moment
      creates a cosmetic bullet for it, starting where the shot would be
      now. Edge cases are to be refined as they appear.
-   - **Checks.** (a) Save at several ticks (bullets in flight, a spawn, a
-     powerup, a respawn), restore into a fresh `SceneTree` and continue:
-     the `sim_trace` matches an uninterrupted run. (b) With prediction
+   - **Checks.** (a) Predict with deliberately wrong inputs every tick
+     through shells in flight, spawns, powerups and deaths, restore, and
+     continue: the agreed `sim_trace` matches a run that never predicted.
+     (Restoring into a fresh `SceneTree` was dropped: rollback restores the
+     nodes that already exist, and a fresh tree would first need the nodes
+     agreed ticks created.) (b) With prediction
      on, fixed-delay and jittered runs produce the same agreed-tick
      `sim_trace` as Slice 1's baseline; only agreed ticks are traced.
      (c) Friendly-collision fixture: P2 stopped across a narrow road
      drives clear as P1 arrives; a visible correction is expected, a
      mismatch on an agreed tick is not.
+   - **Implemented:** `--predict` adds rollback prediction to the Town Sweep
+     options. `town_sweep_coop` predicts with deliberately wrong inputs for
+     both players for 1500 ticks under fixed delay and jitter, and requires
+     the agreed ticks to match a run without prediction. Debug builds count
+     predicted tree changes; the first run found one (an enemy's player
+     removed itself on the tick after its body was destroyed). The trace
+     check only covers sampled state: omitting the enemy bots' RNG or the
+     banner timer from the checkpoint went undetected.
 3. **Slice 3 — Selective rollback and lower prediction sim rate:**
    - Keep agreed ticks full-fidelity; during speculative ticks only, compare:
      - Full prediction (checkpoint, step, and restore everything);

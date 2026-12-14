@@ -16,6 +16,7 @@ Node::~Node() = default;
 Node* Node::add_child(std::unique_ptr<Node> child) {
     assert(child && "add_child: null child");
     assert(child->parent_ == nullptr && "add_child: node already has a parent");
+    if (tree_) tree_->check_tree_change(this);
     Node* raw = child.get();
     raw->parent_ = this;
     children_.push_back(std::move(child));
@@ -29,7 +30,10 @@ Node* Node::add_child(std::unique_ptr<Node> child) {
 std::unique_ptr<Node> Node::remove_child(Node* child) {
     for (auto it = children_.begin(); it != children_.end(); ++it) {
         if (it->get() == child) {
-            if (tree_) child->propagate_exit_tree();
+            if (tree_) {
+                tree_->check_tree_change(this);
+                child->propagate_exit_tree();
+            }
             std::unique_ptr<Node> owned = std::move(*it);
             children_.erase(it);
             owned->parent_ = nullptr;
@@ -102,6 +106,7 @@ bool Node::is_in_group(std::string_view group) const {
 void Node::queue_free() {
     // Only nodes inside a tree can be queued; the root cannot be freed.
     if (!tree_ || queued_for_deletion_ || parent_ == nullptr) return;
+    tree_->check_tree_change(this);
     queued_for_deletion_ = true;
     tree_->queue_delete(this);
 }

@@ -74,9 +74,26 @@ void Match::_physics_process(double delta) {
     if (is_playing()) return;
     ended_time_ += delta;
     // A moment's pause first, so a held key or a last shot doesn't skip it.
-    if (auto_reload && ended_time_ > 1.0 && (input.is_action_just_pressed("restart") || tapped)) {
+    if (auto_reload && ended_time_ > 1.0 && !get_tree()->is_predicting() &&
+        (input.is_action_just_pressed("restart") || tapped)) {
         get_tree()->reload_current_scene();
     }
+}
+
+void Match::_save_state(StateBuffer& out) const {
+    out.put(phase);
+    out.put_string(banner_);
+    out.put(banner_time_);
+    out.put(ended_time_);
+    out.put(pointer_was_down_);
+}
+
+void Match::_load_state(StateBuffer& in) {
+    in.get(phase);
+    in.get_string(banner_);
+    in.get(banner_time_);
+    in.get(ended_time_);
+    in.get(pointer_was_down_);
 }
 
 bool Match::_set(std::string_view key, const Value& value) {
@@ -235,12 +252,17 @@ bool Pickup::_set(std::string_view key, const Value& value) {
 
 void Pickup::_ready() {
     body_entered.connect([this](Node2D* body) {
-        if (!body->is_in_group("players") || is_queued_for_deletion() || !match_playing(get_tree())) return;
-        add_score(get_tree(), value_);
-        get_tree()->audio().play("res://assets/sfx/item-get.wav", 0.55f);
+        SceneTree* tree = get_tree();
+        if (!body->is_in_group("players") || is_queued_for_deletion() || collected_ || !match_playing(tree)) return;
+        add_score(tree, value_);
+        if (tree->allows(Feedback::Responsive)) tree->audio().play("res://assets/sfx/item-get.wav", 0.55f);
+        if (tree->is_predicting()) {
+            collected_ = true;  // stays until the collection is agreed
+            return;
+        }
         collected.emit(value_);
         if (wins_match_) {
-            if (Match* match = find_match(get_tree())) match->win();
+            if (Match* match = find_match(tree)) match->win();
         }
         queue_free();
     });

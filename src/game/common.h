@@ -11,6 +11,7 @@
 #include "engine/physics/collision_object_2d.h"
 #include "engine/physics/collision_shape_2d.h"
 #include "engine/signal.h"
+#include "engine/state_buffer.h"
 
 namespace pocket {
 
@@ -83,6 +84,8 @@ protected:
     void _exit_tree() override;
     void _physics_process(double delta) override;
     bool _set(std::string_view key, const Value& value) override;
+    void _save_state(StateBuffer& out) const override;
+    void _load_state(StateBuffer& in) override;
 
 private:
     void end(Phase result);
@@ -114,6 +117,8 @@ protected:
     void _ready() override;
     void _exit_tree() override;
     bool _set(std::string_view key, const Value& value) override;
+    void _save_state(StateBuffer& out) const override { out.put(score); }
+    void _load_state(StateBuffer& in) override { in.get(score); }
 
 private:
     int connection_ = 0;
@@ -156,6 +161,8 @@ public:
 
 protected:
     bool _set(std::string_view key, const Value& value) override;
+    void _save_state(StateBuffer& out) const override { out.put(lives); }
+    void _load_state(StateBuffer& in) override { in.get(lives); }
 };
 
 // The player's health, kept up to date by the player for the HUD's bar.
@@ -166,6 +173,16 @@ public:
 
     int health = 0;
     int max_health = 0;
+
+protected:
+    void _save_state(StateBuffer& out) const override {
+        out.put(health);
+        out.put(max_health);
+    }
+    void _load_state(StateBuffer& in) override {
+        in.get(health);
+        in.get(max_health);
+    }
 };
 
 // The scene's feature nodes, or nullptr where the scene has none.
@@ -230,10 +247,19 @@ protected:
     void _process(double delta) override;
     void _draw(Canvas& canvas) override;
     bool _set(std::string_view key, const Value& value) override;
+    void _save_state(StateBuffer& out) const override {
+        Area2D::_save_state(out);
+        out.put(collected_);
+    }
+    void _load_state(StateBuffer& in) override {
+        Area2D::_load_state(in);
+        in.get(collected_);
+    }
 
 private:
     int value_ = 10;
     bool wins_match_ = false;
+    bool collected_ = false;  // in a predicted tick; removal waits for agreement
     double time_ = 0;
 };
 

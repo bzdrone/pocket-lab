@@ -1247,23 +1247,55 @@ win_music = "res://assets/music/town-sweep-win.wav"
     }
 }
 
-// The input recording in this test is a vector of ordinary player commands,
-// not SDL events. Playback neither observes the world nor calls the AI.
+// A tape of ordinary player commands, not SDL events. Recording asks the
+// real collectors (P1's device, the wingman); playback asks neither.
 class InputTape : public TownSession {
 public:
-    InputTape(AgreedStep schedule, std::vector<TownInputs>& tape, bool record)
-        : TownSession(true, schedule), tape_(tape), record_(record) {}
+    InputTape(AgreedStep schedule, bool predict, std::vector<TownInputs>& tape, bool record,
+              bool wrong_guesses = false)
+        : TownSession(true, schedule, predict), tape_(tape), record_(record), wrong_guesses_(wrong_guesses) {}
 
-    void advance_input_tick(SceneTree&) override {
-        if (record_) tape_.push_back(collect_inputs());
-        submit_inputs(index_ < tape_.size() ? tape_[index_] : TownInputs{});
-        ++index_;
+    // Scripted P1 controls while recording, by local tick.
+    void (*script)(uint64_t tick, Input& input) = nullptr;
+
+protected:
+    PlayerInput collect_local() override {
+        if (record_) {
+            if (script) script(next_, get_tree()->input());
+            current_[0] = TownSession::collect_local();
+            return current_[0];
+        }
+        return next_ < tape_.size() ? tape_[next_][0] : PlayerInput{};
+    }
+
+    PlayerInput collect_remote() override {
+        PlayerInput remote;
+        if (record_) {
+            remote = TownSession::collect_remote();
+            current_[1] = remote;
+            tape_.push_back(current_);
+        } else if (next_ < tape_.size()) {
+            remote = tape_[next_][1];
+        }
+        ++next_;
+        return remote;
+    }
+
+    // Deliberately wrong guesses for both players: whatever they change,
+    // the rollback has to undo.
+    TownInputs guess_inputs(const TownInputs& queued) const override {
+        if (!wrong_guesses_) return TownSession::guess_inputs(queued);
+        const real_t sway = (++guesses_ / 7) % 2 == 0 ? 1.0f : -1.0f;
+        return {PlayerInput{sway, 1, true}, PlayerInput{-sway, 1, true}};
     }
 
 private:
     std::vector<TownInputs>& tape_;
-    size_t index_ = 0;
+    TownInputs current_{};
+    size_t next_ = 0;
     bool record_;
+    bool wrong_guesses_;
+    mutable unsigned guesses_ = 0;
 };
 
 class SampleBytes : public Trace {
@@ -1275,58 +1307,197 @@ private:
     bool accept_bytes(const char* p, size_t n) override { bytes.append(p, n); return true; }
 };
 
-void test_coop_commands(const char* resources) {
-    constexpr int ticks = 360;  // full cycles of the six-step jitter pattern
-    std::vector<TownInputs> tape;
-    std::string baseline;
-    for (int run = 0; run < 4; ++run) {
-        const bool record = run == 0;
-        const AgreedStep mode = run == 2 ? AgreedStep::Fixed : run == 3 ? AgreedStep::Jitter : AgreedStep::Normal;
-        NodeRegistry registry = make_registry();
-        SampleBytes trace;
-        SceneTree tree;
+int count_named(const Node* node, std::string_view name) {
+    if (!node) return 0;
+    int count = node->get_name() == name ? 1 : 0;
+    for (int i = 0; i < node->get_child_count(); ++i) count += count_named(node->get_child(i), name);
+    return count;
+}
+
+// One co-op run of the Town Sweep tour on a tape.
+struct CoopRun {
+    NodeRegistry registry = make_registry();
+    SampleBytes trace;
+    SceneTree tree;
+    InputTape* session = nullptr;
+    Node* crew = nullptr;
+
+    CoopRun(const char* resources, AgreedStep mode, bool predict, std::vector<TownInputs>& tape, bool record,
+            bool wrong_guesses = false) {
         tree.registry = &registry;
         tree.res_root = resources;
         tree.sim_trace = &trace;
-        tree.get_root()->add_child<InputTape>(mode, tape, record);
+        session = tree.get_root()->add_child<InputTape>(mode, predict, tape, record, wrong_guesses);
         SceneError error;
         CHECK(tree.change_scene_now("res://scenes/townsweep.scene", &error));
         const auto crews = tree.get_nodes_in_group("town_crew");
         CHECK(crews.size() == 1 && tree.get_nodes_in_group("players").size() == 2);
-        if (crews.size() != 1) return;
-        Node* crew = crews.front();
-        const auto* p1 = as_controlled_vehicle(crew->get_node("You/Tank"));
-        const auto* p2 = as_controlled_vehicle(crew->get_node("Wingman/Tank"));
-        CHECK(p1 && p2 && p1->get_team() == p2->get_team());
-        if (!p1 || !p2) return;
-        if (!record) crew->remove_child(crew->get_node("WingmanInput"));
+        if (crews.size() == 1) crew = crews.front();
+        // Playback never asks the wingman.
+        if (crew && !record) crew->remove_child(crew->get_node("WingmanInput"));
+    }
+
+    ControlledVehicle* tank(const char* player) const {
+        return crew ? as_controlled_vehicle(crew->get_node(std::string(player) + "/Tank")) : nullptr;
+    }
+    void advance() { tree.advance(tree.get_physics_delta()); }
+    void check_rollback() const {
+        CHECK(tree.get_prediction_violations() == 0);
+        CHECK(session->get_restore_failures() == 0);
+        CHECK(!trace.has_error());
+    }
+};
+
+void test_coop_commands(const char* resources) {
+    constexpr int ticks = 360;  // full cycles of the six-step jitter pattern
+    struct Mode {
+        AgreedStep step;
+        bool predict;
+    };
+    const Mode modes[] = {{AgreedStep::Normal, false}, {AgreedStep::Normal, false}, {AgreedStep::Fixed, false},
+                          {AgreedStep::Jitter, false}, {AgreedStep::Fixed, true},   {AgreedStep::Jitter, true}};
+    std::vector<TownInputs> tape;
+    std::string baseline;
+    for (int run = 0; run < 6; ++run) {
+        const bool record = run == 0;
+        const Mode mode = modes[run];
+        CoopRun co(resources, mode.step, mode.predict, tape, record);
+        if (!co.crew || !co.tank("You") || !co.tank("Wingman")) return;
+        CHECK(co.tank("You")->get_team() == co.tank("Wingman")->get_team());
+        Node* arena = co.crew->get_parent();
         // Let four more local inputs arrive in fixed-delay mode so all
         // runs end at the same agreed tick, rather than the same frame.
-        const int frames = ticks + (mode == AgreedStep::Fixed ? 4 : 0);
+        const int frames = ticks + (mode.step == AgreedStep::Fixed ? 4 : 0);
         for (int frame = 0; frame < frames; ++frame) {
             if (record) {
-                tree.input().set_action_strength("fire", frame == 1 ? 1 : 0);
-                tree.input().set_action_strength("move_up", frame >= 12 && frame < 65 ? 1 : 0);
-                tree.input().set_action_strength("move_left", frame >= 28 && frame < 57 ? 0.5f : 0);
+                co.tree.input().set_action_strength("fire", frame == 1 ? 1 : 0);
+                co.tree.input().set_action_strength("move_up", frame >= 12 && frame < 65 ? 1 : 0);
+                co.tree.input().set_action_strength("move_left", frame >= 28 && frame < 57 ? 0.5f : 0);
             }
-            const auto advanced = tree.advance(tree.get_physics_delta());
-            if (mode == AgreedStep::Jitter && frame < 3) CHECK(advanced == (frame == 2 ? 3 : 0));
-            if (mode == AgreedStep::Fixed && frame < 4) CHECK(advanced == 0);
-            // Command index 1 fires on the second agreed tick, regardless of frame.
-            if (frame < 8) CHECK(count_bullets(crew->get_parent()) == (tree.get_physics_tick() >= 2 ? 1 : 0));
+            const uint64_t before = co.session->get_agreed_tick();
+            co.advance();
+            const uint64_t agreed = co.session->get_agreed_tick() - before;
+            if (mode.step == AgreedStep::Jitter && frame < 3) CHECK(agreed == (frame == 2 ? 3u : 0u));
+            if (mode.step == AgreedStep::Fixed && frame < 4) CHECK(agreed == 0);
+            // Command index 1 fires a real shell on the second agreed tick,
+            // regardless of frame.
+            if (frame < 8) CHECK(count_bullets(arena) == (co.session->get_agreed_tick() >= 2 ? 1 : 0));
+            // With prediction, the shot is shown at once, on the local clock.
+            if (mode.predict && frame >= 1 && frame < 8) {
+                CHECK(count_named(co.tree.cosmetic_root, "CosmeticShot") == 1);
+            }
         }
-        CHECK(tree.get_physics_tick() == ticks);
-        CHECK(!trace.bytes.empty() && !trace.has_error());
+        CHECK(co.session->get_agreed_tick() == ticks);
+        CHECK(!co.trace.bytes.empty());
+        if (mode.predict) co.check_rollback();
         if (record) {
             CHECK(tape.size() == ticks);
             CHECK(std::any_of(tape.begin(), tape.end(), [](const TownInputs& in) {
                 return in[1].turn != 0 || in[1].drive != 0;
             }));
-            baseline = trace.bytes;
+            baseline = co.trace.bytes;
         } else {
-            CHECK(trace.bytes == baseline);
+            CHECK(co.trace.bytes == baseline);
         }
     }
+}
+
+// P1 drives up the middle road through two powerups, firing in bursts,
+// then turns off along the cross streets. The wingman plays for real.
+void long_run_script(uint64_t t, Input& input) {
+    input.set_action_strength("move_up", (t >= 10 && t < 130) || (t >= 340 && t < 420) || (t >= 700 && t < 820) ? 1 : 0);
+    input.set_action_strength("move_right", t >= 300 && t < 340 ? 1 : 0);
+    input.set_action_strength("move_left", t >= 640 && t < 700 ? 1 : 0);
+    input.set_action_strength("fire", t >= 100 && (t / 20) % 2 == 0 ? 1 : 0);
+}
+
+// Rollback must undo whatever a predicted tick did, however wrong the guess.
+// Predict with deliberately wrong inputs for both players and compare the
+// agreed ticks with a run that never predicted.
+void test_rollback_undoes_wrong_guesses(const char* resources) {
+    constexpr int ticks = 1500;
+    std::vector<TownInputs> tape;
+    std::string baseline;
+    int destroyed = 0;
+    bool boosted = false;
+    {
+        CoopRun co(resources, AgreedStep::Normal, false, tape, true);
+        if (!co.crew) return;
+        co.session->script = long_run_script;
+        Events* events = find_events(&co.tree);
+        CHECK(events != nullptr);
+        if (!events) return;
+        const int connection = events->unit_destroyed.connect([&](const UnitDestroyed&) { ++destroyed; });
+        for (int frame = 0; frame < ticks; ++frame) {
+            co.advance();
+            for (const char* player : {"You", "Wingman"}) {
+                const ControlledVehicle* v = co.tank(player);
+                boosted = boosted || (v && (v->has_fire_rate_boost() || v->has_temporary_weapon()));
+            }
+        }
+        events->unit_destroyed.disconnect(connection);
+        baseline = co.trace.bytes;
+    }
+    // The run must reach the hard cases: shells in flight, collected
+    // powerups, waves and deaths.
+    CHECK(destroyed >= 2);
+    CHECK(boosted);
+
+    for (const AgreedStep step : {AgreedStep::Fixed, AgreedStep::Jitter}) {
+        CoopRun co(resources, step, true, tape, false, true);
+        if (!co.crew) return;
+        bool shells_in_flight = false;
+        size_t largest = 0;
+        for (int frame = 0; frame < ticks + 4; ++frame) {
+            co.advance();
+            shells_in_flight = shells_in_flight || count_bullets(co.crew->get_parent()) > 0;
+            largest = std::max(largest, co.session->get_checkpoint_bytes());
+        }
+        CHECK(shells_in_flight && largest > 0);
+        CHECK(co.session->get_agreed_tick() >= ticks);
+        co.check_rollback();
+        // Compare the agreed ticks both runs completed.
+        CHECK(co.trace.bytes.size() >= baseline.size());
+        CHECK(co.trace.bytes.compare(0, baseline.size(), baseline) == 0);
+        std::printf("rollback with wrong guesses (%s): largest checkpoint %zu bytes\n",
+                    step == AgreedStep::Fixed ? "fixed" : "jitter", largest);
+    }
+}
+
+// Friendly collision: P2 waits across the bottom road and pulls away just
+// before P1 reaches it. Agreed, they never touch. Predicted with P2's last
+// agreed input (still waiting), P1 runs into it and is corrected when
+// P2's real input arrives.
+void test_friendly_collision_correction(const char* resources) {
+    constexpr int ticks = 70;
+    std::vector<TownInputs> tape(ticks);
+    for (int t = 0; t < ticks; ++t) {
+        tape[t][0] = {t < 31 ? 1.0f : 0.0f, t >= 34 ? 1.0f : 0.0f, false};
+        tape[t][1] = {t < 31 ? 1.0f : 0.0f, t >= 43 ? 1.0f : 0.0f, false};
+    }
+    std::vector<real_t> agreed_x;
+    std::string baseline;
+    {
+        CoopRun co(resources, AgreedStep::Normal, false, tape, false);
+        if (!co.crew) return;
+        for (int frame = 0; frame < ticks; ++frame) {
+            co.advance();
+            agreed_x.push_back(co.tank("You")->position.x);
+        }
+        baseline = co.trace.bytes;
+    }
+    CoopRun co(resources, AgreedStep::Fixed, true, tape, false);
+    if (!co.crew) return;
+    int corrected = 0;
+    for (int frame = 0; frame < ticks + 4; ++frame) {
+        co.advance();
+        // After a frame, P1 is shown as predicted through this local tick.
+        if (frame < ticks && agreed_x[frame] - co.tank("You")->position.x > 1.0f) ++corrected;
+    }
+    CHECK(corrected > 0);
+    co.check_rollback();
+    CHECK(co.trace.bytes == baseline);
+    std::printf("friendly collision: P1 shown blocked on %d predicted frames\n", corrected);
 }
 
 // Exercise the real input collector during a stall, independent of P2.
@@ -1467,6 +1638,8 @@ int main(int argc, char** argv) {
     if (argc == 3 && std::string_view(argv[1]) == "--town-coop") {
         test_coop_commands(argv[2]);
         test_live_stall(argv[2]);
+        test_rollback_undoes_wrong_guesses(argv[2]);
+        test_friendly_collision_correction(argv[2]);
         return g_failures == 0 ? 0 : 1;
     }
     if (argc == 3 && std::string_view(argv[1]) == "--town-tour") {

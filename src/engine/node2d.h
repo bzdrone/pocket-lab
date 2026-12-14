@@ -4,6 +4,7 @@
 
 #include "engine/math.h"
 #include "engine/node.h"
+#include "engine/state_buffer.h"
 
 namespace pocket {
 
@@ -29,6 +30,18 @@ public:
 protected:
     // position, rotation (radians), rotation_degrees, scale, visible.
     bool _set(std::string_view key, const Value& value) override;
+    void _save_state(StateBuffer& out) const override {
+        out.put(position);
+        out.put(rotation);
+        out.put(scale);
+        out.put(visible);
+    }
+    void _load_state(StateBuffer& in) override {
+        in.get(position);
+        in.get(rotation);
+        in.get(scale);
+        in.get(visible);
+    }
 };
 
 }  // namespace pocket
