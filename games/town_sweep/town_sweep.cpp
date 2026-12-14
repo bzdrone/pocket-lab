@@ -18,6 +18,7 @@
 #include "features/vehicle_combat.h"
 #include "game/common.h"
 #include "game/scenes.h"
+#include "game/town_session.h"
 
 namespace pocket {
 
@@ -61,7 +62,8 @@ private:
 // ("flank", "intercept", or "standoff"), fire_range.
 class BotController : public BotVehicleController {
 public:
-    BotController() : BotVehicleController("BotController") {}
+    explicit BotController(bool simulation_bot = true)
+        : BotVehicleController("BotController"), simulation_bot_(simulation_bot) {}
 
     void possessed(const ControlledVehicle& vehicle) override {
         BotVehicleController::possessed(vehicle);
@@ -109,7 +111,7 @@ private:
         rng_ ^= rng_ << 13;
         rng_ ^= rng_ >> 17;
         rng_ ^= rng_ << 5;
-        if (SceneTree* tree = get_tree(); tree && tree->sim_trace) {
+        if (SceneTree* tree = get_tree(); simulation_bot_ && tree && tree->sim_trace) {
             tree->sim_trace->value(rng_);
         }
         return rng_;
@@ -195,6 +197,7 @@ private:
         return {graph->get_node_position(goal), true, can_pursue ? 1.0 : 1.5};
     }
 
+    bool simulation_bot_;  // external input decisions are not agreed simulation samples
     uint32_t rng_ = 1;
     bool seeded_ = false;
     bool role_set_ = false;
@@ -824,16 +827,19 @@ private:
 // reading directly from the tank's simulation state.
 class PowerupStatus : public HudStatus {
 public:
-    PowerupStatus() : HudStatus("PowerupStatus") {}
+    explicit PowerupStatus(bool wingman = false) : HudStatus("PowerupStatus"), wingman_(wingman) {}
 
     std::string hud_text() const override { return format(true); }
     std::string summary_text() const override { return format(false); }
 
 private:
+    bool wingman_;
+
     const ControlledVehicle* find_player_vehicle() const {
         SceneTree* tree = get_tree();
         if (!tree) return nullptr;
         for (Node* n : tree->get_nodes_in_group("players")) {
+            if (n->is_in_group("wingman") != wingman_) continue;
             if (const ControlledVehicle* v = as_controlled_vehicle(n)) return v;
         }
         return nullptr;
@@ -843,6 +849,7 @@ private:
         const ControlledVehicle* vehicle = find_player_vehicle();
         if (!vehicle) return {};
         std::string out;
+        if (wingman_) out = "P2 HP " + std::to_string(vehicle->get_health());
         auto append = [&](const char* label, double seconds) {
             char part[32];
             std::snprintf(part, sizeof part, upper ? "%s %.1fS" : "%s %.1fs", label, seconds);
@@ -862,9 +869,108 @@ private:
     }
 };
 
+// Instances the same authored player for both slots. The bot is an input
+// source alongside the players, never the controller possessed by P2's tank.
+class TownPlayers : public Node {
+public:
+    TownPlayers() : Node("TownPlayers") { add_to_group("town_crew"); }
+
+    TownInputs collect() const {
+        TownInputs inputs{};
+        if (const auto* tank = as_controlled_vehicle(get_node("You/Tank"))) {
+            inputs[0] = read_player_input(*get_tree(), *tank);
+        }
+        if (const auto* tank = as_controlled_vehicle(get_node("Wingman/Tank"))) {
+            auto* brain = static_cast<BotController*>(get_node("WingmanInput"));
+            if (brain) {
+                const Drive d = brain->drive(*tank, get_tree()->get_physics_delta());
+                inputs[1] = {d.turn, d.drive, brain->wants_fire(*tank)};
+            }
+        }
+        return inputs;
+    }
+
+    void apply(const TownInputs& inputs) {
+        if (auto* p1 = get_node("You/Commands")) static_cast<CommandController*>(p1)->set_input(inputs[0]);
+        if (auto* p2 = get_node("Wingman/Commands")) static_cast<CommandController*>(p2)->set_input(inputs[1]);
+    }
+
+protected:
+    bool _set(std::string_view key, const Value& value) override {
+        if (key == "wingman_start") return value.get(&wingman_start_);
+        return Node::_set(key, value);
+    }
+
+    void _ready() override {
+        SceneTree* tree = get_tree();
+        const auto sessions = tree->get_nodes_in_group("town_session");
+        const TownSession* session = sessions.empty() ? nullptr : static_cast<TownSession*>(sessions.front());
+        const int slots = session && session->has_wingman() ? 2 : 1;
+        for (int slot = 0; slot < slots; ++slot) {
+            SceneError error;
+            auto player = tree->instantiate("res://scenes/units/player_tank.scene", &error);
+            if (!player || !player->get_node("Tank")) {
+                std::fprintf(stderr, "TownPlayers needs a player tank: %s\n", error.to_string().c_str());
+                tree->quit();
+                return;
+            }
+            if (session) player->add_child<CommandController>()->set_name("Commands");
+            else player->add_child(tree->registry->create("HumanController"))->set_name("Controller");
+            if (slot == 1) {
+                player->set_name("Wingman");
+                player->set("position", Value::of(wingman_start_));
+                player->add_child<PlayerHealth>()->set_name("Health");
+                Node* tank = player->get_node("Tank");
+                tank->add_to_group("wingman");
+                Value tint;
+                tint.type = Value::Type::Color;
+                tint.color = {112, 216, 255};
+                tank->set("base_tint", tint);
+            }
+            add_child(std::move(player));
+        }
+        if (slots == 2) {
+            auto* brain = add_child<BotController>(false);
+            brain->set_name("WingmanInput");
+            brain->possessed(*as_controlled_vehicle(get_node("Wingman/Tank")));
+            get_parent()->add_child<PowerupStatus>(true);
+        }
+    }
+
+private:
+    Vec2 wingman_start_{};
+};
+
+TownPlayers* find_crew(SceneTree& tree) {
+    const auto crews = tree.get_nodes_in_group("town_crew");
+    return crews.empty() ? nullptr : static_cast<TownPlayers*>(crews.front());
+}
+
 }  // namespace
 
+TownInputs TownSession::collect_inputs() const {
+    const TownPlayers* crew = find_crew(*get_tree());
+    return crew ? crew->collect() : TownInputs{};
+}
+
+void TownSession::submit_inputs(const TownInputs& inputs) {
+    pending_.push_back(inputs);
+    unsigned steps = 1;
+    if (schedule_ == AgreedStep::Fixed) steps = pending_.size() > 4 ? 1 : 0;
+    if (schedule_ == AgreedStep::Jitter) {
+        constexpr unsigned pattern[] = {0, 0, 3, 1, 0, 2};
+        steps = pattern[phase_];
+        phase_ = (phase_ + 1) % 6;
+    }
+    while (steps-- > 0 && !pending_.empty() && !get_tree()->has_trace_error()) {
+        if (auto* crew = find_crew(*get_tree())) crew->apply(pending_.front());
+        pending_.pop_front();
+        get_tree()->step_physics();
+    }
+}
+
 void register_town_sweep_types(NodeRegistry& registry) {
+    registry.add<TownPlayers>("TownPlayers");
     registry.add<BotController>("BotController");
     registry.add<Streets>("Streets");
     registry.add<TownLayout>("TownLayout");

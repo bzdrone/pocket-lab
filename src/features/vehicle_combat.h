@@ -98,6 +98,26 @@ public:
     virtual bool wants_fire(const ControlledVehicle&) { return false; }
 };
 
+// One player's held controls, independent of the device or AI that chose them.
+struct PlayerInput {
+    real_t turn = 0;
+    real_t drive = 0;
+    bool fire = false;
+};
+
+PlayerInput read_player_input(const SceneTree& tree, const ControlledVehicle& vehicle);
+
+class CommandController : public Controller {
+public:
+    CommandController() : Controller("CommandController") {}
+    void set_input(PlayerInput input) { input_ = input; }
+    Drive drive(const ControlledVehicle&, double) override { return {input_.turn, input_.drive}; }
+    bool wants_fire(const ControlledVehicle&) override { return input_.fire; }
+
+private:
+    PlayerInput input_;
+};
+
 // Executes route/move orders and engages nearby opponents across ticks.
 class BotVehicleController : public Controller {
 public:

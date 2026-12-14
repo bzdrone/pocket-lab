@@ -236,6 +236,7 @@ protected:
     }
 
     bool _set(std::string_view key, const Value& value) override {
+        if (key == "base_tint") return value.get(&base_tint_);
         if (key == "speed") return value.get(&speed);
         if (key == "turn_speed") return value.get(&turn_speed);
         if (key == "heading") return value.get(&heading);
@@ -312,7 +313,9 @@ protected:
         flash_ = std::max(0.0, flash_ - delta);
         update_sprites();
         // A red tint just after a hit.
-        set_sprite_tint(flash_ > 0 ? Color{255, 120, 120, tint_alpha()} : Color{255, 255, 255, tint_alpha()});
+        Color tint = flash_ > 0 ? Color{255, 120, 120} : base_tint_;
+        tint.a = tint_alpha();
+        set_sprite_tint(tint);
     }
 
     void _draw(Canvas& canvas) override {
@@ -409,6 +412,7 @@ private:
     Controller* controller_ = nullptr;
     Sprite2D* hull_ = nullptr;
     Sprite2D* turret_ = nullptr;
+    Color base_tint_{255, 255, 255};
     double flash_ = 0;
 };
 
@@ -510,7 +514,10 @@ protected:
 
 private:
     void report_health() {
-        if (PlayerHealth* readout = find_player_health(get_tree())) {
+        Node* own = get_parent()->get_node("Health");
+        PlayerHealth* readout = own && own->is_in_group("player_health")
+                                  ? static_cast<PlayerHealth*>(own) : find_player_health(get_tree());
+        if (readout) {
             readout->health = health;
             readout->max_health = max_health;
         }
@@ -644,39 +651,12 @@ private:
 // A human at this device. Keyboard: left/right turn, up/down drive, Space,
 // Z or J fire. Pointer (mouse, pen or touch held down): the vehicle turns
 // towards it, drives there and fires.
-class HumanController : public Controller {
+class HumanController : public CommandController {
 public:
-    HumanController() : Controller("HumanController") {}
-
-    Drive drive(const ControlledVehicle& vehicle, double delta) override {
-        (void)delta;
-        SceneTree* tree = get_tree();
-        const Input& input = tree->input();
-        const PointerState& p = input.pointer();
-        Drive d;
-        d.turn = input.get_axis("move_left", "move_right");
-        d.drive = input.get_axis("move_down", "move_up");
-        firing_ = input.is_action_pressed("fire");
-        if (p.down) {
-            // Steer towards the pointer, drive while it's ahead, and fire.
-            firing_ = true;
-            Vec2 to = tree->screen_to_world(p.position) - vehicle.position;
-            if (to.length() > 12) {
-                real_t want = std::atan2(to.y, to.x);
-                real_t diff = std::remainder(want - vehicle.heading, 2 * kPi);
-                d.turn = std::clamp(diff * 4, -1.0f, 1.0f);
-                d.drive = std::cos(diff) > 0.7f ? 1.0f : 0.0f;
-            }
-        }
-        return d;
+    Drive drive(const ControlledVehicle& vehicle, double dt) override {
+        set_input(read_player_input(*get_tree(), vehicle));
+        return CommandController::drive(vehicle, dt);
     }
-
-    bool wants_fire(const ControlledVehicle&) override {
-        return firing_;
-    }
-
-private:
-    bool firing_ = false;
 };
 
 // A participant in the match, human or bot, lasting while it has something
@@ -750,6 +730,27 @@ private:
 };
 
 }  // namespace
+
+PlayerInput read_player_input(const SceneTree& tree, const ControlledVehicle& vehicle) {
+    const Input& input = tree.input();
+    const PointerState& p = input.pointer();
+    PlayerInput d;
+    d.turn = input.get_axis("move_left", "move_right");
+    d.drive = input.get_axis("move_down", "move_up");
+    d.fire = input.is_action_pressed("fire");
+    if (p.down) {
+        // Steer towards the pointer, drive while it's ahead, and fire.
+        d.fire = true;
+        Vec2 to = tree.screen_to_world(p.position) - vehicle.position;
+        if (to.length() > 12) {
+            real_t want = std::atan2(to.y, to.x);
+            real_t diff = std::remainder(want - vehicle.heading, 2 * kPi);
+            d.turn = std::clamp(diff * 4, -1.0f, 1.0f);
+            d.drive = std::cos(diff) > 0.7f ? 1.0f : 0.0f;
+        }
+    }
+    return d;
+}
 
 double WeaponMount::get_shot_interval() const {
     return get_active_weapon().shot_interval *

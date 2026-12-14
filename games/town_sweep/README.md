@@ -45,6 +45,32 @@ not routes across water.
     the street while already at full health). Active weapon timers display on
     the HUD via `PowerupStatus`.
 
+## Local co-op input experiment
+
+Use the existing Town Sweep arena and tour. The two options are independent:
+
+```sh
+pocket_lab --scene townsweep --wingman
+pocket_lab --scene townsweep --agreed-step fixed
+pocket_lab --scene townsweep --wingman --agreed-step jitter
+```
+
+`--wingman` adds a tinted second player tank. Its driver uses the town bot's
+route and steering logic to choose turn, drive and fire. It has the same
+fixed-forward gun as P1. The tanks share score and lives; P1 keeps the
+health bar and P2 has a labeled health and powerup readout.
+
+`--agreed-step normal` consumes controls immediately. `fixed` stays four
+physics ticks behind; `jitter` repeats a release pattern of 0, 0, 3, 1, 0,
+2 ticks per six local input ticks. When the world pauses or catches up,
+both players still choose controls on the same local input clock. Catch-up
+uses the queued controls; it never asks either player to redo a move.
+There is no prediction, network connection, save, or SDL replay recording
+in these runs. Without either option the usual solo tour is unchanged.
+
+For the command-level playback and timing regression, run
+`ctest --preset windows-debug -R town_sweep_coop` (or use `native-debug`).
+
 ## Files
 
 | File | Role |
@@ -53,6 +79,7 @@ not routes across water.
 | `scenes/townsweep.scene` | Ordered towns and time between them |
 | `scenes/towns/old_town.scene` | Original arena and the shared grid, kit nodes, pickups, player tank and HUD |
 | `scenes/towns/*.scene` | Art, landmark and wave schedules for Canal District and Main Street USA |
+| `scenes/units/player_tank.scene` | Shared player tank for the human and optional wingman |
 | `scenes/units/buggy.scene` | Instanced enemy buggy (`Player` + `BotController` + `Enemy`) |
 | `scenes/units/enemy_tank.scene` | Instanced enemy tank (`Player` + `BotController` + `Enemy`) |
 | `game.conf`, `game.yaml` | Kconfig feature selection and generated runtime feature list |

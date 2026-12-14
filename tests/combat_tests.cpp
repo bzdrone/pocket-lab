@@ -17,6 +17,8 @@
 #include "features/vehicle_combat.h"
 #include "game/common.h"
 #include "game/scenes.h"
+#include "game/town_session.h"
+#include "engine/trace.h"
 
 using namespace pocket;
 
@@ -1245,6 +1247,111 @@ win_music = "res://assets/music/town-sweep-win.wav"
     }
 }
 
+// The input recording in this test is a vector of ordinary player commands,
+// not SDL events. Playback neither observes the world nor calls the AI.
+class InputTape : public TownSession {
+public:
+    InputTape(AgreedStep schedule, std::vector<TownInputs>& tape, bool record)
+        : TownSession(true, schedule), tape_(tape), record_(record) {}
+
+    void advance_input_tick(SceneTree&) override {
+        if (record_) tape_.push_back(collect_inputs());
+        submit_inputs(index_ < tape_.size() ? tape_[index_] : TownInputs{});
+        ++index_;
+    }
+
+private:
+    std::vector<TownInputs>& tape_;
+    size_t index_ = 0;
+    bool record_;
+};
+
+class SampleBytes : public Trace {
+public:
+    std::string bytes;
+    bool open(const std::string&) override { return true; }
+    bool finish() override { return !has_error(); }
+private:
+    bool accept_bytes(const char* p, size_t n) override { bytes.append(p, n); return true; }
+};
+
+void test_coop_commands(const char* resources) {
+    constexpr int ticks = 360;  // full cycles of the six-step jitter pattern
+    std::vector<TownInputs> tape;
+    std::string baseline;
+    for (int run = 0; run < 4; ++run) {
+        const bool record = run == 0;
+        const AgreedStep mode = run == 2 ? AgreedStep::Fixed : run == 3 ? AgreedStep::Jitter : AgreedStep::Normal;
+        NodeRegistry registry = make_registry();
+        SampleBytes trace;
+        SceneTree tree;
+        tree.registry = &registry;
+        tree.res_root = resources;
+        tree.sim_trace = &trace;
+        tree.get_root()->add_child<InputTape>(mode, tape, record);
+        SceneError error;
+        CHECK(tree.change_scene_now("res://scenes/townsweep.scene", &error));
+        const auto crews = tree.get_nodes_in_group("town_crew");
+        CHECK(crews.size() == 1 && tree.get_nodes_in_group("players").size() == 2);
+        if (crews.size() != 1) return;
+        Node* crew = crews.front();
+        const auto* p1 = as_controlled_vehicle(crew->get_node("You/Tank"));
+        const auto* p2 = as_controlled_vehicle(crew->get_node("Wingman/Tank"));
+        CHECK(p1 && p2 && p1->get_team() == p2->get_team());
+        if (!p1 || !p2) return;
+        if (!record) crew->remove_child(crew->get_node("WingmanInput"));
+        // Let four more local inputs arrive in fixed-delay mode so all
+        // runs end at the same agreed tick, rather than the same frame.
+        const int frames = ticks + (mode == AgreedStep::Fixed ? 4 : 0);
+        for (int frame = 0; frame < frames; ++frame) {
+            if (record) {
+                tree.input().set_action_strength("fire", frame == 1 ? 1 : 0);
+                tree.input().set_action_strength("move_up", frame >= 12 && frame < 65 ? 1 : 0);
+                tree.input().set_action_strength("move_left", frame >= 28 && frame < 57 ? 0.5f : 0);
+            }
+            const auto advanced = tree.advance(tree.get_physics_delta());
+            if (mode == AgreedStep::Jitter && frame < 3) CHECK(advanced == (frame == 2 ? 3 : 0));
+            if (mode == AgreedStep::Fixed && frame < 4) CHECK(advanced == 0);
+            // Command index 1 fires on the second agreed tick, regardless of frame.
+            if (frame < 8) CHECK(count_bullets(crew->get_parent()) == (tree.get_physics_tick() >= 2 ? 1 : 0));
+        }
+        CHECK(tree.get_physics_tick() == ticks);
+        CHECK(!trace.bytes.empty() && !trace.has_error());
+        if (record) {
+            CHECK(tape.size() == ticks);
+            CHECK(std::any_of(tape.begin(), tape.end(), [](const TownInputs& in) {
+                return in[1].turn != 0 || in[1].drive != 0;
+            }));
+            baseline = trace.bytes;
+        } else {
+            CHECK(trace.bytes == baseline);
+        }
+    }
+}
+
+// Exercise the real input collector during a stall, independent of P2.
+// The release before catch-up must not erase or repeat the earlier shot.
+void test_live_stall(const char* resources) {
+    NodeRegistry registry = make_registry();
+    SceneTree tree;
+    tree.registry = &registry;
+    tree.res_root = resources;
+    tree.get_root()->add_child<TownSession>(false, AgreedStep::Jitter);
+    SceneError error;
+    CHECK(tree.change_scene_now("res://scenes/townsweep.scene", &error));
+    CHECK(tree.get_nodes_in_group("players").size() == 1);
+    const double dt = tree.get_physics_delta();
+    CHECK(tree.advance(dt) == 0);
+    tree.input().press("fire");
+    CHECK(tree.advance(dt) == 0);
+    CHECK(count_bullets(tree.get_root()) == 0);
+    tree.input().release("fire");
+    CHECK(tree.advance(dt) == 3);
+    CHECK(count_bullets(tree.get_root()) == 1);
+    CHECK(tree.advance(3 * dt) == 3);
+    CHECK(tree.get_physics_tick() == 6);
+}
+
 void test_town_tour(const char* resources) {
     NodeRegistry registry = make_registry();
     SceneTree tree;
@@ -1268,7 +1375,7 @@ void test_town_tour(const char* resources) {
         CHECK(arenas.size() == 1);
         if (arenas.size() != 1) return;
         Node* arena = arenas.front();
-        Node* human = arena->get_node("You");
+        Node* human = arena->get_node("Crew/You");
         Match* match = find_match(&tree);
         Score* score = find_score(&tree);
         Lives* lives = find_lives(&tree);
@@ -1357,6 +1464,11 @@ void test_town_tour(const char* resources) {
 }  // namespace
 
 int main(int argc, char** argv) {
+    if (argc == 3 && std::string_view(argv[1]) == "--town-coop") {
+        test_coop_commands(argv[2]);
+        test_live_stall(argv[2]);
+        return g_failures == 0 ? 0 : 1;
+    }
     if (argc == 3 && std::string_view(argv[1]) == "--town-tour") {
         test_town_tour(argv[2]);
         return g_failures == 0 ? 0 : 1;

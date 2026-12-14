@@ -37,6 +37,7 @@
 #include "features/vehicle_combat.h"
 #include "game/common.h"
 #include "game/scenes.h"
+#include "game/town_session.h"
 
 #if POCKET_WITH_CURL
 #include "platform/curl/http_curl.h"
@@ -174,6 +175,9 @@ int main(int argc, char** argv) {
     std::string validate_trace_prefix;
     [[maybe_unused]] bool frames_given = false;  // read only by windowed builds
     bool fire = false;
+    bool wingman = false;
+    bool stepping_option = false;
+    AgreedStep agreed = AgreedStep::Normal;
     [[maybe_unused]] bool auto_record = true;
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--headless") == 0) {
@@ -181,6 +185,18 @@ int main(int argc, char** argv) {
         } else if (std::strcmp(argv[i], "--frames") == 0 && i + 1 < argc) {
             frames = std::strtoull(argv[++i], nullptr, 10);
             frames_given = true;
+        } else if (std::strcmp(argv[i], "--wingman") == 0) {
+            wingman = true;
+        } else if (std::strcmp(argv[i], "--agreed-step") == 0 && i + 1 < argc) {
+            stepping_option = true;
+            const std::string mode = argv[++i];
+            if (mode == "normal") agreed = AgreedStep::Normal;
+            else if (mode == "fixed") agreed = AgreedStep::Fixed;
+            else if (mode == "jitter") agreed = AgreedStep::Jitter;
+            else {
+                std::fprintf(stderr, "--agreed-step expects normal, fixed or jitter\n");
+                return 2;
+            }
         } else if (std::strcmp(argv[i], "--no-auto-record") == 0) {
             auto_record = false;
         } else if (std::strcmp(argv[i], "--fire") == 0) {
@@ -202,6 +218,7 @@ int main(int argc, char** argv) {
         } else {
             std::fprintf(stderr,
                          "usage: %s [--scene NAME|PATH] [--headless | --screenshot FILE] [--frames N]"
+                         " [--wingman] [--agreed-step normal|fixed|jitter]"
                          " [--save-dir DIR] [--no-auto-record] [--record FILE | --replay FILE]"
                          " [--record-trace PREFIX | --validate-trace PREFIX]\n",
                          argv[0]);
@@ -209,6 +226,11 @@ int main(int argc, char** argv) {
         }
     }
 
+    const bool town_experiment = wingman || stepping_option;
+    if (town_experiment && (scene_name != "townsweep" || !recording_file.empty() || !replay_file.empty())) {
+        std::fprintf(stderr, "Town session options require --scene townsweep without SDL recording or playback\n");
+        return 2;
+    }
     bool session_replay = false;
 #if POCKET_WITH_SDL3
     if (!replay_file.empty()) {
@@ -239,12 +261,13 @@ int main(int argc, char** argv) {
 
     NodeRegistry registry;
     register_game_types(registry);
-    if (!headless && !replay_experiment && save_dir.empty()) save_dir = default_save_dir();
+    if (!headless && !replay_experiment && !town_experiment && save_dir.empty()) save_dir = default_save_dir();
     FileSaveData saves(save_dir);
     std::unique_ptr<HttpTransport> transport;
     std::unique_ptr<OnlineAccount> account;
     SceneTree tree;
-    if (!headless && !replay_experiment) tree.saves = &saves;
+    if (!headless && !replay_experiment && !town_experiment) tree.saves = &saves;
+    if (town_experiment) tree.get_root()->add_child<TownSession>(wingman, agreed);
     tree.registry = &registry;
     tree.res_root = exe_dir(argv[0]);
     tree.get_root()->add_child<DebugToggles>();
@@ -276,14 +299,16 @@ int main(int argc, char** argv) {
 
     // The installation's online account. Signed out, it sends nothing; a
     // build without a transport still reads a sign-in copied to it.
+    if (!town_experiment) {
 #if POCKET_WITH_CURL
-    auto curl = std::make_unique<CurlTransport>();
-    if (curl->is_ready()) transport = std::move(curl);
+        auto curl = std::make_unique<CurlTransport>();
+        if (curl->is_ready()) transport = std::move(curl);
 #endif
-    account = std::make_unique<OnlineAccount>(transport.get(), save_dir + "/online-credential");
-    account->load();
-    tree.online = account.get();
-    if (screenshot.empty()) tree.score_reports = tree.get_root()->add_child<ScoreReporter>(*account, saves);
+        account = std::make_unique<OnlineAccount>(transport.get(), save_dir + "/online-credential");
+        account->load();
+        tree.online = account.get();
+        if (screenshot.empty()) tree.score_reports = tree.get_root()->add_child<ScoreReporter>(*account, saves);
+    }
 
 #if POCKET_WITH_SDL3 || POCKET_WITH_SDL2
 #if POCKET_WITH_SDL3
@@ -296,7 +321,7 @@ int main(int argc, char** argv) {
     // Held from the start; real key events can still change it.
     if (fire) tree.input().press("fire");
 #if POCKET_WITH_SDL3
-    if (!fire) {
+    if (!fire && !town_experiment) {
         run_with_history(platform, tree, save_dir, launched_from_menu ? "menu" : scene_name,
                          auto_record && screenshot.empty() && !frames_given);
         return 0;

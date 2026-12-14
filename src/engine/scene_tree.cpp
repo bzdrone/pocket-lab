@@ -71,19 +71,22 @@ int SceneTree::advance(double elapsed) {
         if (local_trace->has_error()) return 0;
     }
     accumulator_ += std::max(0.0, elapsed);
-    int steps = 0;
+    const uint64_t before = physics_tick_;
+    int local_ticks = 0;
     while (accumulator_ + kTickEpsilon >= physics_delta_ &&
-           steps < max_physics_steps_per_frame) {
-        step_physics();
+           local_ticks < max_physics_steps_per_frame) {
+        if (tick_driver) tick_driver->advance_input_tick(*this);
+        else step_physics();
         accumulator_ -= physics_delta_;
-        ++steps;
-        if (has_trace_error()) return steps;
+        ++local_ticks;
+        if (has_trace_error()) return static_cast<int>(physics_tick_ - before);
     }
     if (accumulator_ + kTickEpsilon >= physics_delta_) {
         // Hit the cap: drop whole ticks of backlog, keep the fraction.
         accumulator_ = std::fmod(accumulator_ + kTickEpsilon, physics_delta_);
     }
     accumulator_ = std::max(0.0, accumulator_);
+    const int steps = static_cast<int>(physics_tick_ - before);
 
     if (local_trace) {
         local_trace->set_context(frame_, physics_tick_);

@@ -276,6 +276,7 @@ target_link_libraries(combat_tests PRIVATE pocket_game_common pocket_vehicle_com
 add_dependencies(combat_tests pocket_scenes)
 add_test(NAME combat_tests COMMAND combat_tests)
 add_test(NAME town_sweep_tour COMMAND combat_tests --town-tour "${CMAKE_CURRENT_BINARY_DIR}")
+add_test(NAME town_sweep_coop COMMAND combat_tests --town-coop "${CMAKE_CURRENT_BINARY_DIR}")
 add_executable(rally_tests
     tests/rally_tests.cpp
     games/time_to_spare/time_to_spare.cpp)

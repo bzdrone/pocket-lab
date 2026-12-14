@@ -855,6 +855,107 @@ tick and outcome, or report the first divergence. Repeat with a keyboard.
 What storage budget and retention policy fit handhelds? Should the primary recording
 store platform events, normalized inputs per physics tick, or both?
 
+## Co-op Town Sweep rollback and selective prediction
+
+### Why we are doing these slices
+
+- **Two-way loop with the netcode writing:** The author's third multiplayer
+  networking article focuses on saving, restoring, resimulating, selective
+  rollback, and separating normal latency mispredictions from engine bugs.
+  Prose first shapes what these slices need to test; building the slices here
+  verifies the claims in plain C++20, surfaces real hidden-state bugs, and
+  supplies concrete measurements and 5–15 line distilled snippets.
+- **Payoff for Pocket Lab itself:** Adds 2-player co-op Town Sweep, builds
+  verified mid-run `save_state` / `load_state` (which also unlocks *Checkpoint
+  and seek* and *Take over* in the replay feature backlog), and establishes the
+  per-tick `PlayerInput` and rollback core that client-server prediction will
+  build on next.
+- **Design rule:** Keep the code plain C++20 with simple classes and virtual
+  functions (no reflection or heavy templates) and orthogonal per
+  [design principles](docs/DESIGN-PRINCIPLES.md). Everything runs in a single
+  process with zero sockets and no new dependencies.
+- **Scope boundaries:**
+  - **Sandbox:** Reuse Town Sweep and its existing arena; no separate co-op
+    scene or tour-specific simulation. Make the AI second player and the
+    agreed-tick schedule independent session options. Defaults keep the
+    current solo game and normal stepping. Co-op uses the fixed camera,
+    `team = 0`, shared `Lives` and `Score`, Player 2's tank tinted via
+    `Sprite2D::modulate`, and `PlayerHealth` / `PowerupStatus` adapted for two
+    player tanks.
+  - **Player 2 input:** An external wingman AI (reusing Town Sweep's
+    `BotController` logic) watches the agreed world, decides a `PlayerInput`,
+    and feeds it through the exact same player-input pipeline as Player 1. Both
+    tanks run the same `CommandController`; neither tank knows whether its
+    input came from a keyboard or gamepad, an AI, a recording, or a network
+    peer. No second gamepad support is needed yet.
+  - **Artificial latency and jitter:** Vary how many ticks `agreed_tick`
+    advances each frame using a deterministic schedule (for example,
+    `0, 0, 3, 1, 0, 2…`) instead of building a fake packet queue.
+  - **Rollback model:** Always rollback and replay (`checkpoint → predict →
+    draw → restore` every frame at `agreed_tick`).
+  - **Out of scope for these slices:** Mid-game/late join, visual smoothing,
+    real network sockets, and a second gamepad.
+
+### Slices
+
+1. **Slice 1 — Per-tick `PlayerInput`, 2-player co-op Town Sweep, and variable `agreed_tick` advance:**
+   - Define a compact per-tick `PlayerInput` (`turn`, `drive`, `fire`) and a
+     shared `CommandController` so gameplay vehicles stop reading singleton
+     `SceneTree::input()` directly.
+   - Optionally add a second player tank to Town Sweep. The external wingman
+     chooses controls at the same input opportunity as P1. Both use the same
+     player-input pipeline. Agreed ticks consume already collected commands;
+     catching up does not ask either player to choose past moves. Keep the
+     wingman's decision state outside the rollback checkpoint.
+   - Add a deterministic `agreed_tick` advance schedule supporting zero delay,
+     fixed delay, and jittery advance (`0, 0, 3, 1…`), establishing a zero-delay
+     `sim_trace` baseline and observable delayed-lockstep input lag.
+   - **Implemented:** Town Sweep accepts independent `--wingman` and
+     `--agreed-step normal|fixed|jitter` options. The `town_sweep_coop`
+     CTest captures both players' controls for 360 ticks, removes the
+     wingman input source, and compares the sampled simulation bytes across
+     all three schedules. See the [Town Sweep guide](games/town_sweep/README.md#local-co-op-input-experiment)
+     for a playable check.
+2. **Slice 2 — Always-rollback (`checkpoint → predict → draw → restore`), verified by `sim_trace`, and side-effect gating:**
+   - Implement plain C++20 mid-run `save_state` / `load_state` for Town Sweep
+     simulation state.
+   - Add CTest checks for (a) uninterrupted zero-delay run vs. save at tick `T`
+     → `load_state` into a fresh `SceneTree` → continue, and (b) the
+     **3-schedule `sim_trace` invariant** — zero delay, fixed delay, and jittery
+     advance must produce byte-identical `sim_trace` output on all agreed ticks.
+   - During predicted ticks (`agreed_tick + 1 .. local_tick`), hold Player 2 on
+     `last_confirmed_p2_input` without stepping the external wingman AI.
+   - Gate irreversible presentation and mode-transition side effects
+     (`Audio::play`, explosions/particles, `Match` end, `change_scene_to_file`,
+     saves/score reporting) during speculative ticks.
+3. **Slice 3 — Selective rollback and lower prediction sim rate:**
+   - Keep agreed ticks full-fidelity; during speculative ticks only, compare:
+     - Full prediction (checkpoint, step, and restore everything);
+     - **Skip distant objects** outside a radius of the local player (omit from
+       checkpoint and skip stepping during prediction, saving both snapshot
+       bytes and prediction CPU);
+     - **Lower sim rate** for distant or secondary objects during prediction
+       (for example, half rate `2 * dt` every second predicted tick, saving
+       prediction CPU while still checkpointing modified objects);
+     - Optionally predicting only Player 1 vs. both player tanks.
+   - Measure checkpoint byte sizes and worst-case rollback frame times across
+     stretched horizons, and verify via `sim_trace` that untouched or coupled
+     objects are never polluted on agreed ticks.
+
+### Questions and learnings to note for possible inclusion in the article
+
+- Which hidden-state bugs broke `save_state` / `load_state` first (`Area2D`
+  overlap sets, `BotController` `PathFollower` / RNG / penalties, `WeaponMount`
+  or wave timers, deferred `queue_free`, input edge state).
+- Concrete prediction-pollution and off-by-one input-replay bugs caught by the
+  3-schedule `sim_trace` invariant.
+- Which irreversible side effects repeated or broke game flow during speculative
+  ticks (`Audio::play`, `Match` end, scene reloads).
+- Measured checkpoint sizes (bytes) and worst-case rollback frame times (µs)
+  across full, distant-skip, and half-rate prediction, plus any coupling leaks
+  caught by `sim_trace` when predicted objects interacted with unsaved state.
+- Clean 5–15 line distilled snippets and short `sim_trace` mismatch excerpts.
+
 ## Time to Spare
 
 [Time to Spare](games/time_to_spare/README.md) is a top-down rally game.
@@ -1002,6 +1103,11 @@ margin by hand before adding more traffic or routes.
 2. **Local replay and trace validation:** keep the Slice 3 walkthrough
    as a reference. See the [replay feature backlog](#replay-feature-backlog)
    for the proposed Wheels Up playtest workflow.
+3. **Co-op Town Sweep rollback and selective prediction:** implement Slices 1–3
+   in [Co-op Town Sweep rollback and selective prediction](#co-op-town-sweep-rollback-and-selective-prediction)
+   (2-player co-op Town Sweep, external AI Player 2, `save_state`/`load_state`
+   checked by `sim_trace`, side-effect gating, and distant-skip / half-rate
+   prediction).
 3. Handheld build: the `handheld-arm64` preset builds the SDL2 platform
    in WSL (Ubuntu 24.04) and `scripts/package_port.sh` packages it; not
    yet run on the device. On the RG34XXSP: the first line of

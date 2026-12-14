@@ -30,6 +30,15 @@ struct SceneError;
 // advance(elapsed) runs as many physics ticks as the elapsed real time
 // covers (up to a cap), then one process frame.
 class OnlineAccount;
+class SceneTree;
+
+// Optional session driver: for each local fixed-time input opportunity,
+// consume zero or more agreed inputs by calling step_physics().
+class TickDriver {
+public:
+    virtual ~TickDriver() = default;
+    virtual void advance_input_tick(SceneTree& tree) = 0;
+};
 
 class SceneTree {
 public:
@@ -50,6 +59,7 @@ public:
     // Runs physics ticks for `elapsed` seconds of real time, then one
     // process frame. Returns the number of physics ticks run.
     int advance(double elapsed);
+    TickDriver* tick_driver = nullptr;  // optional, non-owning
     double get_physics_remainder() const { return accumulator_; }
     // Runs exactly one physics tick, without a process frame.
     void step_physics();

@@ -1,0 +1,30 @@
+[scene format=1]
+
+[node name="You" type="Player"]
+team = 0
+
+[node name="Tank" type="Tank" parent="."]
+position = Vector2(360, 448)
+heading_degrees = -90
+speed = 140
+turn_speed = 3
+max_health = 100
+reload = 0.34
+
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Tank"]
+shape = Circle(18)
+
+; Town sweep's tank, from a sheet with a column per heading (see
+; assets/sprites/README.md). The tank picks the column; the row says which
+; part: 0 player hull, 1 player turret.
+[node name="Hull" type="Sprite2D" parent="Tank"]
+texture = "res://assets/sprites/town-sweep-units-48.png"
+hframes = 16
+vframes = 7
+frame = 0
+
+[node name="Turret" type="Sprite2D" parent="Tank"]
+texture = "res://assets/sprites/town-sweep-units-48.png"
+hframes = 16
+vframes = 7
+frame = 16
