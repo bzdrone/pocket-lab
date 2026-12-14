@@ -18,6 +18,14 @@ Move up/down through titles or left/right between pages. Press Enter or
 the south face button to play. E or the north face button opens Online.
 Esc or Select returns from a game and quits from the menu.
 
+Replays
+-------
+Recording starts at launch. Choose Replays (T or left shoulder) to finish
+the current session and watch it. Press Esc or Select to stop playback.
+Returning to the main menu starts a new recording. Use --no-auto-record
+to opt out. Recent recordings stay in %APPDATA%\PocketLab\replays\auto.
+Online playback is offline and cannot change your account or scores.
+
 Time to Spare
 -------------
 A rally against the clock: eight stages, each with its own surface. Cross

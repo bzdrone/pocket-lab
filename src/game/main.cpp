@@ -17,8 +17,8 @@
 //       and jump, or with --fire, only hold fire throughout; prints the
 //       player's position and the game state at the end; headless runs
 //       have no online account and send no requests
-//   pocket_lab --scene townsweep [--record FILE | --replay FILE]
-//       SDL3 keyboard-only experiment; exit the recording with Esc
+//   pocket_lab --scene townsweep|wheels_up [--record FILE | --replay FILE]
+//       SDL3 keyboard and gamepad replay; exit the recording with Esc
 //       --record-trace PREFIX or --validate-trace PREFIX uses two trace files
 
 #include <cstdio>
@@ -44,6 +44,8 @@
 #if POCKET_WITH_SDL3
 #include "platform/sdl3/platform_sdl3.h"
 namespace pocket {
+std::string session_start(const std::string& path);
+void run_with_history(Sdl3Platform&, SceneTree&, const std::string&, const std::string&, bool);
 int run_sdl3_replay(SceneTree& tree, const std::string& path, bool recording,
                     const std::string& trace_prefix, bool validate_trace);
 }
@@ -172,12 +174,15 @@ int main(int argc, char** argv) {
     std::string validate_trace_prefix;
     [[maybe_unused]] bool frames_given = false;  // read only by windowed builds
     bool fire = false;
+    [[maybe_unused]] bool auto_record = true;
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--headless") == 0) {
             headless = true;
         } else if (std::strcmp(argv[i], "--frames") == 0 && i + 1 < argc) {
             frames = std::strtoull(argv[++i], nullptr, 10);
             frames_given = true;
+        } else if (std::strcmp(argv[i], "--no-auto-record") == 0) {
+            auto_record = false;
         } else if (std::strcmp(argv[i], "--fire") == 0) {
             fire = true;
         } else if (std::strcmp(argv[i], "--screenshot") == 0 && i + 1 < argc) {
@@ -197,20 +202,30 @@ int main(int argc, char** argv) {
         } else {
             std::fprintf(stderr,
                          "usage: %s [--scene NAME|PATH] [--headless | --screenshot FILE] [--frames N]"
-                         " [--save-dir DIR] [--record FILE | --replay FILE]"
+                         " [--save-dir DIR] [--no-auto-record] [--record FILE | --replay FILE]"
                          " [--record-trace PREFIX | --validate-trace PREFIX]\n",
                          argv[0]);
             return 2;
         }
     }
 
+    bool session_replay = false;
+#if POCKET_WITH_SDL3
+    if (!replay_file.empty()) {
+        const auto first = session_start(replay_file);
+        if (!first.empty()) {
+            scene_name = first;
+            session_replay = true;
+        }
+    }
+#endif
     const bool replay_experiment = !recording_file.empty() || !replay_file.empty();
     if (replay_experiment &&
         (!POCKET_WITH_SDL3 || (!recording_file.empty() && !replay_file.empty()) ||
-         scene_name != "townsweep" || headless || frames_given || fire || !screenshot.empty() ||
+         (!session_replay && scene_name != "townsweep" && scene_name != "wheels_up") || headless || frames_given || fire || !screenshot.empty() ||
          !save_dir.empty())) {
-        std::fprintf(stderr, "use --scene townsweep with either --record FILE or --replay FILE "
-                             "(SDL3 windowed keyboard-only experiment)\n");
+        std::fprintf(stderr, "use --scene townsweep or --scene wheels_up with either --record FILE or --replay FILE "
+                             "(SDL3 windowed)\n");
         return 2;
     }
 
@@ -242,7 +257,7 @@ int main(int argc, char** argv) {
     add_back_navigator(tree.get_root(), launched_from_menu);
     SceneError error;
     // The replay fixture stays on the original arena as the playable game grows.
-    const std::string path = replay_experiment ? "res://scenes/towns/old_town.scene"
+    const std::string path = replay_experiment && !session_replay && scene_name == "townsweep" ? "res://scenes/towns/old_town.scene"
                                                : scene_path(scene_name, argv[0]);
     if (!tree.change_scene_now(path, &error)) {
         std::fprintf(stderr, "%s\n", error.to_string().c_str());
@@ -280,6 +295,13 @@ int main(int argc, char** argv) {
     if (!screenshot.empty()) platform.request_screenshot(screenshot, frames_given ? frames : 60);
     // Held from the start; real key events can still change it.
     if (fire) tree.input().press("fire");
+#if POCKET_WITH_SDL3
+    if (!fire) {
+        run_with_history(platform, tree, save_dir, launched_from_menu ? "menu" : scene_name,
+                         auto_record && screenshot.empty() && !frames_given);
+        return 0;
+    }
+#endif
     run(platform, tree);
 #endif
     return 0;

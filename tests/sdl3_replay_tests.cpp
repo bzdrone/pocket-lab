@@ -5,6 +5,7 @@
 #include <iterator>
 
 #include "platform/sdl3/replay_sdl3.h"
+#include "game/replay_history.h"
 
 using pocket::Sdl3Replay;
 
@@ -66,6 +67,112 @@ void check_sequence(Sdl3Replay& replay, bool truncated = false) {
     CHECK((replay.get_error() != nullptr) == truncated);
 }
 
+void test_pad(const std::string& path) {
+    using namespace pocket;
+    Input in;
+    in.set_active_device(InputDevice::Gamepad);
+    auto& pad = in.gamepad();
+    pad.connected = true;
+    pad.set_button(GamepadButton::North, true);
+    pad.set_button(GamepadButton::DpadDown, true);
+    pad.left_stick = {-0.72f, 0.18f};
+    pad.right_stick = {0.1f, -0.7f};
+    pad.left_trigger = 0.25f;
+    pad.right_trigger = 0.75f;
+    double remainder = 0.012;
+    std::vector<uint8_t> keys(SDL_SCANCODE_COUNT);
+    keys[SDL_SCANCODE_UP] = 1;
+    {
+        Sdl3Replay record;
+        CHECK(record.open_automatic(path, 123));
+        CHECK(record.sync_start(in, keys, remainder));
+        pad.set_button(GamepadButton::North, false);
+        CHECK(record.sync_pad(in));
+        in.gamepad() = {};
+        in.set_active_device(InputDevice::KeyboardMouse);
+        CHECK(record.sync_pad(in));
+        CHECK(record.finish());
+    }
+    Sdl3Replay replay(fake_clock, fake_poll);
+    CHECK(replay.open_replay(path));
+    CHECK(replay.SDL_GetTicksNS() == 123);
+    remainder = 0;
+    keys[SDL_SCANCODE_UP] = 0;
+    CHECK(replay.sync_start(in, keys, remainder));
+    CHECK(remainder == 0.012 && keys[SDL_SCANCODE_UP]);
+    CHECK(in.active_device() == InputDevice::Gamepad && pad.connected);
+    CHECK(pad.is_pressed(GamepadButton::North) && pad.is_pressed(GamepadButton::DpadDown));
+    CHECK(pad.left_stick.x == -0.72f && pad.left_stick.y == 0.18f);
+    CHECK(pad.right_stick.x == 0.1f && pad.right_stick.y == -0.7f);
+    CHECK(pad.left_trigger == 0.25f && pad.right_trigger == 0.75f);
+    CHECK(replay.sync_pad(in) && !pad.is_pressed(GamepadButton::North));
+    CHECK(replay.sync_pad(in) && !pad.connected && !pad.buttons);
+    CHECK(in.active_device() == InputDevice::KeyboardMouse);
+    CHECK(replay.finish());
+}
+
+void test_session(const std::string& path) {
+    using namespace pocket;
+    Input input;
+    input.pointer().kind = PointerKind::Touch;
+    input.pointer().position = {199, 275};
+    input.pointer().down = true;
+    input.set_active_device(InputDevice::Touch);
+    uint8_t flags = 3;
+    {
+        Sdl3Replay record;
+        CHECK(record.open_automatic(path, 9876, 1));
+        CHECK(record.sync_view(input, flags));
+        input.pointer() = {};
+        flags = 0;
+        CHECK(record.sync_view(input, flags));
+        record.visited = 131;
+        record.seconds = 75;
+        CHECK(record.finish());
+    }
+    Sdl3Replay reader(fake_clock, fake_poll);
+    CHECK(reader.open_replay(path) && reader.scene() == 1 && reader.visited == 131 && reader.seconds == 75);
+    CHECK(reader.SDL_GetTicksNS() == 9876);
+    Input restored;
+    CHECK(reader.sync_view(restored, flags) && flags == 3);
+    CHECK(restored.pointer().down && restored.pointer().position.x == 199 && restored.pointer().position.y == 275);
+    CHECK(restored.active_device() == InputDevice::Touch);
+    CHECK(reader.sync_view(restored, flags) && flags == 0 && !restored.pointer().down);
+    CHECK(reader.finish());
+}
+
+void test_history(const std::string& base) {
+    namespace fs = std::filesystem;
+    const fs::path folder = base + ".history-" + std::to_string(fs::file_time_type::clock::now().time_since_epoch().count());
+    CHECK(fs::create_directory(folder));
+    const auto now = fs::file_time_type::clock::now();
+    auto automatic = [&](const char* name, int age) {
+        const auto file = folder / name;
+        Sdl3Replay record;
+        CHECK(record.open_automatic(file.string(), 111, file.filename().string().starts_with("session-") ? 1 : 0) && record.finish());
+        fs::last_write_time(file, now - std::chrono::hours(age));
+        return file;
+    };
+    const auto old = automatic("wheels-up-100.replay", 3);
+    const auto mid = automatic("wheels-up-200.replay", 2);
+    const auto recent = automatic("session-300.replay", 1);
+    const auto renamed = automatic("favourite.replay", 5);
+    const auto stale = automatic("wheels-up-101.part", 48);
+    const auto writing = automatic("wheels-up-301.part", 0);
+    const auto manual = folder / "wheels-up-123.replay";
+    Sdl3Replay record;
+    CHECK(record.open_recording(manual.string()) && record.finish());
+    const auto trace = folder / "wheels-up-123.sim.trace";
+    std::ofstream(trace) << "test";
+    pocket::trim_replay_history(folder, 2);
+    CHECK(!fs::exists(old) && fs::exists(mid) && fs::exists(recent));
+    CHECK(!fs::exists(stale) && fs::exists(writing));
+    pocket::trim_replay_history(folder, 20, fs::file_size(recent));
+    CHECK(!fs::exists(mid) && fs::exists(recent));
+    for (auto file : {recent, writing, manual, trace, renamed}) CHECK(fs::remove(file));
+    CHECK(fs::remove(folder));
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -106,6 +213,24 @@ int main(int argc, char** argv) {
         check_sequence(replay, true);
         CHECK(!replay.finish() && replay.get_error());
     }
+    // Legacy recordings include only the type of gamepad events.
+    {
+        std::ofstream legacy(argv[1], std::ios::binary);
+        legacy.write("PLSDL3\x01", 7);
+        const Uint32 added = SDL_EVENT_GAMEPAD_ADDED;
+        legacy.write(reinterpret_cast<const char*>(&added), sizeof(added));
+        legacy.put(static_cast<char>(0xfe));
+    }
+    {
+        Sdl3Replay replay(fake_clock, fake_poll);
+        CHECK(replay.open_replay(argv[1]));
+        SDL_Event event{};
+        CHECK(replay.SDL_PollEvent(&event) && !replay.uses_event(event.type));
+        CHECK(replay.finish());
+    }
+    test_pad(argv[1]);
+    test_session(argv[1]);
+    test_history(argv[1]);
     CHECK(std::remove(argv[1]) == 0);
     return 0;
 }

@@ -10,6 +10,7 @@
 #include "engine/scene_tree.h"
 #include "game/common.h"
 #include "game/scenes.h"
+#include "game/session.h"
 
 using namespace pocket;
 
@@ -111,6 +112,49 @@ void click_at(SceneTree& tree, Vec2 pos) {
     p.down = false;
     p.pressure = 0.0f;
     tree.advance(tree.get_physics_delta());
+}
+
+void test_replay_library() {
+    const NodeRegistry reg = make_registry();
+    SceneTree tree;
+    tree.registry = &reg;
+    tree.res_root = ".";
+    add_back_navigator(tree.get_root(), true);
+    auto* session = tree.get_root()->add_child<SessionState>();
+    using Screen = SessionState::Screen;
+    SceneError error;
+    CHECK(tree.change_scene_now("res://scenes/menu.scene", &error));
+    click_at(tree, {330, 40});
+    CHECK(session->screen == Screen::Open);
+    session->screen = Screen::Library;
+    tap(tree, "fire");
+    CHECK(session->screen == Screen::Library);
+    session->entries.resize(5);
+    tap(tree, "move_right");
+    tap(tree, "move_down");
+    tap(tree, "fire");
+    CHECK(session->selected == 4 && session->screen == Screen::Play);
+    session->screen = Screen::Library;
+    tap(tree, "back");
+    CHECK(!tree.is_quitting() && session->screen == Screen::Return);
+    session->screen = Screen::Live;
+    tap(tree, "switch_tyres");
+    CHECK(session->screen == Screen::Open);
+    session->screen = Screen::Library;
+    click_at(tree, {200, 135});
+    CHECK(session->screen == Screen::Play && session->selected == 3);
+
+    // Reproduce the signed-in menu with no account or transport.
+    session->screen = Screen::Live;
+    session->playback = true;
+    session->online = SessionState::Available | SessionState::Connected | SessionState::SignedIn;
+    tap(tree, "interact");
+    CHECK(tree.get_current_scene()->get_name() == "Online");
+    tap(tree, "fire");
+    CHECK(tree.get_current_scene()->get_name() == "Online");
+    for (int i = 0; i < 3; ++i) tap(tree, "move_down");
+    tap(tree, "fire");
+    CHECK(tree.get_current_scene()->get_name() == "Menu" && !tree.online && !tree.saves);
 }
 
 void test_library() {
@@ -390,6 +434,7 @@ void test_side_yard_pause_menu() {
 }  // namespace
 
 int main() {
+    test_replay_library();
     test_library();
     test_menu_launch_and_back_navigation();
     test_input_scene_exit();

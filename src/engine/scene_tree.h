@@ -50,6 +50,7 @@ public:
     // Runs physics ticks for `elapsed` seconds of real time, then one
     // process frame. Returns the number of physics ticks run.
     int advance(double elapsed);
+    double get_physics_remainder() const { return accumulator_; }
     // Runs exactly one physics tick, without a process frame.
     void step_physics();
 

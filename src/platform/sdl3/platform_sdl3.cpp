@@ -153,7 +153,7 @@ Sdl3Platform::~Sdl3Platform() {
     canvas_.reset();
     if (renderer_) SDL_DestroyRenderer(renderer_);
     if (window_) SDL_DestroyWindow(window_);
-    SDL_Quit();
+    if (initialized_) SDL_Quit();
 }
 
 bool Sdl3Platform::init(const char* title, std::string res_root, int window_scale) {
@@ -166,11 +166,12 @@ bool Sdl3Platform::init(const char* title, std::string res_root, int window_scal
     SDL_SetHint(SDL_HINT_MOUSE_TOUCH_EVENTS, "0");
 
     const SDL_InitFlags subsystems = SDL_INIT_VIDEO | SDL_INIT_EVENTS |
-                                     (replay_.is_active() ? 0 : SDL_INIT_GAMEPAD);
+                                     (replay_.playing() ? 0 : SDL_INIT_GAMEPAD);
     if (!SDL_Init(subsystems)) {
         std::fprintf(stderr, "SDL_Init failed: %s\n", SDL_GetError());
         return false;
     }
+    initialized_ = true;
     if (!SDL_CreateWindowAndRenderer(title, kScreenWidth * window_scale,
                                      kScreenHeight * window_scale, SDL_WINDOW_RESIZABLE,
                                      &window_, &renderer_)) {
@@ -338,7 +339,7 @@ bool map_sdl3_button(Uint8 button, GamepadButton* out) {
 
 void Sdl3Platform::handle_event(Input& input, SDL_Event& event) {
     // Mouse, touch and pen positions become game-screen pixels.
-    SDL_ConvertEventToRenderCoordinates(renderer_, &event);
+    if (renderer_) SDL_ConvertEventToRenderCoordinates(renderer_, &event);
     PointerState& p = input.pointer();
 
     switch (event.type) {
@@ -549,28 +550,68 @@ void Sdl3Platform::handle_event(Input& input, SDL_Event& event) {
     }
 }
 
+// Input reader only. The live platform retains the window and audio device.
+bool Sdl3Platform::open_playback(const std::string& path) {
+    if (!replay_.open_replay(path)) return false;
+    key_down_.assign(SDL_SCANCODE_COUNT, 0);
+    last_ticks_ns_ = replay_.SDL_GetTicksNS();
+    return !replay_.get_error();
+}
+
+bool Sdl3Platform::start_capture(const std::string& path, double remainder, uint8_t scene) {
+    start_controls_ = true;
+    remainder_ = remainder;
+    if (replay_.open_automatic(path, last_ticks_ns_, scene)) return true;
+    replay_ = Sdl3Replay{};
+    return false;
+}
+
+bool Sdl3Platform::finish_capture() {
+    const bool ok = replay_.finish();
+    replay_ = Sdl3Replay{};
+    return ok;
+}
+
 bool Sdl3Platform::begin_frame(Input& input, double& elapsed) {
-    SDL_Event event;
-    while (replay_.SDL_PollEvent(&event)) {
-        // The experiment keeps the SDL event order but only handles keyboard
-        // input, focus loss and quit. All other payloads are out of scope.
-        if (!replay_.is_active() || event.type == SDL_EVENT_KEY_DOWN ||
-            event.type == SDL_EVENT_KEY_UP || event.type == SDL_EVENT_WINDOW_FOCUS_LOST ||
-            event.type == SDL_EVENT_QUIT) {
-            handle_event(input, event);
+    if (start_controls_ && replay_.has_controls()) {
+        start_controls_ = false;
+        // A menu launch can leave controls held. Only keep keys bound to actions.
+        auto keys = key_down_;
+        std::fill(keys.begin(), keys.end(), 0);
+        for (const auto& binding : kKeyActions) keys[binding.key] = key_down_[binding.key];
+        replay_.sync_start(input, keys, remainder_);
+        if (replay_.playing()) {
+            key_down_ = std::move(keys);
+            sync_actions(input);
+            input.end_physics_tick();
         }
+    }
+    SDL_Event event;
+    auto bound = [](SDL_Scancode key) {
+        for (const auto& binding : kKeyActions) if (binding.key == key) return true;
+        return false;
+    };
+    while (replay_.SDL_PollEvent(&event, bound)) {
+        if (!replay_.automatic() && !replay_.uses_event(event.type)) continue;
+        if (replay_.has_controls() && Sdl3Replay::pad_event(event.type)) {
+            if (!replay_.playing()) handle_event(input, event);
+            replay_.sync_pad(input);
+            if (replay_.playing()) sync_actions(input);
+        } else handle_event(input, event);
     }
     // SDL also sends device-added events for pads already present at launch.
     startup_events_processed_ = true;
-    if (quit_requested_ || replay_.get_error()) return false;
+    if (quit_requested_ || (replay_.get_error() && !replay_.automatic())) return false;
 
     const uint64_t now = replay_.SDL_GetTicksNS();
-    if (replay_.get_error()) return false;
+    if (replay_.get_error() && !replay_.automatic()) return false;
     elapsed = static_cast<double>(now - last_ticks_ns_) / 1e9;
     last_ticks_ns_ = now;
     // After a long stall (dragging the window, a breakpoint), don't try to
     // catch up more than a quarter of a second.
     elapsed = std::min(elapsed, 0.25);
+    if (replay_.playing()) elapsed += remainder_;
+    remainder_ = 0;
     return true;
 }
 
@@ -681,6 +722,11 @@ void Sdl3Platform::end_frame(SceneTree& tree) {
                   SDL_GetCurrentVideoDriver(), pen_events_, touch_events_, mouse_events_);
     canvas_->draw_text({8, kScreenHeight - 20}, line, Color{120, 130, 150, 255}, 2);
 
+    if (viewing) {
+        canvas_->fill_rect({0, 456}, {720, 24}, {16, 26, 40});
+        canvas_->draw_text({18, 464}, "REPLAY", {120, 235, 255}, 1);
+        canvas_->draw_text({463, 464}, "ESC / SELECT    [ STOP ]", {241, 236, 223}, 1);
+    }
     ++frames_drawn_;
     if (!screenshot_path_.empty() && frames_drawn_ == screenshot_frame_) {
         SDL_Surface* shot = SDL_RenderReadPixels(renderer_, nullptr);

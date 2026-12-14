@@ -726,14 +726,14 @@ and file layout. Open bugs and design choices identified during review:
 
 1. **Slice 1 — SDL3 local record/replay (built):**
    - Wrap both clock reads and event polling at their SDL3 call sites.
-     Record raw clock values and the keyboard experiment's event outcomes,
+     Record raw clock values and event outcomes,
      including empty polls. Replay substitutes those outcomes without
      calling the live sources, so input mapping and tick scheduling still
      run. The stream is ordered, with no per-call labels.
    - [Run it on Town Sweep](README.md#local-replay-experiment-sdl3) with
      `--record FILE` and `--replay FILE`. The first Windows run matched
      the reported gameplay probes in both passes. This is windowed,
-     keyboard-only, and same-build; it does not prove a mid-run restore or
+     local and same-build; it does not prove a mid-run restore or
      agreement across machines.
 2. **Slice 2 — Separate simulation and local trace streams (built):**
    - The same `Trace` API, recorder, and validator serve two independent
@@ -783,6 +783,77 @@ open questions, and concrete measurements that may belong in the article:
   and ~6-line real mismatch excerpts worth carrying back into the article
   draft (stripping project plumbing and stating omitted context in one
   line).
+
+### Replay feature backlog
+
+**Direction for playtesting:** Record gameplay automatically so a player
+can decide *after* an interesting moment that it is worth reviewing.
+The SDL3 session manager starts at application launch and closes the
+recording at shutdown or when the player opens Replays. Returning from
+the library starts a fresh recording at the menu. A separate scene tree
+consumes recorded input and timing, sharing the live window and mixer.
+Only the live session has access to saves, online services and score
+reporting. The recorded Online view contains only state flags. Old Town
+and Wheels Up also support explicit recordings. See the [replay instructions](README.md#local-replay-experiment-sdl3).
+
+#### 1. Capture a run without preparation
+
+- [x] Record from the initial menu or built-in game scene across game changes.
+- [ ] Mark retries, scene changes and the end of each attempt within a visit.
+- [x] Include keyboard and gamepad input, analog steering and triggers,
+  device changes, timing and the initial state needed to replay the run.
+  Include pointer input. Exclude credentials, text and unbound key identities.
+- [x] Keep up to 20 complete automatic sessions under a 100 MiB budget.
+- [ ] Let the player pin a run, discard it or bookmark a moment with one button.
+  Preserve the start of each retained attempt until checkpoint restore
+  works. A rolling tail of inputs alone cannot reconstruct an ongoing chase.
+- [ ] Identify the game, scene, build, content revision, settings and any
+  random seeds. Warn about incompatibility before playback.
+- [ ] Measure frame-time cost and bytes per minute. Handle a full disk or
+  interrupted recording without interrupting play.
+
+**First acceptance test:** Launch Wheels Up from the menu, drive with a
+gamepad, mark a close call, retry, then retrieve the first attempt. Replay
+it twice on the same build and machine. Verify the same inputs, gate impact
+tick and outcome, or report the first divergence. Repeat with a keyboard.
+
+#### 2. Review the moment together
+
+- [x] Browse by session date, duration and visited screens. Play from startup.
+- [ ] Add outcomes and bookmarks to the library. Add
+  timestamped notes and jump to the seconds before a marked event.
+- [ ] Play at real speed, pause, slow down, advance one physics tick or
+  loop a section. Initially seek by replaying from the start.
+- [ ] Toggle input, speed, steering, braking, drift and pursuer distance.
+  Show what each driver observed, its chosen crossing, warning, intended
+  path and remaining commitment alongside the player's actual movement.
+- [ ] Generate a timeline of close calls, gaps, collisions, handoffs,
+  audio cues and outcomes. Export a short local video with game audio,
+  with or without overlays, plus a readable event summary.
+
+#### 3. Evaluate changes and practise alternatives
+
+- [ ] **Exact replay.** Compare simulation and timing traces against the
+  original. Flag the first differing tick and retain the inputs for
+  further investigation. Keep playback isolated from saves and score
+  submissions.
+- [ ] **Tuning comparison.** Run the same inputs against two configurations
+  side by side. Mark when their paths diverge enough that the recorded
+  steering may no longer make sense. Compare warning time, closest pass
+  and recovery time around the same encounter.
+- [ ] **Take over.** Resume live control just before an interception and
+  save the new attempt as a branch while preserving the original.
+- [ ] **Checkpoint and seek.** Verify restored state against uninterrupted
+  playback, including pending input, police observations and timers.
+  Use verified checkpoints for fast rewind and long-session recording.
+- [ ] **Regression runs.** Keep selected anonymized recordings as repeatable
+  tests for difficult turns, missed interceptions and vehicle handoffs.
+- [ ] **Broader coverage.** Extend to other games and SDL2 handheld capture.
+  Check fidelity on each platform before relying on cross-device playback.
+
+**Open decisions:** Should custom scenes support session capture?
+What storage budget and retention policy fit handhelds? Should the primary recording
+store platform events, normalized inputs per physics tick, or both?
 
 ## Time to Spare
 
@@ -929,7 +1000,8 @@ margin by hand before adding more traffic or routes.
    Then: bonus star / dropped powerups from waves, a tile map, camera
    smoothing, or the first netcode experiment.
 2. **Local replay and trace validation:** keep the Slice 3 walkthrough
-   as a reference before testing another replay boundary or a state restore.
+   as a reference. See the [replay feature backlog](#replay-feature-backlog)
+   for the proposed Wheels Up playtest workflow.
 3. Handheld build: the `handheld-arm64` preset builds the SDL2 platform
    in WSL (Ubuntu 24.04) and `scripts/package_port.sh` packages it; not
    yet run on the device. On the RG34XXSP: the first line of

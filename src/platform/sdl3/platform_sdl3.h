@@ -43,6 +43,10 @@ public:
     }
 
     Sdl3Replay& replay() { return replay_; }
+    bool start_capture(const std::string& path, double remainder, uint8_t scene = 0);
+    bool open_playback(const std::string& path);
+    bool viewing = false;
+    bool finish_capture();
     bool begin_frame(Input& input, double& elapsed) override;
     void end_frame(SceneTree& tree) override;
 
@@ -53,7 +57,10 @@ private:
     void play_sound(std::string_view path, real_t gain);
     void apply_music(const MusicCommand& cmd);
 
+    bool initialized_ = false;
     Sdl3Replay replay_;
+    bool start_controls_ = true;
+    double remainder_ = 0;
     std::string res_root_;
     SDL_Window* window_ = nullptr;
     SDL_Renderer* renderer_ = nullptr;

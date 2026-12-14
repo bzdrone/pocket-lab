@@ -291,26 +291,62 @@ draws without watching it.
 
 ### Local replay experiment (SDL3)
 
-The SDL3 replay flags run just the original Old Town arena, not the full
-Town Sweep game. Record a short keyboard-only run and press Esc to finish
-it. Then replay with the same executable, scene content, and machine:
+Desktop SDL3 starts recording at launch for the main menu and built-in
+game scenes. Menu navigation, game changes, retries and visits to Online
+stay in one session. Quit normally or open **Replays** from the menu
+with T, Tab, the left shoulder button or a click to finish the recording.
+
+- The newest recording appears first. Use up/down to select, left/right
+  to page and Enter, Space or the south button to play. You can tap a row.
+- Playback starts in a fresh game world inside the same window. Esc,
+  Select or the Stop area on the bottom right returns to the library.
+  Back from the library starts a new session at the main menu.
+- Playback and browsing are outside capture. The library also opens older
+  automatic Wheels Up recordings. Use `--no-auto-record` to browse without
+  recording. Headless runs, screenshots and SDL2 builds skip capture.
+- Online playback shows recorded account state with a generic guest label.
+  It never connects, submits scores or changes credentials. Saved rankings,
+  display names and live service replies are outside the recording.
+
+Look in `replays/auto/` under the save directory (on Windows,
+`%APPDATA%\PocketLab\replays\auto`, or under `--save-dir DIR`).
+Files stay local. At session start and finish the game keeps up to 20
+newest automatic recordings totalling at most 100 MiB. An individual
+capture over that limit is abandoned. Interrupted automatic files ending
+in `.part` expire after 24 hours. To keep a favourite, copy it elsewhere
+or rename it outside the `session-<digits>.replay` and legacy
+`wheels-up-<digits>.replay` patterns. Cleanup
+checks both the filename and automatic recording header. Explicit
+recordings and traces are excluded.
+
+To play the newest run from PowerShell with the same build and content:
+
+```powershell
+$recent = Get-ChildItem "$env:APPDATA\PocketLab\replays\auto" -Filter 'session-*.replay' |
+    Sort-Object LastWriteTime -Descending | Select-Object -First 1
+if ($recent) { .\build\windows-native\pocket_lab.exe --replay $recent.FullName }
+```
+
+Manual recording and playback work with `--scene wheels_up` and
+`--scene townsweep` (the original Old Town arena). Press Esc or the
+controller's Back button to finish. Recording overwrites the named file.
 
 ```sh
+pocket_lab --scene wheels_up --record build/chase.replay
+pocket_lab --scene wheels_up --replay build/chase.replay
 pocket_lab --scene townsweep --record build/town-run.replay > build/town-record.txt
 pocket_lab --scene townsweep --replay build/town-run.replay > build/town-replay.txt
 ```
 
-Recording overwrites the named file. It saves the clock reads and event
-poll outcomes consumed by the SDL3 loop, not the resulting tank commands.
-The replay uses the same loop and recorded frame timing without polling live
-input or reading the live clock for the game loop. Compare the `replay probe:`
-lines in the two logs: they report the frame, physics tick, exact position
-and heading, health, score, lives, match phase, and wave status every 60
-frames and at exit.
-
-Both modes are windowed. They ignore non-keyboard controls and disable
-scene restarts, saves, and online services. This is a same-build debugging
-tool, not a portable replay format or a guarantee of whole-world agreement.
+Version 2 captures frame timing, bound keyboard input and the active
+gamepad's logical buttons, sticks, triggers and connection changes.
+Playback works without a controller. The reader also accepts version 1
+keyboard recordings. Automatic version 3 sessions add the start scene,
+visited screens, duration, online state and mouse, touch and pen input. Use the same executable, scene content and machine. Playback
+and explicit recording run in a window with saves and online services
+disabled. Compare `replay probe:` lines every 60 frames and at exit.
+Wheels Up reports the controlled body's position and heading. The
+simulation trace examples below use Old Town's instrumentation.
 
 #### Trace comparison
 
@@ -348,7 +384,8 @@ events have arrived.
   Wheels Up flight practice. Use up/down to move, left/right to page and
   Enter, Space or the south face button to play. Click or tap any title
   or button directly. From any page, E or the north face button opens
-  Online. Esc, Select or Guide quits from the menu. Prompts start with
+  Online. T or the left shoulder button opens [Replays](#local-replay-experiment-sdl3)
+  on SDL3. Esc, Select or Guide quits from the menu. Prompts start with
   keyboard controls, even with a pad attached. Plugging in a pad after
   launch or using one switches the prompts to gamepad controls.
 - **`wheels_up`**: choose a route past city patrols, evade the MP jeep at Halberd

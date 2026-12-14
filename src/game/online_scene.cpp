@@ -13,6 +13,7 @@
 #include "engine/scene_tree.h"
 #include "engine/value.h"
 #include "game/scenes.h"
+#include "game/session.h"
 
 namespace pocket {
 
@@ -62,7 +63,7 @@ protected:
     void _physics_process(double delta) override {
         (void)delta;
         SceneTree* tree = get_tree();
-        const std::vector<Action> actions = get_actions(tree->online);
+        const std::vector<Action> actions = get_actions(tree);
         const int count = static_cast<int>(actions.size());
         selected_ = ((selected_ % count) + count) % count;
 
@@ -99,6 +100,8 @@ protected:
     void _draw(Canvas& canvas) override {
         SceneTree* tree = get_tree();
         const OnlineAccount* account = tree->online;
+        const auto* session = session_state(tree);
+        const uint8_t recorded = session && session->playback ? session->online : 0;
         const Vec2 screen = tree->viewport_size;
 
         canvas.fill_rect({0, 0}, screen, kBg);
@@ -110,12 +113,12 @@ protected:
         canvas.fill_rect({kLeft, 78}, {kWidth, 136}, kPanel);
         canvas.stroke_rect({kLeft, 78}, {kWidth, 136}, kBorder);
         real_t y = 92;
-        if (!account) {
+        if (!account && !(recorded & SessionState::Available)) {
             canvas.draw_text({kLeft + 16, y}, "NOT AVAILABLE HERE", kWarn, 2);
             canvas.draw_text({kLeft + 16, y + 30}, "THIS RUN HAS NO ONLINE ACCOUNT.", kMuted, 1);
         } else {
-            const OnlineAccount::State state = account->get_state();
-            const std::string name = account->get_display_name();
+            const OnlineAccount::State state = account ? account->get_state() : recorded_state(recorded);
+            const std::string name = account ? account->get_display_name() : "GUEST";
             if (state == OnlineAccount::State::Working) {
                 canvas.draw_text({kLeft + 16, y}, "WORKING...", kAccent, 2);
             } else if (state == OnlineAccount::State::SignedIn) {
@@ -133,12 +136,12 @@ protected:
             }
             y += 36;
             canvas.draw_text({kLeft + 16, y}, "SERVICE: " + upper(service_name), kMuted, 1);
-            if (!account->has_transport()) {
+            if (account ? !account->has_transport() : !(recorded & SessionState::Connected)) {
                 canvas.draw_text({kLeft + 16, y + 14}, "THIS BUILD CANNOT REACH THE SERVICE YET.", kWarn, 1);
-            } else if (account->is_posting_result()) {
+            } else if (account ? account->is_posting_result() : (recorded & SessionState::Posting)) {
                 canvas.draw_text({kLeft + 16, y + 14}, "POSTING SCORE...", kAccent, 1);
             } else {
-                const std::string status = account->get_status_message();
+                const std::string status = account ? account->get_status_message() : "OFFLINE REPLAY";
                 if (!status.empty()) {
                     canvas.draw_text({kLeft + 16, y + 14}, upper(status), kAccent, 1);
                 }
@@ -146,7 +149,7 @@ protected:
         }
 
         // Actions.
-        const std::vector<Action> actions = get_actions(tree->online);
+        const std::vector<Action> actions = get_actions(tree);
         for (size_t i = 0; i < actions.size(); ++i) {
             const bool selected = static_cast<int>(i) == selected_;
             const real_t ry = kRowY0 + static_cast<real_t>(i) * (kRowH + kRowGap);
@@ -168,9 +171,19 @@ protected:
 private:
     enum class Action { SignIn, Check, PrepareHandheld, SignOut, Back };
 
-    std::vector<Action> get_actions(const OnlineAccount* account) const {
-        if (!account || !account->has_transport() || account->is_posting_result()) return {Action::Back};
-        switch (account->get_state()) {
+    static OnlineAccount::State recorded_state(uint8_t flags) {
+        if (flags & SessionState::Working) return OnlineAccount::State::Working;
+        return flags & SessionState::SignedIn ? OnlineAccount::State::SignedIn : OnlineAccount::State::SignedOut;
+    }
+
+    std::vector<Action> get_actions(SceneTree* tree) const {
+        const auto* account = tree->online;
+        const auto* session = session_state(tree);
+        const uint8_t recorded = session && session->playback ? session->online : 0;
+        if (account ? (!account->has_transport() || account->is_posting_result())
+                    : (!(recorded & SessionState::Connected) || (recorded & SessionState::Posting)))
+            return {Action::Back};
+        switch (account ? account->get_state() : recorded_state(recorded)) {
             case OnlineAccount::State::SignedOut: return {Action::SignIn, Action::Back};
             case OnlineAccount::State::SignedIn:
                 return {Action::Check, Action::PrepareHandheld, Action::SignOut, Action::Back};

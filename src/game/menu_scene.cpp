@@ -11,6 +11,7 @@
 #include "engine/value.h"
 #include "game/common.h"
 #include "game/scenes.h"
+#include "game/session.h"
 
 namespace pocket {
 
@@ -27,6 +28,7 @@ struct MenuBox {
     }
 };
 
+constexpr MenuBox kReplays{{276, 20}, {106, 44}};
 constexpr MenuBox kOnline{{392, 20}, {132, 44}};
 constexpr MenuBox kQuit{{536, 20}, {128, 44}};
 constexpr MenuBox kPrevious{{56, 352}, {128, 44}};
@@ -94,6 +96,19 @@ protected:
         const bool tapped = pointer.down && !pointer_was_down_;
         pointer_was_down_ = pointer.down;
 
+        if (auto* session = session_state(tree)) {
+            using Screen = SessionState::Screen;
+            if (session->screen == Screen::Library) {
+                browse(*session, input, tapped);
+                return;
+            }
+            if (session->screen != Screen::Live) return;
+            if (input.is_action_just_pressed("switch_tyres") || (tapped && kReplays.contains(pointer.position))) {
+                session->screen = Screen::Open;
+                return;
+            }
+        }
+
         // BackNavigator handles the back shortcut. Neither action takes list focus.
         if (input.is_action_just_pressed("back")) return;
         if (tapped && kQuit.contains(pointer.position)) {
@@ -145,7 +160,9 @@ protected:
 
         canvas.fill_rect({0, 0}, screen, kBg);
         canvas.fill_rect({0, 0}, {screen.x, 4}, kAccent);
-        canvas.draw_text({kCardX, 24}, "POCKET LAB", kSand, 3);
+        auto* session = session_state(tree);
+        const bool library = session && session->screen == SessionState::Screen::Library;
+        canvas.draw_text({kCardX, 24}, library ? "REPLAYS" : "POCKET LAB", kSand, session ? 2 : 3);
         auto button = [&](MenuBox box, std::string_view action, std::string_view label, Color color) {
             canvas.fill_rect(box.pos, box.size, kCardFill);
             canvas.stroke_rect(box.pos, box.size, kCardBorder);
@@ -158,6 +175,16 @@ protected:
             draw_prompt_glyph(canvas, origin - Vec2{0, scale == 2 ? 4.0f : 0.0f}, glyph, scale, kSand, kSand);
             canvas.draw_text(origin + Vec2{key, 0}, label, color, 1);
         };
+        if (library) {
+            button(kQuit, "back", " BACK", kSand);
+            if (session->entries.size() > kPageSize) {
+                button(kPrevious, "", "< PREV", kSand);
+                button(kNext, "", "NEXT >", kSand);
+            }
+            draw_library(canvas, *session, device);
+            return;
+        }
+        if (session) button(kReplays, "switch_tyres", " REPLAYS", kAccent);
         if (!online_scene_.empty()) button(kOnline, "interact", " ONLINE", kAccent);
         button(kQuit, "back", " QUIT", kQuitAccent);
         canvas.draw_text({kCardX, 76}, "LIBRARY", kMuted, 1);
@@ -192,6 +219,63 @@ protected:
     }
 
 private:
+    static void browse(SessionState& session, const Input& input, bool tapped) {
+        using Screen = SessionState::Screen;
+        const auto pos = input.pointer().position;
+        if (input.is_action_just_pressed("back") || (tapped && kQuit.contains(pos))) {
+            session.screen = Screen::Return;
+            return;
+        }
+        const int count = static_cast<int>(session.entries.size());
+        if (!count) return;
+        int& i = session.selected;
+        if (input.is_action_just_pressed("move_up")) i = (i + count - 1) % count;
+        if (input.is_action_just_pressed("move_down")) i = (i + 1) % count;
+        const int pages = page_count(count);
+        const bool prev = input.is_action_just_pressed("move_left") || (tapped && kPrevious.contains(pos));
+        const bool next = input.is_action_just_pressed("move_right") || (tapped && kNext.contains(pos));
+        if (pages > 1 && (prev || next)) {
+            i = ((i / kPageSize + (next ? 1 : -1) + pages) % pages) * kPageSize;
+            return;
+        }
+        if (tapped) {
+            const int first = i / kPageSize * kPageSize;
+            for (int row = 0; row < kPageSize && first + row < count; ++row) {
+                if (card(row).contains(pos)) {
+                    i = first + row;
+                    session.screen = Screen::Play;
+                    return;
+                }
+            }
+        }
+        if (input.is_action_just_pressed("fire") || input.is_action_just_pressed("restart"))
+            session.screen = Screen::Play;
+    }
+
+    static void draw_library(Canvas& canvas, const SessionState& session, InputDevice device) {
+        const int count = static_cast<int>(session.entries.size());
+        const int page = session.selected / kPageSize;
+        canvas.draw_text({kCardX, 76}, "RECENT SESSIONS   /   NEWEST FIRST", kMuted);
+        if (!count) canvas.draw_text({kCardX, 150}, "NO RECORDINGS YET", kSand, 2);
+        for (int row = 0; row < kPageSize; ++row) {
+            const int i = page * kPageSize + row;
+            if (i >= count) break;
+            const MenuBox box = card(row);
+            const bool selected = session.selected == i;
+            canvas.fill_rect(box.pos, box.size, selected ? kCardSelectedFill : kCardFill);
+            canvas.stroke_rect(box.pos, box.size, selected ? kAccent : kCardBorder);
+            const auto& label = session.entries[i];
+            canvas.draw_text(box.pos + Vec2{18, 12}, (selected ? "> " : "  ") + label.title,
+                             selected ? kSand : kMuted, 2);
+            canvas.draw_text(box.pos + Vec2{50, 44}, label.detail, selected ? kAccent : kMuted);
+        }
+        if (count) canvas.draw_text({310, 368}, "PAGE " + std::to_string(page + 1) + " / " +
+                                    std::to_string(page_count(count)), kAccent);
+        if (!session.message.empty()) canvas.draw_text({kCardX, 420}, session.message, kQuitAccent);
+        else if (count) draw_prompt_line_centered(canvas, 720, 420, "UP/DOWN MOVE    ",
+            prompt_for_action("fire", device), " PLAY SESSION", 1, kMuted, kSand);
+    }
+
     static int page_count(int count) { return (count + kPageSize - 1) / kPageSize; }
 
     static std::vector<MenuEntry*> collect_entries(const SceneTree* tree) {
@@ -225,6 +309,7 @@ protected:
         (void)delta;
         SceneTree* tree = get_tree();
         if (!tree || !tree->input().is_action_just_pressed("back")) return;
+        if (auto* s = session_state(tree); s && s->screen != SessionState::Screen::Live) return;
         // PauseMenu owns "back" during play and while paused; once the match
         // has ended (or in scenes without a PauseMenu), "back" exits directly.
         if (!tree->get_nodes_in_group("pause_menu").empty() &&
