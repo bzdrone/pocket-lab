@@ -56,8 +56,9 @@ is; history belongs in Git.
   approved). `SceneTree::viewport_size` holds the size, so another
   device can differ. Debug text is drawn at 2× to stay readable.
 - **Not TypeScript** (the arcade projects cover that).
-- **Not lockstep.** The networking focus is client-server prediction and
-  the debugging features described in the netcode writing project.
+- **Not lockstep.** The networking focus is client-server prediction, as
+  framed in the author's article [The Shared Simulation](https://battlestuffsgv.net/shared-simulation.html),
+  and the debugging features explored for possible future articles.
 - **Both views from one core** (decided 2026-11-30): the engine supports
   side-on (platformer, side-scroller) and top-down games alike. See
   "Games to explore" below.
@@ -142,7 +143,7 @@ is; history belongs in Git.
 - **Art:** code-rendered, hand-drawn, or mixed.
 - **Public or private:** public since 2026-12-12, after the publication
   review passed; it is also a companion lab for the author's multiplayer
-  networking writing. Private notes stay in the ignored `local/` folder.
+  networking writing, starting with [The Shared Simulation](https://battlestuffsgv.net/shared-simulation.html). Private notes stay in the ignored `local/` folder.
   Public builds keep the `ONLINE` screen, signing in to the development
   deployment of the game services backend (decided 2026-12-12): few
   players are likely to find it before the service is ready for real
@@ -710,8 +711,8 @@ and file layout. Open bugs and design choices identified during review:
 
 ### Why we are doing these slices
 
-- **Two-way loop with the netcode writing:** The author's next multiplayer
-  networking article focuses on trace debugging and deterministic playback. Building
+- **Material for a possible article:** These slices support a possible
+  future article on trace debugging and deterministic playback. Building
   focused slices here tests practical claims against a real C++20 game
   loop so advice is earned in code rather than recalled from memory, and
   supplies clean distilled snippets and real trace excerpts.
@@ -764,7 +765,7 @@ and file layout. Open bugs and design choices identified during review:
      Restoring that property confirmed the diagnosis. This checks one
      planted case, not how well the workflow generalizes to real bugs.
 
-### Questions and learnings to note for possible inclusion in the article
+### Questions and learnings for a possible article
 
 When implementing and running each slice, keep brief notes on surprises,
 open questions, and concrete measurements that may belong in the article:
@@ -859,8 +860,8 @@ store platform events, normalized inputs per physics tick, or both?
 
 ### Why we are doing these slices
 
-- **Two-way loop with the netcode writing:** The author's third multiplayer
-  networking article focuses on saving, restoring, resimulating, selective
+- **Material for a different possible article:** These slices support a
+  possible future article on saving, restoring, resimulating, selective
   rollback, and separating normal latency mispredictions from engine bugs.
   Prose first shapes what these slices need to test; building the slices here
   verifies the claims in plain C++20, surfaces real hidden-state bugs, and
@@ -891,8 +892,8 @@ store platform events, normalized inputs per physics tick, or both?
   - **Artificial latency and jitter:** Vary how many ticks `agreed_tick`
     advances each frame using a deterministic schedule (for example,
     `0, 0, 3, 1, 0, 2…`) instead of building a fake packet queue.
-  - **Rollback model:** Always rollback and replay (`checkpoint → predict →
-    draw → restore` every frame at `agreed_tick`).
+  - **Rollback model:** Always roll back and replay: each frame restores the
+    agreed checkpoint before advancing (see Slice 2).
   - **Out of scope for these slices:** Mid-game/late join, visual smoothing,
     real network sockets, and a second gamepad.
 
@@ -916,18 +917,54 @@ store platform events, normalized inputs per physics tick, or both?
      wingman input source, and compares the sampled simulation bytes across
      all three schedules. See the [Town Sweep guide](games/town_sweep/README.md#local-co-op-input-experiment)
      for a playable check.
-2. **Slice 2 — Always-rollback (`checkpoint → predict → draw → restore`), verified by `sim_trace`, and side-effect gating:**
-   - Implement plain C++20 mid-run `save_state` / `load_state` for Town Sweep
-     simulation state.
-   - Add CTest checks for (a) uninterrupted zero-delay run vs. save at tick `T`
-     → `load_state` into a fresh `SceneTree` → continue, and (b) the
-     **3-schedule `sim_trace` invariant** — zero delay, fixed delay, and jittery
-     advance must produce byte-identical `sim_trace` output on all agreed ticks.
-   - During predicted ticks (`agreed_tick + 1 .. local_tick`), hold Player 2 on
-     `last_confirmed_p2_input` without stepping the external wingman AI.
-   - Gate irreversible presentation and mode-transition side effects
-     (`Audio::play`, explosions/particles, `Match` end, `change_scene_to_file`,
-     saves/score reporting) during speculative ticks.
+2. **Slice 2 — Rollback and prediction for P1's view:**
+   - **What P1 sees and hears.** P1's inputs are known locally. P2's are
+     treated as unknown until agreed, even though the wingman runs in the
+     same process; predicted ticks repeat P2's last confirmed input without
+     asking the wingman again.
+   - **Frame order.** Restore the agreed checkpoint, run any newly agreed
+     ticks, save a checkpoint, predict up to the current local tick, then
+     process and draw the predicted state.
+   - **Only agreed ticks change the scene tree.** Agreed ticks are never
+     rolled back, so they may create and destroy nodes freely. Predicted
+     ticks may only change state on nodes that existed at the checkpoint,
+     so a rollback restores state without undoing tree changes. Where the
+     simulation would create or remove something, prediction records a
+     state instead: a dying enemy stays drawn, a collected pickup stays
+     drawn with its effect applied, and a spent bullet is hidden. Wave
+     spawns appear when agreed. Debug builds fail if a predicted tick
+     changes the tree outside the cosmetic layer.
+   - **Cosmetic nodes.** Visual and audio nodes that may read the
+     simulation but never change it. They aren't checkpointed or rolled
+     back; they run on the local clock and live under their own node.
+     They aren't physics bodies or areas; to detect a hit they query
+     positions.
+   - **Three kinds of ticks, two moments.** Each frame runs newly agreed
+     ticks, re-predicted ticks and the present (newest local) tick. Only
+     the present tick may create cosmetic feedback that is *responsive*
+     but possibly wrong, and only a newly agreed tick may create feedback
+     for *certain* outcomes. Re-predicted ticks create none. Which
+     feedback belongs where is policy, decided case by case:
+     - Present: P1 and P2 shots (cosmetic bullet, flash and sound),
+       predicted hit sparks, and pickup sounds.
+     - Agreed: deaths and explosions, pickup removal, lives lost, wave
+       announcements, match end and town changes.
+   - **Shots.** Real bullets aren't drawn; they decide what happens. A
+     cosmetic bullet created at the present tick shows where the shot
+     probably goes and plays out on its own, even if the shot is later
+     mispredicted. The present tick also records each shot shown by owner
+     and fire tick. When an agreed real shot isn't in that record (for
+     example, the first shot after P2 starts firing), the agreed moment
+     creates a cosmetic bullet for it, starting where the shot would be
+     now. Edge cases are to be refined as they appear.
+   - **Checks.** (a) Save at several ticks (bullets in flight, a spawn, a
+     powerup, a respawn), restore into a fresh `SceneTree` and continue:
+     the `sim_trace` matches an uninterrupted run. (b) With prediction
+     on, fixed-delay and jittered runs produce the same agreed-tick
+     `sim_trace` as Slice 1's baseline; only agreed ticks are traced.
+     (c) Friendly-collision fixture: P2 stopped across a narrow road
+     drives clear as P1 arrives; a visible correction is expected, a
+     mismatch on an agreed tick is not.
 3. **Slice 3 — Selective rollback and lower prediction sim rate:**
    - Keep agreed ticks full-fidelity; during speculative ticks only, compare:
      - Full prediction (checkpoint, step, and restore everything);
@@ -942,7 +979,7 @@ store platform events, normalized inputs per physics tick, or both?
      stretched horizons, and verify via `sim_trace` that untouched or coupled
      objects are never polluted on agreed ticks.
 
-### Questions and learnings to note for possible inclusion in the article
+### Questions and learnings for a possible article
 
 - Which hidden-state bugs broke `save_state` / `load_state` first (`Area2D`
   overlap sets, `BotController` `PathFollower` / RNG / penalties, `WeaponMount`
