@@ -64,7 +64,9 @@ You exit facing the same direction as the car. The small amber arrow
 ahead of the driver shows which way you will walk. Steering reverses
 when backing up, as in the car. Release movement to stop immediately.
 On foot you can get back in the car or board the jet from near its
-cockpit. Release held movement after a handoff to control the new body.
+cockpit. An amber ring marks the cockpit and the HUD shows `GET IN STRIX`
+when you're within 45 pixels and the path is clear. Press interact to board.
+Release held movement after a handoff to control the new body.
 If you board while holding movement, the jet stays parked and shows
 `RELEASE MOVEMENT TO TAXI`. Release the controls, then apply throttle.
 Retry works at any point and starts the selected scene over.

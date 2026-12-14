@@ -367,6 +367,20 @@ void test_driver_controls(const char* path) {
     CHECK((run.driver->position - start).length() < 0.1f);
 }
 
+void test_jet_boarding_range(const char* path) {
+    EscapeTest run;
+    if (!run.load(path)) return;
+    run.interact();
+    CHECK(run.get_controlled_body() == run.driver);
+    const Vec2 cockpit = run.jet->get_cockpit_position();
+    run.driver->position = cockpit + Vec2{-46, 0};
+    run.interact();
+    CHECK(run.get_controlled_body() == run.driver);
+    run.driver->position = cockpit + Vec2{-45, 0};
+    run.interact();
+    CHECK(run.get_controlled_body() == run.jet);
+}
+
 void test_full_escape(const char* path) {
     EscapeTest run;
     if (!run.load(path)) return;
@@ -622,6 +636,7 @@ int main(int argc, char** argv) {
     test_escape_from_apron(argv[1]);
     test_exit_rules(argv[2]);
     test_driver_controls(argv[2]);
+    test_jet_boarding_range(argv[2]);
     test_full_escape(argv[2]);
     test_city_routes(argv[2]);
     test_reinforcements(argv[2]);

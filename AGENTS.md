@@ -32,6 +32,11 @@ folder; if `local/AGENTS.md` exists, read it and follow it.
 - Build with the CMake presets (see README.md). Run
   `ctest --preset native-debug` after engine changes; debug builds use
   sanitizers, so treat their reports as failures.
+- When investigating a replay, start by running the debug build under
+  GDB with `--replay FILE`. Break on the relevant action or physics tick
+  and inspect the game state and call stack before adding instrumentation.
+  Keep session-specific GDB scripts in `local/` and report the physics
+  ticks that explain the issue.
 - Scene layouts and settings go in `scenes/*.scene`, behaviour in C++
   node types registered by name. A new property needs a `_set()` case
   that passes unknown keys on to the base class.

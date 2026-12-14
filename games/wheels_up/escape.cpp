@@ -18,7 +18,8 @@ namespace {
 constexpr uint32_t kGroundMask = kLayerWorld | kLayerPlayer | kLayerEnemy;
 constexpr real_t kExitSpeed = 32;
 constexpr real_t kDoorOffset = 29;
-constexpr real_t kBoardRange = 27;
+constexpr real_t kCarBoardRange = 27;
+constexpr real_t kJetBoardRange = 45;
 constexpr Color kInk{237, 234, 211};
 constexpr Color kAmber{255, 206, 86};
 
@@ -241,12 +242,13 @@ public:
 
     Vec2 get_guidance() const {
         const Vec2 player = body_->get_global_position();
-        if (!at_base()) return gate_ - player;
+        if (!at_base() && interaction_ != Interaction::BoardJet) return gate_ - player;
         if (player.x < apron_turn_.x - 48 && player.y > apron_turn_.y - 80) return apron_turn_ - player;
-        return jet_->get_cockpit_position() - player;
+        return get_cockpit_position() - player;
     }
 
     const char* get_objective() const {
+        if (interaction_ == Interaction::BoardJet) return "BOARD THE STRIX";
         const Vec2 p = body_->get_global_position();
         if (!at_base()) {
             if (p.x > gate_.x - 500 && std::abs(p.y - gate_.y) < 100 && pursuit_ && !pursuit_->has_base_response())
@@ -259,6 +261,7 @@ public:
     }
 
     Interaction get_interaction() const { return interaction_; }
+    Vec2 get_cockpit_position() const { return jet_->get_cockpit_position(); }
 
 private:
     Interaction select_interaction(Vec2* exit = nullptr) const {
@@ -274,8 +277,9 @@ private:
             return Interaction::ExitBlocked;
         }
         if (mode_ == Mode::Jet) return Interaction::None;
-        if (can_reach(jet_->get_cockpit_position())) return Interaction::BoardJet;
-        if (can_reach(car_->get_door_position(-1)) || can_reach(car_->get_door_position(1))) {
+        if (can_reach(get_cockpit_position(), kJetBoardRange)) return Interaction::BoardJet;
+        if (can_reach(car_->get_door_position(-1), kCarBoardRange) ||
+            can_reach(car_->get_door_position(1), kCarBoardRange)) {
             return Interaction::BoardCar;
         }
         return Interaction::None;
@@ -354,9 +358,9 @@ private:
         return clear;
     }
 
-    bool can_reach(Vec2 target) const {
+    bool can_reach(Vec2 target, real_t range) const {
         const Vec2 from = driver_->get_global_position();
-        if ((target - from).length() > kBoardRange) return false;
+        if ((target - from).length() > range) return false;
         // Only walls matter along this short reach, not the vehicle itself.
         for (int i = 1; i <= 4; ++i) {
             if (!is_clear_for_driver(from + (target - from) * (static_cast<real_t>(i) / 4), kLayerWorld)) return false;
@@ -432,6 +436,15 @@ protected:
         using Interaction = WheelsUpEscape::Interaction;
         const Vec2 view = get_tree()->viewport_size;
         const InputDevice device = get_tree()->input().active_device();
+
+        if (run_->get_interaction() == Interaction::BoardJet) {
+            const Vec2 cockpit = run_->get_cockpit_position() + get_tree()->get_canvas_transform().origin;
+            constexpr Color outline{23, 28, 32};
+            canvas.stroke_circle(cockpit, 13, outline);
+            canvas.stroke_circle(cockpit, 14, kAmber);
+            canvas.stroke_circle(cockpit, 15, kAmber);
+            canvas.stroke_circle(cockpit, 16, outline);
+        }
 
         canvas.fill_rect({12, 12}, {view.x - 24, 50}, panel);
         canvas.draw_text({22, 19}, run_->is_walking() ? "ON FOOT" :
