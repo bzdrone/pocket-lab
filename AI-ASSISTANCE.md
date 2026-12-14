@@ -28,7 +28,7 @@ Models (the agents use them through several services):
 | Models | Maker |
 |---|---|
 | Claude Opus, Claude Sonnet | Anthropic |
-| GPT Sol, GPT Terra | OpenAI |
+| GPT Astra, GPT Sol, GPT Terra | OpenAI |
 | Gemini 4 Neon | Google |
 
 A lower-cost model (GPT Terra) is used when other usage limits are
@@ -73,4 +73,4 @@ account), review what they do, and do not give them credentials you are not
 willing to lose. The author accepts no liability for any use of AI tools
 with this project; see the license for the full warranty disclaimer.
 
-_Last updated: 2026-12-09_
+_Last updated: 2026-12-13_
