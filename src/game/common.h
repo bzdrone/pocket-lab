@@ -73,6 +73,7 @@ public:
     void win() { end(Phase::Won); }
     void lose() { end(Phase::Lost); }
     void reset();
+    void step_client(double delta) { _physics_process(delta); }
 
     // A large message across the screen for `seconds` (negative: until
     // the scene restarts).
@@ -138,6 +139,15 @@ struct UnitDestroyed {
     Vec2 position{};
 };
 
+struct FiredShot {
+    int owner;
+    uint64_t tick;
+    Vec2 at, velocity;
+    double life;
+    int team;
+    bool bright;
+};
+
 // The scene's game events. Put one in each scene that has combat;
 // features emit and listen through find_events(). Listeners disconnect in
 // their _exit_tree.
@@ -145,6 +155,7 @@ class Events : public Node {
 public:
     Events() : Node("Events") { add_to_group("events"); }
 
+    Signal<const FiredShot&> fired;
     Signal<const UnitDestroyed&> unit_destroyed;
 };
 

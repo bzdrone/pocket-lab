@@ -26,7 +26,7 @@ namespace {
 
 constexpr real_t kPi = 3.14159265f;
 
-// Road map for Town Sweep's 5×4 grid of street intersections.
+// Road map for Town Sweep's 5Ã—4 grid of street intersections.
 class TownRoadMap : public NavMap {
 public:
     TownRoadMap() : NavMap("TownRoadMap") {
@@ -386,7 +386,8 @@ void Waves::spawn_unit(const std::string& scene, Vec2 position, real_t heading_d
         return;
     }
     live_players_.push_back(player_id);
-    get_parent()->add_child(std::move(unit));
+    Node* player = get_parent()->add_child(std::move(unit));
+    if (auto* body = as_controlled_vehicle(player->get_node("Body"))) body->unit_scene = scene;
 }
 
 void Waves::start_wave(int index) {
@@ -440,7 +441,7 @@ void Waves::_physics_process(double delta) {
     }
 }
 
-// The road surface and the plaza fountain, for a 720×480 town, using
+// The road surface and the plaza fountain, for a 720Ã—480 town, using
 // Town Sweep's previs palette (asphalt, plaza stone and fountain basin).
 class Streets : public Node2D {
 public:
@@ -478,7 +479,7 @@ protected:
 
 private:
     void draw_fountain(Canvas& canvas) const {
-        // Tiled plaza island around the fountain, matching the 88×72 block grid.
+        // Tiled plaza island around the fountain, matching the 88Ã—72 block grid.
         canvas.fill_rect({396, 204}, {88, 72}, Color{216, 204, 178, 255});
         canvas.stroke_rect({396, 204}, {88, 72}, Color{158, 149, 133, 255});
         for (real_t x = 410; x < 484; x += 14) {
@@ -583,6 +584,17 @@ private:
 class TownTour : public Node {
 public:
     TownTour() : Node("TownTour") {}
+
+    size_t index() const { return current_; }
+    bool enter_replica(size_t index) {
+        if (index >= stops_.size()) return false;
+        auto arena = build_town(index);
+        if (!arena) return false;
+        if (active_) remove_child(active_);
+        current_ = index;
+        enter_town(std::move(arena));
+        return true;
+    }
 
 protected:
     bool _set(std::string_view key, const Value& value) override {
@@ -711,6 +723,7 @@ private:
 class Powerup : public Area2D {
 public:
     Powerup() : Area2D("Powerup") {
+        add_to_group("town_items");
         collision_layer = kLayerPickup;
         collision_mask = kLayerPlayer | opponent_layers(0);
         add_child<CollisionShape2D>(Shape2D::circle(14));
@@ -721,6 +734,7 @@ protected:
         Node* node = get_node("Icon");
         icon_ = node ? node->as_sprite2d() : nullptr;
         body_entered.connect([this](Node2D* body) {
+            if (is_in_group("server_confirmed")) return;
             if (is_queued_for_deletion() || collected_ || !match_playing(get_tree())) return;
             if (!body->is_in_group("players")) return;
             ControlledVehicle* vehicle = as_controlled_vehicle(body);
@@ -980,9 +994,72 @@ TownPlayers* find_crew(SceneTree& tree) {
 
 }  // namespace
 
+size_t town_index(SceneTree& tree) {
+    return static_cast<TownTour*>(tree.get_current_scene())->index();
+}
+
+bool enter_replica_town(SceneTree& tree, size_t index) {
+    return static_cast<TownTour*>(tree.get_current_scene())->enter_replica(index);
+}
+
+void apply_town_commands(SceneTree& tree, PlayerInput local, PlayerInput remote) {
+    if (auto* crew = find_crew(tree)) crew->apply({local, remote});
+}
+
+// A town roster is small, reliable and sent only on change. Static item
+// names are unique within a layout, shared by both copies of the arena.
+void save_town_status(SceneTree& server, StateBuffer& out) {
+    const auto* match = find_match(&server);
+    out.put(static_cast<uint32_t>(town_index(server)));
+    out.put(match->phase);
+    out.put(match->auto_reload);
+    out.put_string(match->banner());
+    out.put(find_score(&server)->score);
+    out.put(find_lives(&server)->lives);
+    auto* arena = server.get_nodes_in_group("vehicle_world").front();
+    out.put(static_cast<Waves*>(arena->get_node("Waves"))->wave);
+    const auto items = server.get_nodes_in_group("town_items");
+    out.put(static_cast<uint32_t>(items.size()));
+    for (const Node* item : items) out.put_string(item->get_name());
+}
+
+bool apply_town_status(SceneTree& client, StateBuffer& in) {
+    uint32_t index = 0;
+    in.get(index);
+    if (town_index(client) != index && !enter_replica_town(client, index)) return false;
+    Match* match = find_match(&client);
+    Match::Phase phase{};
+    in.get(phase);
+    if (phase == Match::Phase::Won) match->win();
+    if (phase == Match::Phase::Lost) match->lose();
+    in.get(match->auto_reload);
+    std::string banner;
+    in.get_string(banner);
+    match->announce(banner, -1);
+    in.get(find_score(&client)->score);
+    in.get(find_lives(&client)->lives);
+    Node* arena = client.get_nodes_in_group("vehicle_world").front();
+    in.get(static_cast<Waves*>(arena->get_node("Waves"))->wave);
+    uint32_t count = 0;
+    in.get(count);
+    std::vector<std::string> remaining(count);
+    for (auto& name : remaining) in.get_string(name);
+    for (Node* item : client.get_nodes_in_group("town_items")) {
+        // The item and score are shared. A selective vehicle restore cannot
+        // undo a speculative collection by a different player.
+        if (std::find(remaining.begin(), remaining.end(), item->get_name()) == remaining.end()) {
+            item->get_parent()->remove_child(item);
+            client.audio().play("res://assets/sfx/item-get.wav", 0.55f);
+        } else {
+            item->add_to_group("server_confirmed");
+        }
+    }
+    return in.ok();
+}
+
 void TownSession::_ready() {
     get_tree()->tick_driver = this;
-    if (predict_) get_tree()->get_root()->add_child<CosmeticLayer>();
+    if (predict_ || replication_) get_tree()->get_root()->add_child<CosmeticLayer>();
 }
 
 void TownSession::_exit_tree() { get_tree()->tick_driver = nullptr; }
@@ -993,12 +1070,12 @@ PlayerInput TownSession::collect_local() {
 }
 
 PlayerInput TownSession::collect_remote() {
-    const TownPlayers* crew = find_crew(*get_tree());
+    const TownPlayers* crew = find_crew(replication_ ? replication_->server() : *get_tree());
     return crew ? crew->collect_remote() : PlayerInput{};
 }
 
 unsigned TownSession::agreed_steps() {
-    if (schedule_ == AgreedStep::Fixed) return pending_.size() > 4 ? 1 : 0;
+    if (schedule_ == AgreedStep::Fixed) return pending_.size() > (replication_ ? replication_->delay() : 4) ? 1 : 0;
     if (schedule_ == AgreedStep::Jitter) {
         constexpr unsigned pattern[] = {0, 0, 3, 1, 0, 2};
         const unsigned steps = pattern[phase_];
@@ -1019,6 +1096,19 @@ void TownSession::restore(SceneTree& tree) {
 }
 
 void TownSession::advance_input_tick(SceneTree& tree) {
+    if (replication_) {
+        if (client_scene_ != tree.get_current_scene()) {
+            client_scene_ = tree.get_current_scene();
+            pending_.clear();
+            local_tick_ = agreed_tick_ = phase_ = 0;
+            if (!replication_->start(tree, wingman_)) {
+                tree.quit();
+                return;
+            }
+        }
+        replication_->advance(tree, *this);
+        return;
+    }
     // Read P1 against what P1 sees, then go back to the agreed world.
     const PlayerInput local = collect_local();
     restore(tree);

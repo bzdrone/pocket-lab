@@ -53,6 +53,15 @@ struct WeaponMount {
 void save_mount(const WeaponMount& mount, StateBuffer& out);
 void load_mount(WeaponMount& mount, StateBuffer& in);
 
+// One player's held controls, independent of the device or AI that chose them.
+struct PlayerInput {
+    real_t turn = 0;
+    real_t drive = 0;
+    bool fire = false;
+};
+
+class Controller;
+
 // Vehicle state and weapon controls exposed to controllers and game rules.
 // The combat kit applies commands and owns movement, damage, and firing.
 class ControlledVehicle : public CharacterBody2D {
@@ -62,6 +71,16 @@ public:
     real_t heading = 0;
     real_t turret_heading = 0;
 
+    // A replica can execute a received order without running tactical AI.
+    Controller* prediction_controller = nullptr;
+    PlayerInput last_input{};
+    std::string unit_scene;
+    // Called after a correction has cleared transient contacts. The local
+    // image includes gameplay fields that don't appear in the update.
+    void save_prediction(StateBuffer& out) const { _save_state(out); }
+    void restore_prediction(StateBuffer& in) { _load_state(in); }
+    virtual void save_update(StateBuffer& out) const = 0;
+    virtual void apply_update(StateBuffer& in) = 0;
     virtual const Node2D* nearest_opponent() const = 0;
     virtual real_t shown(real_t heading) const = 0;
     virtual int get_team() const = 0;
@@ -103,13 +122,6 @@ public:
     virtual bool wants_fire(const ControlledVehicle&) { return false; }
 };
 
-// One player's held controls, independent of the device or AI that chose them.
-struct PlayerInput {
-    real_t turn = 0;
-    real_t drive = 0;
-    bool fire = false;
-};
-
 PlayerInput read_player_input(const SceneTree& tree, const ControlledVehicle& vehicle);
 
 class CommandController : public Controller {
@@ -141,6 +153,9 @@ public:
     bool set_move_destination(const ControlledVehicle& vehicle, Vec2 destination,
                               NavNodeId start_override = kInvalidNavNode);
     void clear_move_order();
+    // A client follows this order until it arrives or receives a replacement.
+    void follow_received_order(const ControlledVehicle& vehicle, bool valid, Vec2 goal);
+    void track_received_target(const Node2D* target) { received_target_ = target; }
     MoveStatus get_move_status() const { return follower_.get_status(); }
     const NavPath& get_active_path() const { return follower_.get_path(); }
     NavNodeId get_goal_node() const { return goal_node_; }
@@ -167,6 +182,9 @@ private:
     enum class TeammateAhead { None, Yield, HeadOnReplan };
     TeammateAhead check_teammate_ahead(const ControlledVehicle& vehicle) const;
 
+    bool has_received_order_ = false;
+    MoveOrder received_order_;
+    const Node2D* received_target_ = nullptr;
     PathFollower follower_;
     NavNodeId goal_node_ = kInvalidNavNode;
     double reconsider_time_ = 0;

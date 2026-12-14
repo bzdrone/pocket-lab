@@ -77,6 +77,7 @@ protected:
     }
 
 private:
+    friend class PhysicsSpace2D;
     void record(Vec2 normal, CollisionObject2D* collider);
 
     bool on_floor_ = false;

@@ -8,6 +8,8 @@
 namespace pocket {
 
 class CollisionObject2D;
+class CharacterBody2D;
+class StateBuffer;
 
 // Every physics object in a SceneTree (Godot keeps this in the physics
 // server's space). Objects register when they enter the tree.
@@ -33,7 +35,17 @@ public:
     // The SceneTree calls this after each physics tick.
     void update_areas();
 
+    // Local step-boundary checkpoint. Nodes own transforms and velocities.
+    // The space owns contact ordering and the history between pairs.
+    void save_state(StateBuffer& out) const;
+    bool load_state(StateBuffer& in);
+
+    // Apply corrections as a batch, then establish overlaps without signals.
+    void correct_body(CharacterBody2D& body, Vec2 position, Vec2 velocity);
+    void finish_corrections() { refresh_areas(false); }
+
 private:
+    void refresh_areas(bool emit);
     std::vector<CollisionObject2D*> objects_;
 };
 

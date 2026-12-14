@@ -84,6 +84,7 @@ add_executable(pocket_lab
     src/game/online_scene.cpp
     src/game/side_scene.cpp
     games/town_sweep/town_sweep.cpp
+    games/town_sweep/town_replication.cpp
     games/time_to_spare/time_to_spare.cpp
     games/wheels_up/flight.cpp
     games/wheels_up/escape.cpp
@@ -271,11 +272,13 @@ target_link_libraries(navigation_tests PRIVATE pocket_navigation)
 add_test(NAME navigation_tests COMMAND navigation_tests)
 add_executable(combat_tests
     tests/combat_tests.cpp
-    games/town_sweep/town_sweep.cpp)
+    games/town_sweep/town_sweep.cpp
+    games/town_sweep/town_replication.cpp)
 target_link_libraries(combat_tests PRIVATE pocket_game_common pocket_vehicle_combat)
 add_dependencies(combat_tests pocket_scenes)
 add_test(NAME combat_tests COMMAND combat_tests)
 add_test(NAME town_sweep_tour COMMAND combat_tests --town-tour "${CMAKE_CURRENT_BINARY_DIR}")
+add_test(NAME town_sweep_replication COMMAND combat_tests --town-replication "${CMAKE_CURRENT_BINARY_DIR}")
 add_test(NAME town_sweep_coop COMMAND combat_tests --town-coop "${CMAKE_CURRENT_BINARY_DIR}")
 add_executable(rally_tests
     tests/rally_tests.cpp

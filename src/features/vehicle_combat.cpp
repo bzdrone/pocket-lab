@@ -187,6 +187,38 @@ public:
     int owner_id = 0;
     std::string owner_name;
 
+    void save_update(StateBuffer& out) const override {
+        out.put(position);
+        out.put(velocity);
+        out.put(heading);
+        out.put(turret_heading);
+        out.put(health);
+        out.put(visible);
+        out.put(mount_.cooldown);
+        const bool boosted = mount_.has_temporary_weapon() || mount_.has_fire_rate_boost();
+        out.put(boosted);
+        if (boosted) save_mount(mount_, out);
+    }
+
+    void apply_update(StateBuffer& in) override {
+        Vec2 at, motion;
+        in.get(at);
+        in.get(motion);
+        get_tree()->physics_space().correct_body(*this, at, motion);
+        in.get(heading);
+        in.get(turret_heading);
+        in.get(health);
+        in.get(visible);
+        set_active(visible);
+        predicted_dead_ = false;
+        mount_.clear_boosts();
+        mount_.clear_temporary_weapon();
+        in.get(mount_.cooldown);
+        bool boosted = false;
+        in.get(boosted);
+        if (boosted) load_mount(mount_, in);
+    }
+
     virtual void take_damage(const Hit& hit) = 0;
     // Whether opponents should aim at it now (not while destroyed).
     virtual bool is_targetable() const { return !predicted_dead_; }
@@ -296,17 +328,19 @@ protected:
         if (!match_playing(get_tree())) return;
         if (predicted_dead_) return;  // dying in a prediction: held until agreed
         if (!tick_body(delta)) return;
-        Drive d = controller_ ? controller_->drive(*this, delta) : Drive{};
+        Controller* controls = prediction_controller ? prediction_controller : controller_;
+        Drive d = controls ? controls->drive(*this, delta) : Drive{};
         steer(d.turn, d.drive, dt);
         mount_.tick(static_cast<double>(dt));
         if (turret_turn_speed <= 0) {
             turret_heading = heading;
-        } else if (controller_) {
-            real_t diff = std::remainder(controller_->aim_heading(*this) - turret_heading, 2 * kPi);
+        } else if (controls) {
+            real_t diff = std::remainder(controls->aim_heading(*this) - turret_heading, 2 * kPi);
             real_t step = turret_turn_speed * dt;
             turret_heading = std::remainder(turret_heading + std::clamp(diff, -step, step), 2 * kPi);
         }
-        if (controller_ && mount_.cooldown <= 0 && controller_->wants_fire(*this)) {
+        last_input = {d.turn, d.drive, controls && controls->wants_fire(*this)};
+        if (mount_.cooldown <= 0 && last_input.fire) {
             const Weapon& w = mount_.get_active_weapon();
             const real_t base_angle = shown(turret_heading);
             const int count = std::max(1, w.projectile_count);
@@ -341,6 +375,9 @@ protected:
                     Hit hit{w.shell_damage, owner_id, team, "shell", w.id};
                     world->add_child<Bullet>(at, dir * w.shell_speed, w.shell_life, std::move(hit), targets,
                                              w.bright_shells);
+                    if (auto* events = find_events(tree)) {
+                        events->fired.emit({owner_id, tick, at, dir * w.shell_speed, w.shell_life, team, w.bright_shells});
+                    }
                 }
                 if (cosmetics && show) {
                     cosmetics->add_shot(at, dir * w.shell_speed, w.shell_life, team, w.bright_shells, ahead);
@@ -605,6 +642,16 @@ public:
         shot_sfx_gain_ = 0.30f;
     }
 
+    void save_update(StateBuffer& out) const override {
+        Vehicle::save_update(out);
+        out.put(safe_time_);
+    }
+    void apply_update(StateBuffer& in) override {
+        Vehicle::apply_update(in);
+        in.get(safe_time_);
+        report_health();
+    }
+
     static constexpr double kRespawnSafe = 1.5;
     static constexpr double kHitSafe = 0.4;
 
@@ -661,6 +708,7 @@ protected:
     void _load_state(StateBuffer& in) override {
         Vehicle::_load_state(in);
         in.get(safe_time_);
+        if (prediction_controller) report_health();
     }
 
     uint8_t tint_alpha() const override {
@@ -1117,6 +1165,14 @@ BotVehicleController::TeammateAhead BotVehicleController::check_teammate_ahead(
     return result;
 }
 
+void BotVehicleController::follow_received_order(const ControlledVehicle& vehicle, bool valid, Vec2 goal) {
+    clear_move_order();
+    penalties_.clear();
+    has_received_order_ = true;
+    received_order_ = {goal, valid, 0};
+    if (valid) set_move_destination(vehicle, goal);
+}
+
 Drive BotVehicleController::drive(const ControlledVehicle& vehicle, double delta) {
     for (TimedEdgePenalty& entry : penalties_) entry.remaining -= delta;
     penalties_.erase(std::remove_if(penalties_.begin(), penalties_.end(),
@@ -1135,6 +1191,8 @@ Drive BotVehicleController::drive(const ControlledVehicle& vehicle, double delta
     }
 
     const MoveStatus status = follower_.get_status();
+    if (has_received_order_ && (!received_order_.valid || status == MoveStatus::Arrived ||
+                                status == MoveStatus::Unreachable)) return {};
     const bool timer_expired = has_reconsider_timer_ && reconsider_time_ <= 0.0;
     if (status == MoveStatus::Idle || status == MoveStatus::Arrived || status == MoveStatus::Blocked ||
         status == MoveStatus::Unreachable || timer_expired) {
@@ -1144,7 +1202,7 @@ Drive BotVehicleController::drive(const ControlledVehicle& vehicle, double delta
             add_edge_penalty(start_override, follower_.get_blocked_to_node(), 600.0f, 3.0);
         }
 
-        const MoveOrder order = choose_move_order(vehicle, status);
+        const MoveOrder order = has_received_order_ ? received_order_ : choose_move_order(vehicle, status);
         if (!order.valid) {
             clear_move_order();
         } else {
@@ -1170,14 +1228,14 @@ Drive BotVehicleController::drive(const ControlledVehicle& vehicle, double delta
 }
 
 real_t BotVehicleController::aim_heading(const ControlledVehicle& vehicle) {
-    const Node2D* target = vehicle.nearest_opponent();
+    const Node2D* target = has_received_order_ ? received_target_ : vehicle.nearest_opponent();
     if (!target) return vehicle.turret_heading;
     const Vec2 to = target->position - vehicle.position;
     return std::atan2(to.y, to.x);
 }
 
 bool BotVehicleController::wants_fire(const ControlledVehicle& vehicle) {
-    const Node2D* target = vehicle.nearest_opponent();
+    const Node2D* target = has_received_order_ ? received_target_ : vehicle.nearest_opponent();
     if (!target) return false;
     const Vec2 to = target->position - vehicle.position;
     const real_t aim = std::atan2(to.y, to.x);

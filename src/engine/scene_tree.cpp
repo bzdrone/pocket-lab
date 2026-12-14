@@ -127,6 +127,33 @@ void SceneTree::step_predicted() {
     ++physics_tick_;
 }
 
+void SceneTree::finish_client_tick() {
+    for (Node* child : root_->child_snapshot()) {
+        if (child != current_scene_) child->propagate_physics_process(physics_delta_, paused);
+    }
+    input_.end_physics_tick();
+    flush_deletes();
+    ++physics_tick_;
+}
+
+void SceneTree::step_prediction_group(const std::vector<Node*>& roots, uint64_t tick, double delta) {
+    if (paused || roots.empty() || !(delta > 0) || !std::isfinite(delta) || has_trace_error()) return;
+    const double fixed = physics_delta_;
+    const uint64_t before = physics_tick_;
+    Trace* trace = sim_trace;
+    sim_trace = nullptr;
+    predicting_ = true;
+    physics_tick_ = tick;
+    physics_delta_ = delta;
+    for (Node* node : roots) node->propagate_physics_process(delta, false);
+    physics_space_.update_areas();
+    physics_delta_ = fixed;
+    physics_tick_ = before;
+    predicting_ = false;
+    sim_trace = trace;
+    flush_deletes();
+}
+
 bool SceneTree::is_cosmetic(const Node* node) const {
     for (; node && cosmetic_root; node = node->get_parent()) {
         if (node == cosmetic_root) return true;
@@ -171,6 +198,7 @@ bool load_node(Node& node, StateBuffer& in, void (*load)(Node&, StateBuffer&)) {
 
 void SceneTree::save_state(StateBuffer& out) const {
     out.put(physics_tick_);
+    physics_space_.save_state(out);
     if (current_scene_) {
         save_node(*current_scene_, out, [](const Node& n, StateBuffer& b) { n._save_state(b); });
     }
@@ -180,6 +208,7 @@ bool SceneTree::load_state(StateBuffer& in) {
     in.rewind();
     uint64_t tick = 0;
     in.get(tick);
+    if (!physics_space_.load_state(in)) return false;
     const bool ok = !current_scene_ ||
                     load_node(*current_scene_, in, [](Node& n, StateBuffer& b) { n._load_state(b); });
     if (ok && in.ok()) physics_tick_ = tick;

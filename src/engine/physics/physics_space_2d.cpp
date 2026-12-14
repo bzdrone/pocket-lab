@@ -3,6 +3,7 @@
 #include <algorithm>
 
 #include "engine/physics/area_2d.h"
+#include "engine/physics/character_body_2d.h"
 #include "engine/physics/collision_shape_2d.h"
 
 namespace pocket {
@@ -84,7 +85,46 @@ bool PhysicsSpace2D::find_overlap(const CollisionObject2D& body, Vec2 motion, Co
     return found;
 }
 
-void PhysicsSpace2D::update_areas() {
+void PhysicsSpace2D::save_state(StateBuffer& out) const {
+    out.put(default_gravity);
+    out.put_vector(objects_);
+    for (auto* o : objects_) {
+        if (o->kind() != CollisionObject2D::Kind::Area) continue;
+        const auto* area = static_cast<const Area2D*>(o);
+        out.put_vector(area->bodies_);
+        out.put_vector(area->areas_);
+    }
+}
+
+bool PhysicsSpace2D::load_state(StateBuffer& in) {
+    Vec2 gravity;
+    std::vector<CollisionObject2D*> order;
+    in.get(gravity);
+    in.get_vector(order);
+    // Equal-depth contacts use registration order. Never revive removed nodes.
+    if (!in.ok() || !std::is_permutation(order.begin(), order.end(), objects_.begin(), objects_.end())) return false;
+    default_gravity = gravity;
+    objects_.swap(order);
+    for (auto* o : objects_) {
+        if (o->kind() != CollisionObject2D::Kind::Area) continue;
+        auto* area = static_cast<Area2D*>(o);
+        in.get_vector(area->bodies_);
+        in.get_vector(area->areas_);
+    }
+    return in.ok();
+}
+
+void PhysicsSpace2D::correct_body(CharacterBody2D& body, Vec2 position, Vec2 velocity) {
+    body.position = position;
+    body.velocity = velocity;
+    body.on_floor_ = body.on_wall_ = body.on_ceiling_ = false;
+    body.floor_normal_ = body.wall_normal_ = {};
+    body.collisions_.clear();
+}
+
+void PhysicsSpace2D::update_areas() { refresh_areas(true); }
+
+void PhysicsSpace2D::refresh_areas(bool emit) {
     struct Event {
         Area2D* area;
         CollisionObject2D* other;
@@ -120,6 +160,7 @@ void PhysicsSpace2D::update_areas() {
         area->areas_ = std::move(areas);
     }
 
+    if (!emit) return;
     // Signals fire after every area is updated, so handlers see a
     // consistent state. Free nodes from handlers with queue_free().
     for (const Event& e : events) {

@@ -7,6 +7,7 @@
 #include "engine/scene_tree.h"
 #include "engine/state_buffer.h"
 #include "features/vehicle_combat.h"
+#include "game/town_replication.h"
 
 namespace pocket {
 
@@ -15,7 +16,8 @@ namespace pocket {
 enum class AgreedStep { Normal, Fixed, Jitter };
 using TownInputs = std::array<PlayerInput, 2>;
 
-// With prediction, each local tick restores the agreed checkpoint, runs any
+// Replication keeps a separate server and predicts from delivered objects.
+// With --predict, each local tick restores the agreed checkpoint, runs any
 // newly agreed ticks, saves a checkpoint and predicts up to the present.
 // P1's queued inputs are known locally; P2's are treated as unknown until
 // agreed, so predicted ticks repeat its last agreed input.
@@ -26,6 +28,12 @@ public:
         add_to_group("town_session");
     }
 
+    TownSession(bool wingman, AgreedStep schedule, ReplicationOptions options)
+        : TownSession(wingman, schedule, true) { enable_replication(options); }
+    void enable_replication(ReplicationOptions options) {
+        replication_ = std::make_unique<TownReplication>(options);
+    }
+    TownReplication* replication() const { return replication_.get(); }
     bool has_wingman() const { return wingman_; }
     void advance_input_tick(SceneTree& tree) final;
 
@@ -46,6 +54,9 @@ protected:
     void _exit_tree() override;
 
 private:
+    friend class TownReplication;
+    std::unique_ptr<TownReplication> replication_;
+    const Node* client_scene_ = nullptr;
     unsigned agreed_steps();
     void restore(SceneTree& tree);
 

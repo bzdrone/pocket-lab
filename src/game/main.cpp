@@ -21,6 +21,7 @@
 //       SDL3 keyboard and gamepad replay; exit the recording with Esc
 //       --record-trace PREFIX or --validate-trace PREFIX uses two trace files
 
+#include <charconv>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -178,6 +179,9 @@ int main(int argc, char** argv) {
     bool wingman = false;
     bool stepping_option = false;
     bool predict = false;
+    bool replicate = false;
+    bool tuned = false, delay_given = false;
+    ReplicationOptions options;
     AgreedStep agreed = AgreedStep::Normal;
     [[maybe_unused]] bool auto_record = true;
     for (int i = 1; i < argc; ++i) {
@@ -188,6 +192,41 @@ int main(int argc, char** argv) {
             frames_given = true;
         } else if (std::strcmp(argv[i], "--wingman") == 0) {
             wingman = true;
+        } else if (std::strcmp(argv[i], "--replicate") == 0 && i + 1 < argc) {
+            replicate = true;
+            const std::string policy = argv[++i];
+            if (policy == "full") options.policy = PredictionPolicy::Full;
+            else if (policy == "p1") options.policy = PredictionPolicy::Local;
+            else if (policy == "distance") options.policy = PredictionPolicy::Distance;
+            else if (policy == "reduced") options.policy = PredictionPolicy::Reduced;
+            else {
+                std::fprintf(stderr, "--replicate expects full, p1, distance or reduced\n");
+                return 2;
+            }
+        } else if (std::strcmp(argv[i], "--rewind-all") == 0) {
+            tuned = options.rewind_all = true;
+        } else if (std::strcmp(argv[i], "--repeat-inputs") == 0) {
+            tuned = true;
+            options.use_intent = false;
+        } else if (i + 1 < argc && (std::strcmp(argv[i], "--send-hz") == 0 ||
+                                    std::strcmp(argv[i], "--budget") == 0 ||
+                                    std::strcmp(argv[i], "--delay") == 0)) {
+            tuned = true;
+            const std::string option = argv[i];
+            const char* arg = argv[++i];
+            unsigned n = 0;
+            const auto parsed = std::from_chars(arg, arg + std::strlen(arg), n);
+            if (parsed.ec != std::errc{} || *parsed.ptr || n == 0 ||
+                (option == "--send-hz" && n > 60) || (option == "--delay" && n > 600)) {
+                std::fprintf(stderr, "invalid value for %s\n", option.c_str());
+                return 2;
+            }
+            if (option == "--send-hz") options.send_hz = n;
+            else if (option == "--budget") options.budget = n;
+            else {
+                options.delay = n;
+                delay_given = true;
+            }
         } else if (std::strcmp(argv[i], "--predict") == 0) {
             predict = true;
         } else if (std::strcmp(argv[i], "--agreed-step") == 0 && i + 1 < argc) {
@@ -221,7 +260,8 @@ int main(int argc, char** argv) {
         } else {
             std::fprintf(stderr,
                          "usage: %s [--scene NAME|PATH] [--headless | --screenshot FILE] [--frames N]"
-                         " [--wingman] [--agreed-step normal|fixed|jitter] [--predict]"
+                         " [--wingman] [--agreed-step normal|fixed|jitter] [--predict | --replicate full|p1|distance|reduced]"
+                         " [--send-hz N] [--budget BYTES] [--delay TICKS] [--rewind-all] [--repeat-inputs]"
                          " [--save-dir DIR] [--no-auto-record] [--record FILE | --replay FILE]"
                          " [--record-trace PREFIX | --validate-trace PREFIX]\n",
                          argv[0]);
@@ -229,7 +269,16 @@ int main(int argc, char** argv) {
         }
     }
 
-    const bool town_experiment = wingman || stepping_option || predict;
+    if ((tuned && !replicate) || (predict && replicate)) {
+        std::fprintf(stderr, "Replication options require --replicate without --predict\n");
+        return 2;
+    }
+    if (replicate && !stepping_option) agreed = AgreedStep::Fixed;
+    if (delay_given && agreed != AgreedStep::Fixed) {
+        std::fprintf(stderr, "--delay requires fixed stepping\n");
+        return 2;
+    }
+    const bool town_experiment = wingman || stepping_option || predict || replicate;
     if (town_experiment && (scene_name != "townsweep" || !recording_file.empty() || !replay_file.empty())) {
         std::fprintf(stderr, "Town session options require --scene townsweep without SDL recording or playback\n");
         return 2;
@@ -270,7 +319,9 @@ int main(int argc, char** argv) {
     std::unique_ptr<OnlineAccount> account;
     SceneTree tree;
     if (!headless && !replay_experiment && !town_experiment) tree.saves = &saves;
-    if (town_experiment) tree.get_root()->add_child<TownSession>(wingman, agreed, predict);
+    TownSession* experiment = nullptr;
+    if (replicate) experiment = tree.get_root()->add_child<TownSession>(wingman, agreed, options);
+    else if (town_experiment) tree.get_root()->add_child<TownSession>(wingman, agreed, predict);
     tree.registry = &registry;
     tree.res_root = exe_dir(argv[0]);
     tree.get_root()->add_child<DebugToggles>();
@@ -290,7 +341,21 @@ int main(int argc, char** argv) {
         return 2;
     }
 
-    if (headless) return run_headless(tree, frames, fire);
+    if (headless) {
+        const int result = run_headless(tree, frames, fire);
+        if (experiment) {
+            const auto& s = experiment->replication()->stats();
+            std::printf("replication: packets=%llu bytes=%llu peak=%zu deferred=%llu creates=%llu removes=%llu "
+                        "rewinds=%llu steps=%llu half=%llu orders=%llu checkpoint=%zu pack_us=%.1f restore_us=%.1f predict_us=%.1f worst_rollback_us=%.1f worst_us=%.1f\n",
+                        static_cast<unsigned long long>(s.packets), static_cast<unsigned long long>(s.bytes),
+                        s.peak_packet, static_cast<unsigned long long>(s.deferred),
+                        static_cast<unsigned long long>(s.creates), static_cast<unsigned long long>(s.removes),
+                        static_cast<unsigned long long>(s.rewinds), static_cast<unsigned long long>(s.steps),
+                        static_cast<unsigned long long>(s.half_steps), static_cast<unsigned long long>(s.orders),
+                        s.checkpoint_bytes, s.save_us, s.restore_us, s.predict_us, s.worst_rollback_us, s.worst_us);
+        }
+        return result;
+    }
 #if POCKET_WITH_SDL3
     if (replay_experiment) {
         const bool recording = !recording_file.empty();

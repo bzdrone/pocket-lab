@@ -30,19 +30,14 @@ public:
 protected:
     // monitoring.
     bool _set(std::string_view key, const Value& value) override;
-    // Overlaps are state: an area entered during a predicted tick must be
-    // entered again after the rollback.
+    // PhysicsSpace2D checkpoints the overlap lists in registration order.
     void _save_state(StateBuffer& out) const override {
         CollisionObject2D::_save_state(out);
         out.put(monitoring);
-        out.put_vector(bodies_);
-        out.put_vector(areas_);
     }
     void _load_state(StateBuffer& in) override {
         CollisionObject2D::_load_state(in);
         in.get(monitoring);
-        in.get_vector(bodies_);
-        in.get_vector(areas_);
     }
 
 private:

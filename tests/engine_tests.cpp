@@ -1038,7 +1038,64 @@ void test_music_channel() {
 
 }  // namespace
 
+static void test_group_rollback() {
+    SceneTree tree;
+    auto& space = tree.physics_space();
+    struct Mover : CharacterBody2D {
+        Mover() : CharacterBody2D("Mover") {}
+        void _physics_process(double) override { move_and_slide(); }
+    };
+    write_file("group.scene", "[node name=\"Group\" type=\"Node\"]\n");
+    NodeRegistry registry;
+    register_engine_types(registry);
+    tree.registry = &registry;
+    tree.res_root = ".";
+    SceneError error;
+    CHECK(tree.change_scene_now("res://group.scene", &error));
+    std::remove("group.scene");
+    Node* group = tree.get_current_scene();
+    if (!group) return;
+    auto* a = group->add_child<Mover>();
+    auto* b = group->add_child<Mover>();
+    auto* area = group->add_child<Area2D>();
+    for (auto* body : {a, b}) body->add_child<CollisionShape2D>(Shape2D::circle(1));
+    area->add_child<CollisionShape2D>(Shape2D::circle(1));
+    int enters = 0;
+    area->body_entered.connect([&](Node2D*) { ++enters; });
+    b->position = {6, 0};
+    b->velocity = {60, 0};
+    space.correct_body(*a, {}, {60, 0});
+    space.finish_corrections();
+    CHECK(enters == 0 && area->get_overlapping_bodies().size() == 1);
+    StateBuffer checkpoint;
+    tree.save_state(checkpoint);
+    const double dt = tree.get_physics_delta();
+    tree.step_prediction_group({a}, 12, 2 * dt);
+    CHECK(near(a->position.x, 2) && near(tree.get_physics_delta(), dt));
+    tree.step_prediction_group({a}, 14, 4 * dt);
+    CHECK(near(a->position.x, 4) && a->is_on_wall());
+    CHECK(near(b->position.x, 6) && near(b->velocity.x, 60));
+    CHECK(area->get_overlapping_bodies().empty());
+    space.default_gravity = {};
+    CHECK(tree.load_state(checkpoint));
+    CHECK(near(space.default_gravity.y, 980) && tree.get_physics_tick() == 0);
+    CHECK(area->get_overlapping_bodies().size() == 1 && enters == 0);
+    CHECK(a->position == Vec2{} && !a->is_on_wall() && a->get_slide_collisions().empty());
+    tree.step_prediction_group({a}, 12, 2 * dt);
+    tree.step_prediction_group({a}, 14, 4 * dt);
+    CHECK(near(a->position.x, 4) && a->is_on_wall() && enters == 0);
+    CHECK(!a->get_slide_collisions().empty() && a->get_slide_collisions().front().collider == b);
+    CHECK(tree.load_state(checkpoint));
+    tree.step_prediction_group({b}, 1, dt);
+    CHECK(near(b->position.x, 7) && enters == 0 && !a->is_on_wall());
+    space.correct_body(*a, {-3, 0}, {120, 0});
+    space.finish_corrections();
+    tree.step_prediction_group({a}, 2, dt);
+    CHECK(enters == 1);
+}
+
 int main() {
+    test_group_rollback();
     test_lifecycle_order();
     test_get_node_paths();
     test_groups();

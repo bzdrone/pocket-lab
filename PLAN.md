@@ -749,10 +749,11 @@ and file layout. Open bugs and design choices identified during review:
      recorded inputs. Simulation-only and alternate comparison policies
      are separate future uses, not flags on each trace call.
 3. **Slice 3 — Backtracking walkthrough (verified):**
-   - Hold the SDL3 input recording fixed and regenerate only the reference
-     trace when probes change. Reference and candidate must use the same
-     instrumentation. A first mismatch shows where the difference was
-     observed, not where it began.
+   - Keep the input recording separate from the traces. When tracing a
+     difference upstream, add equivalent observations to both runs. Replay
+     the same recording on the base build with the new calls to generate a
+     reference trace for that pass, then validate the run under investigation
+     against it. The first mismatch locates the earliest observed difference.
    - In windowed Town Sweep, upstream probes narrowed a planted scene
      difference from tick 142 to tick 114. The local trace matched for
      the full run, and reverting the scene change restored simulation
@@ -976,21 +977,159 @@ store platform events, normalized inputs per physics tick, or both?
      removed itself on the tick after its body was destroyed). The trace
      check only covers sampled state: omitting the enemy bots' RNG or the
      banner timer from the checkpoint went undetected.
-3. **Slice 3 — Selective rollback and lower prediction sim rate:**
-   - Keep agreed ticks full-fidelity; during speculative ticks only, compare:
-     - Full prediction (checkpoint, step, and restore everything);
-     - **Skip distant objects** outside a radius of the local player (omit from
-       checkpoint and skip stepping during prediction, saving both snapshot
-       bytes and prediction CPU);
-     - **Lower sim rate** for distant or secondary objects during prediction
-       (for example, half rate `2 * dt` every second predicted tick, saving
-       prediction CPU while still checkpointing modified objects);
-     - Optionally predicting only Player 1 vs. both player tanks.
-   - Measure checkpoint byte sizes and worst-case rollback frame times across
-     stretched horizons, and verify via `sim_trace` that untouched or coupled
-     objects are never polluted on agreed ticks.
+3. **Slice 3 — Replication, selective rollback and prediction rates (implemented):**
+   See the [Town Sweep guide](games/town_sweep/README.md#selective-replication-and-prediction)
+   for the command line, defaults, measurements and limitations.
+
+   - **Two worlds:** Run the agreed server world and P1's client world in
+     one process, each with its own physics space. The client predicts from
+     received state and local history. Omitted updates must stay invisible
+     to client simulation, collision queries and drawing.
+   - **Independent choices:** The server selects updates to send within its
+     byte budget. The client selects objects to predict and their simulation
+     rates independently. A rarely updated object can still be predicted
+     every tick.
+   - **Rollback selection:** Start by rewinding only predicted objects
+     updated by the latest packet. Omitted objects keep their predictions
+     and advance at their assigned rates. For comparison, rewind every
+     predicted object to its own last received state. Keep only the latest
+     received state and tick per object, separate from its current prediction.
+     Defer historical object checkpoints. Retain the inputs needed to replay
+     from the stored tick. Compare with identical deliveries and step rates.
+     Check what happens when a correction changes an earlier interaction
+     with an object that received no update.
+   - **Replication:** Replicate a logical gameplay object even when a tree
+     of nodes implements it. Give the object one identity and lifetime across
+     the two worlds. Its component nodes can contribute state without needing
+     separate replication identities. The server tells the client when to
+     create a counterpart, which object an update applies to and when to
+     remove it. Skipping an update leaves the counterpart alive. Packet
+     offsets locate data within a snapshot and can change between sends.
+   - **Lifetimes:** The server assigns IDs, favouring small numbers. Guarantee
+     delivery of creation and destruction and charge both to the byte budget.
+     Leave packet loss and retransmission outside this slice. If IDs are
+     reused, stale updates must never reach a replacement object.
+   - **Lifetime check:** Two instances of one buggy scene share a packet.
+     Under a 16-byte budget the survivor stays at its prior pose while a
+     destruction and a replacement creation get through. IDs increase from
+     one and are never recycled within a session.
+   - Use the four prediction policies to improve the shared physics layer.
+     Let an unstepped body remain a collision obstacle without losing its
+     velocity. Let selected bodies advance with a different timestep. Keep
+     the agreed clock fixed. Town Sweep chooses priorities and update rates.
+   - **Scheduling experiment:** Predict the half-rate group first using
+     two ticks per step. Then hold it still while advancing the full-rate
+     group. Each group can collide with the other. Revisit interleaving if
+     contact timing matters. Classify distance from received positions.
+   - **Body state:** Allow a simple implementation with position and velocity
+     on nodes for now. Keep the physics API usable if physics later owns its
+     own state and copies completed step results back to nodes.
+   - **Physics rollback:** Give `PhysicsSpace2D` explicit save and restore
+     operations at step boundaries. Restore the same future behaviour,
+     including contact order and overlap history, without emitting events
+     during restore. Coordinate with the existing node checkpoint so each
+     piece of state has one owner. Keep internal physics data out of the
+     virtual packet's per-object budget.
+   - **Game corrections:** Provide physics calls to apply body updates
+     between steps. Let physics maintain its dependent state when the game
+     changes a pose or velocity. A correction supplies new information.
+     Restoring a checkpoint recovers the old information exactly.
+   - **Design reference:** Erin Catto's Box2D v3.2.0
+     [world snapshots](https://github.com/erincatto/box2d/blob/v3.2.0/src/snapshot.c),
+     [body setters](https://github.com/erincatto/box2d/blob/v3.2.0/src/body.c#L730)
+     and [rollback tests](https://github.com/erincatto/box2d/blob/v3.2.0/test/test_snapshot.c).
+     Keep our own C++ implementation and selective stepping policies.
+   - **Attribution:** Credit design inspiration in the
+     [README](README.md#engine-design-references). If we copy or adapt Box2D
+     code or tests, identify the upstream file and revision beside the
+     adapted code, describe our changes, and include the upstream
+     [MIT license and copyright notice](https://github.com/erincatto/box2d/blob/v3.2.0/LICENSE)
+     with the source and distributions that contain it.
+   - **First physics design:** The space saves gravity, registration
+     order and overlap history. Nodes save motion, flags and slide contacts.
+     A correction clears stale slide contacts and a batch ends with silent
+     overlap refresh. Group steps generate normal overlap events at step
+     boundaries. Reduced-rate bodies can miss crossings between steps.
+     The two-world client leaves shared item collection to the server.
+   - **Checks:** Restore and replay motion into a held wall, verify contact
+     identity, change the held body back to moving, correct silently inside
+     an area and check a later re-entry. Compare agreed simulation samples
+     for all four policies and both rollback selections.
+   - Use selective resimulation to prototype how a server could prioritize
+     world updates for one client under a bandwidth budget. Approximate each
+     update's send size by summing the saved sizes of the selected objects.
+     Keep the experiment in one process and all agreed ticks full-fidelity.
+   - Limit simulated delivery as well as prediction. A virtual packet lists
+     the offsets of selected state updates in one agreed snapshot. Charge
+     the budget for the saved bytes those offsets reference. The client
+     retains its last received state for omitted objects. An offset is
+     meaningful only within its source snapshot.
+   - Compare four prediction policies on the same inputs:
+     - **Full:** predict all replicated vehicles at full rate.
+     - **P1 only:** predict the local tank and leave P2 and enemies unstepped.
+     - **Distance:** predict both players and nearby enemies.
+     - **Reduced rate:** predict both players and nearby enemies at full rate
+       and distant enemies at half rate. Halving simulation frequency alone
+       saves no send bytes.
+   - **Transmission priority:** Make send frequency and byte budget
+     configurable. Use distance from P1 and time since the last transmission.
+     Accumulate priority for objects that miss updates to prevent starvation.
+   - **Serialization:** Distinguish creation, update and rollback. Creation
+     identifies what to instantiate and can carry or be followed by the
+     first ordinary update. Updates aim to minimize transmitted bytes.
+     Rollback prioritizes fast local save and restore with sufficient state
+     to resume simulation. Checkpoint size also affects cache efficiency.
+     Use separate calls for writing and applying updates and for saving
+     and restoring local checkpoints. Share helpers where the fields and
+     encoding follow the same rules. Each format can evolve independently.
+   - **Player updates:** Use the same `Player` and vehicle behaviour for
+     human and AI participants. Include the latest controls in player
+     updates. Town Sweep's wingman is an AI-controlled teammate. For AI
+     players on either team, also serialize the current movement goal and
+     the selected target's replication ID when present. Keep the update
+     format independent of the prediction policy.
+   - **Prediction:** Replay known local inputs. For a remote human, repeat
+     the last received inputs without inferring intent. Keep repeating
+     inputs available as a baseline for AI players too.
+   - **AI prediction:** Use existing navigation and steering to follow the
+     last received movement goal. Replan a blocked route to the same goal
+     and stop moving on arrival. Track the selected target while available.
+     The server alone chooses new goals and targets. Compare with repeating
+     the last inputs using the same updates.
+   - **Initial choices to evaluate:** Hold turret aim and withhold fire
+     while a target is unavailable. Match authored players by slot, send
+     a scene path for a spawned unit, and send pose, motion, headings,
+     health, visibility, cooldown, active boosts and player protection.
+     Rebuild steering from intent. Reliable lifecycle changes, town status
+     and confirmed shots can borrow future credit. Very small budgets can
+     starve ordinary updates when reliable traffic consumes all credit.
+   - In the narrow-road test a held teammate briefly blocks P1. The
+     client catches up after correction and agreed samples stay identical.
+     Defer quantitative prediction-quality comparisons until we can account
+     for how often P2 changes course during the unknown input window.
+   - **Evidence and limits:** The command-tape test compares agreed
+     `sim_trace` samples to a run without prediction. All four policies
+     and both rewind selections matched for 1,500 agreed ticks. This checks
+     the sampled state. It cannot establish how accurate the predictions
+     look. Headless runs report peak checkpoint bytes and worst observed
+     rollback time per local tick for comparing longer delays.
+   - **Backtracking:** Follow the [replay walkthrough](#local-replay-and-trace-validation).
+     Trace calls should observe existing values without changing inputs,
+     timing calls or simulation state. A changed trace layout requires a
+     new reference trace. If the recording can no longer drive the required
+     reproduction, capture a new reproduction and treat it as a new base.
+   - **Open:** Should the original trace also serve as a regression check?
+     How would we verify the original observations after adding trace calls?
+     Co-op tests currently keep both players' per-tick commands in memory
+     for one test invocation.
 
 ### Questions and learnings for a possible article
+
+Slice 3 is sufficient for the multiplayer article. Show how to vary what
+the server sends, what the client predicts, and what it rewinds independently.
+Use Town Sweep to illustrate how to compare those choices on the same inputs.
+Keep conclusions about visible differences specific to the game and the
+conditions tested. The article can leave the choice of policy open.
 
 - Which hidden-state bugs broke `save_state` / `load_state` first (`Area2D`
   overlap sets, `BotController` `PathFollower` / RNG / penalties, `WeaponMount`
@@ -1151,11 +1290,10 @@ margin by hand before adding more traffic or routes.
 2. **Local replay and trace validation:** keep the Slice 3 walkthrough
    as a reference. See the [replay feature backlog](#replay-feature-backlog)
    for the proposed Wheels Up playtest workflow.
-3. **Co-op Town Sweep rollback and selective prediction:** implement Slices 1–3
-   in [Co-op Town Sweep rollback and selective prediction](#co-op-town-sweep-rollback-and-selective-prediction)
-   (2-player co-op Town Sweep, external AI Player 2, `save_state`/`load_state`
-   checked by `sim_trace`, side-effect gating, and distant-skip / half-rate
-   prediction).
+3. **Co-op Town Sweep rollback and selective prediction:** Slices 1–3
+   are ready for writing. Further playtests of narrow-road corrections,
+   P2 jitter and reduced-rate contacts are optional follow-ups.
+   See [Co-op Town Sweep rollback and selective prediction](#co-op-town-sweep-rollback-and-selective-prediction).
 3. Handheld build: the `handheld-arm64` preset builds the SDL2 platform
    in WSL (Ubuntu 24.04) and `scripts/package_port.sh` packages it; not
    yet run on the device. On the RG34XXSP: the first line of

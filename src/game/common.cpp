@@ -239,6 +239,7 @@ void Block::_draw(Canvas& canvas) {
 }
 
 Pickup::Pickup() : Area2D("Pickup") {
+    add_to_group("town_items");
     collision_layer = kLayerPickup;
     collision_mask = kLayerPlayer;
     add_child<CollisionShape2D>(Shape2D::circle(10));
@@ -253,6 +254,7 @@ bool Pickup::_set(std::string_view key, const Value& value) {
 void Pickup::_ready() {
     body_entered.connect([this](Node2D* body) {
         SceneTree* tree = get_tree();
+        if (is_in_group("server_confirmed")) return;
         if (!body->is_in_group("players") || is_queued_for_deletion() || collected_ || !match_playing(tree)) return;
         add_score(tree, value_);
         if (tree->allows(Feedback::Responsive)) tree->audio().play("res://assets/sfx/item-get.wav", 0.55f);

@@ -80,6 +80,11 @@ public:
     // may only change state on nodes that already exist; adding, removing
     // or freeing a node outside cosmetic_root is reported as a violation.
     void step_predicted();
+    // Client presentation and input edges without stepping an authoritative scene.
+    void finish_client_tick();
+    // Advance disjoint subtrees at a specified prediction tick. Other bodies
+    // remain registered and collidable. The caller owns the local timeline.
+    void step_prediction_group(const std::vector<Node*>& roots, uint64_t tick, double delta);
     bool is_predicting() const { return predicting_; }
     // Writes the current scene's rollback state and the tick number.
     void save_state(StateBuffer& out) const;

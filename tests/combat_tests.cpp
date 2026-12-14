@@ -1323,18 +1323,19 @@ struct CoopRun {
     Node* crew = nullptr;
 
     CoopRun(const char* resources, AgreedStep mode, bool predict, std::vector<TownInputs>& tape, bool record,
-            bool wrong_guesses = false) {
+            bool wrong_guesses = false, const ReplicationOptions* options = nullptr) {
         tree.registry = &registry;
         tree.res_root = resources;
         tree.sim_trace = &trace;
         session = tree.get_root()->add_child<InputTape>(mode, predict, tape, record, wrong_guesses);
         SceneError error;
+        if (options) session->enable_replication(*options);
         CHECK(tree.change_scene_now("res://scenes/townsweep.scene", &error));
         const auto crews = tree.get_nodes_in_group("town_crew");
         CHECK(crews.size() == 1 && tree.get_nodes_in_group("players").size() == 2);
         if (crews.size() == 1) crew = crews.front();
         // Playback never asks the wingman.
-        if (crew && !record) crew->remove_child(crew->get_node("WingmanInput"));
+        if (crew && !record && !options) crew->remove_child(crew->get_node("WingmanInput"));
     }
 
     ControlledVehicle* tank(const char* player) const {
@@ -1464,6 +1465,156 @@ void test_rollback_undoes_wrong_guesses(const char* resources) {
     }
 }
 
+void test_replication(const char* resources) {
+    constexpr unsigned ticks = 1500;
+    std::vector<TownInputs> tape;
+    CoopRun base(resources, AgreedStep::Normal, false, tape, true);
+    base.session->script = long_run_script;
+    for (unsigned i = 0; i < ticks; ++i) base.advance();
+    CHECK(tape.size() == ticks && !base.trace.bytes.empty());
+
+    // Live P2 chooses its own goal. Repeat the same server decisions with
+    // both predictors, including the first junction before enemies spawn.
+    std::vector<TownInputs> with_order, repeated;
+    ReplicationOptions ai;
+    ai.send_hz = 5;
+    CoopRun follow(resources, AgreedStep::Fixed, true, with_order, true, false, &ai);
+    ai.use_intent = false;
+    CoopRun repeat(resources, AgreedStep::Fixed, true, repeated, true, false, &ai);
+    bool changed_path = false;
+    for (int i = 0; i < 140; ++i) {
+        follow.advance();
+        repeat.advance();
+        if (follow.tank("Wingman")->position != repeat.tank("Wingman")->position) changed_path = true;
+    }
+    CHECK(changed_path && follow.trace.bytes == repeat.trace.bytes);
+    CHECK(follow.session->replication()->stats().orders > 0 && repeat.session->replication()->stats().orders == 0);
+    CHECK(follow.session->replication()->stats().bytes == repeat.session->replication()->stats().bytes);
+
+    // P1 shows a predicted shot once. The held P2 only fires on delivery.
+    std::vector<TownInputs> firing(12);
+    firing[0][0].fire = firing[0][1].fire = true;
+    ReplicationOptions effects;
+    effects.policy = PredictionPolicy::Local;
+    CoopRun fx(resources, AgreedStep::Fixed, true, firing, false, false, &effects);
+    for (int i = 0; i < 12; ++i) fx.advance();
+    auto* layer = static_cast<CosmeticLayer*>(fx.tree.cosmetic_root);
+    CHECK(layer && layer->presented_shots == 1 && layer->late_shots == 1);
+
+    // A new layout replaces all old counterparts. Restart begins a fresh
+    // session, including the delayed input queue and the server.
+    auto& tour = fx.session->replication()->server();
+    find_score(&tour)->score = 123;
+    find_match(&tour)->win();
+    for (int i = 0; i < 135; ++i) fx.advance();
+    CHECK(town_index(tour) == 1 && town_index(fx.tree) == 1);
+    CHECK(find_score(&fx.tree)->score == 123 && fx.tree.get_nodes_in_group("players").size() == 2);
+    fx.tree.reload_current_scene();
+    fx.advance();
+    fx.advance();
+    CHECK(town_index(fx.tree) == 0 && town_index(fx.session->replication()->server()) == 0);
+    CHECK(fx.session->get_agreed_tick() == 0 && fx.session->replication()->stats().creates == 2);
+    fx.check_rollback();
+
+    // Two instances of one scene. A tiny budget defers the survivor
+    // even when destruction and a fresh creation must both get through.
+    ReplicationOptions tiny;
+    tiny.budget = 16;
+    tiny.send_hz = 60;
+    tiny.policy = PredictionPolicy::Local;
+    CoopRun life(resources, AgreedStep::Normal, true, tape, false, false, &tiny);
+    life.advance();
+    auto& authority = life.session->replication()->server();
+    Node* arena = authority.get_nodes_in_group("vehicle_world").front();
+    auto spawn = [&](Vec2 at) {
+        const char* path = "res://scenes/units/buggy.scene";
+        SceneError error;
+        auto unit = authority.instantiate(path, &error);
+        CHECK(unit && unit->set("position", Value::of(at)));
+        Node* player = arena->add_child(std::move(unit));
+        as_controlled_vehicle(player->get_node("Body"))->unit_scene = path;
+        return player;
+    };
+    Node* first = spawn({120, 80});
+    spawn({300, 80});
+    life.advance();
+    auto vehicles = life.tree.get_nodes_in_group("vehicles");
+    CHECK(vehicles.size() == 4);
+    if (vehicles.size() != 4) return;
+    // Packet order can differ from the server's creation order.
+    auto* left = as_controlled_vehicle(vehicles[2]);
+    auto* right = as_controlled_vehicle(vehicles[3]);
+    if (left->position.x > right->position.x) std::swap(left, right);
+    const int retired = left->get_owner_id();
+    const auto* survivor = right;
+    const Vec2 held_position = survivor->position;
+    arena->remove_child(first);
+    spawn({520, 80});
+    life.advance();
+    vehicles = life.tree.get_nodes_in_group("vehicles");
+    CHECK(vehicles.size() == 4 && vehicles[2] == survivor && survivor->position == held_position);
+    CHECK(as_controlled_vehicle(vehicles.back())->get_owner_id() != retired);
+    CHECK(life.session->replication()->stats().creates == 5 && life.session->replication()->stats().removes == 1);
+    life.check_rollback();
+
+    // At one send per second a held teammate must stay at its received
+    // position even though the authoritative tank moves in between packets.
+    ReplicationOptions held;
+    held.policy = PredictionPolicy::Local;
+    held.send_hz = 1;
+    CoopRun check(resources, AgreedStep::Fixed, true, tape, false, false, &held);
+    check.advance();
+    auto& server = check.session->replication()->server();
+    auto* remote = as_controlled_vehicle(server.get_nodes_in_group("wingman").front());
+    auto* copy = check.tank("Wingman");
+    CHECK(remote && copy && remote != copy && &server.physics_space() != &check.tree.physics_space());
+    const Vec2 initial = copy->position;
+    for (int i = 1; i < 63; ++i) check.advance();
+    CHECK(copy->position == initial && remote->position != initial);
+    check.advance();
+    CHECK(copy->position == remote->position && copy->position != initial);
+
+    for (const auto policy : {PredictionPolicy::Full, PredictionPolicy::Local,
+                              PredictionPolicy::Distance, PredictionPolicy::Reduced}) {
+        uint64_t bytes = 0;
+        uint64_t rewinds = 0;
+        for (const bool all : {false, true}) {
+            ReplicationOptions opts;
+            opts.policy = policy;
+            opts.budget = 160;
+            opts.rewind_all = all;
+            opts.delay = 16;
+            CoopRun co(resources, AgreedStep::Fixed, true, tape, false, false, &opts);
+            for (unsigned i = 0; i < ticks + opts.delay; ++i) co.advance();
+            const auto& stats = co.session->replication()->stats();
+            CHECK(co.session->get_agreed_tick() == ticks);
+            CHECK(co.trace.bytes == base.trace.bytes);
+            CHECK(!co.tree.is_quitting());
+            CHECK(stats.creates >= 4 && stats.removes >= 1 && stats.deferred > 0);
+            CHECK(stats.checkpoint_bytes > 0 && stats.orders > 0);
+            CHECK((stats.half_steps > 0) == (policy == PredictionPolicy::Reduced));
+            CHECK(stats.bytes <= opts.budget * stats.packets + stats.peak_packet);
+            if (all) {
+                CHECK(stats.bytes == bytes);
+                if (policy == PredictionPolicy::Full) CHECK(stats.rewinds > rewinds);
+            }
+            bytes = stats.bytes;
+            rewinds = stats.rewinds;
+            co.check_rollback();
+            std::printf("policy %d all %d: bytes %llu checkpoint %zu steps %llu rewinds %llu worst %.1f us\n",
+                        static_cast<int>(policy), all, static_cast<unsigned long long>(bytes), stats.checkpoint_bytes,
+                        static_cast<unsigned long long>(stats.steps), static_cast<unsigned long long>(rewinds), stats.worst_us);
+        }
+    }
+    ReplicationOptions jitter;
+    jitter.use_intent = false;
+    CoopRun co(resources, AgreedStep::Jitter, true, tape, false, false, &jitter);
+    for (unsigned i = 0; i < ticks; ++i) co.advance();
+    CHECK(co.trace.bytes == base.trace.bytes);
+    CHECK(co.session->replication()->stats().orders == 0);
+    co.check_rollback();
+}
+
 // Friendly collision: P2 waits across the bottom road and pulls away just
 // before P1 reaches it. Agreed, they never touch. Predicted with P2's last
 // agreed input (still waiting), P1 runs into it and is corrected when
@@ -1497,6 +1648,18 @@ void test_friendly_collision_correction(const char* resources) {
     CHECK(corrected > 0);
     co.check_rollback();
     CHECK(co.trace.bytes == baseline);
+    ReplicationOptions held;
+    held.policy = PredictionPolicy::Local;
+    held.send_hz = 60;
+    CoopRun road(resources, AgreedStep::Fixed, true, tape, false, false, &held);
+    bool blocked = false;
+    for (int frame = 0; frame < ticks + 4; ++frame) {
+        road.advance();
+        if (frame < ticks && agreed_x[frame] - road.tank("You")->position.x > 1.0f) blocked = true;
+    }
+    CHECK(blocked && road.trace.bytes == baseline);
+    CHECK(std::fabs(agreed_x.back() - road.tank("You")->position.x) < 0.01f);
+    road.check_rollback();
     std::printf("friendly collision: P1 shown blocked on %d predicted frames\n", corrected);
 }
 
@@ -1635,6 +1798,10 @@ void test_town_tour(const char* resources) {
 }  // namespace
 
 int main(int argc, char** argv) {
+    if (argc == 3 && std::string_view(argv[1]) == "--town-replication") {
+        test_replication(argv[2]);
+        return g_failures == 0 ? 0 : 1;
+    }
     if (argc == 3 && std::string_view(argv[1]) == "--town-coop") {
         test_coop_commands(argv[2]);
         test_live_stall(argv[2]);

@@ -38,6 +38,16 @@ domain: the family of games the platform serves. The
 feature model; other files in `docs/` analyse single areas such as
 weapons and vehicles.
 
+## Engine design references
+
+Pocket Lab implements its own C++ engine. [Godot](https://godotengine.org/)
+inspires the scene tree, node lifecycle and signals. Erin Catto’s
+[Box2D v3.2.0](https://github.com/erincatto/box2d/tree/v3.2.0) is the
+design reference for [physics rollback](PLAN.md#co-op-town-sweep-rollback-and-selective-prediction).
+We study how it restores a world, keeps collision data consistent when a
+game moves a body, and tests that simulation resumes correctly. Building
+Pocket Lab requires neither engine.
+
 ## Build and run
 
 Needs CMake (3.25 or later), Ninja and a C++20 compiler.
@@ -410,6 +420,9 @@ events have arrived.
   your last life ends the tour. R, Enter or a tap starts over. Left/right
   turn the tank, up/down drive it, and Space, Z or J fire. Holding a
   pointer steers and fires. See the [Town Sweep README](games/town_sweep/README.md).
+  For the in-process server and client experiment, try
+  `--scene townsweep --wingman --replicate reduced` and see
+  [selective replication and prediction](games/town_sweep/README.md#selective-replication-and-prediction).
 - **`time_to_spare`**: top-down rally across eight timed stages on tarmac,
   gravel, mud and ice. Bank the seconds left after each stage and spend them
   on tyres or an engine upgrade between stages. Clear Stage 8 to see the

@@ -23,6 +23,14 @@ public:
         ok_ = true;
     }
     size_t size() const { return bytes_.size(); }
+    // Copy one selected record out of a snapshot before the sender reuses it.
+    bool copy_record(size_t offset, size_t length, StateBuffer& record) const {
+        if (offset > size() || length > size() - offset || &record == this) return false;
+        record.bytes_.assign(bytes_.data() + offset, bytes_.data() + offset + length);
+        record.rewind();
+        return true;
+    }
+    bool same_bytes(const StateBuffer& other) const { return bytes_ == other.bytes_; }
     bool ok() const { return ok_; }
 
     template <class T>

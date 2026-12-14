@@ -81,10 +81,82 @@ runs. Without any of these options the usual solo tour is unchanged.
 For the command-level playback, timing and rollback regressions, run
 `ctest --preset windows-debug -R town_sweep_coop` (or use `native-debug`).
 
+## Selective replication and prediction
+
+Run two worlds in one process. The server steps the complete game at 60 Hz
+on queued commands. P1 sees a separate client with its own collision space.
+Use the same map and controls as the local co-op experiment.
+
+~~~sh
+pocket_lab --scene townsweep --wingman --replicate reduced --delay 16 --budget 160
+pocket_lab --scene townsweep --wingman --replicate full --rewind-all --repeat-inputs
+pocket_lab --headless --scene townsweep --wingman --replicate p1 --send-hz 10 --frames 1500 --fire
+~~~
+
+| Policy | Vehicles the client advances |
+|---|---|
+| `full` | Both players and every enemy at 60 Hz |
+| `p1` | P1 alone |
+| `distance` | Both players and enemies within 240 units of P1 |
+| `reduced` | Both players and nearby enemies at 60 Hz, distant enemies at 30 Hz |
+
+Distance uses each vehicle's latest received position. Held vehicles retain
+their velocity and stay collidable at that position. The half-rate group
+runs first with twice the timestep. Each group sees the other standing
+still. A half-rate step waits for two complete ticks. A fast crossing can fall
+between overlap checks. There is no render interpolation.
+
+### What crosses between worlds
+
+Each logical player has one session ID, even when a controller, vehicle and
+other children implement it. IDs start at one and increase across towns.
+The client matches the initial crew by role and builds enemies from their
+scene paths. A creation includes its first update. The server sends the
+town, score, lives, wave, match status and item roster when they change.
+Collection waits for confirmation. Shots are cosmetic on the client.
+Confirmed shots fill gaps when the shooter was held or a prediction missed
+a shot. A wrong guess can leave a cosmetic shell visible until it expires.
+
+The server sends an initial snapshot, then selects records at
+`--send-hz` (1 to 60, default 20). Each send adds `--budget`
+bytes of credit (default 512). Packet entries locate records in the current
+snapshot. Only selected records reach the receiver. Counts cover the saved
+payload, excluding packet framing and local physics state. Creation,
+destruction, status and shots take priority and can borrow future credit.
+A budget below that sustained cost can stall ordinary updates. Remaining
+credit goes to updates ranked by distance and time since delivery. Priority
+accumulates while omitted and credit carries over for a deferred record.
+
+### What the client replays
+
+`--replicate` defaults to fixed stepping with four ticks of delay.
+`--delay` accepts 1 to 600 ticks in fixed mode. The normal and jitter
+schedules above also work. Use one prediction mode per run.
+
+The client keeps each vehicle's latest received tick and local checkpoint.
+Only updated predicted vehicles rewind by default. `--rewind-all` replays
+all predicted vehicles from their own latest states on correction. P1
+replays known inputs. AI drivers follow the last delivered goal and track
+the delivered target. Without a target they hold aim and withhold fire.
+`--repeat-inputs` repeats the received controls using the same update format.
+
+Headless runs print sent bytes, largest packet, deferred records, creation
+and removal counts, vehicle rewinds and steps, half-rate steps, orders
+and peak local vehicle checkpoint bytes. Timing totals cover packing,
+receipt and restore, and prediction in microseconds. `worst_rollback_us`
+is the maximum combined receive, restore and prediction time in one local
+tick. `worst_us` includes server work too. Neither includes rendering.
+
+Run `ctest --preset windows-debug -R town_sweep_replication` or use
+`native-debug` for the same command-tape comparisons with sanitizers.
+These compare agreed simulation samples. They do not measure the accuracy
+of a prediction or simulate packet loss.
+
 ## Files
 
 | File | Role |
 |---|---|
+| `town_replication.cpp` | Virtual packets, object lifetimes, corrections and prediction groups |
 | `town_sweep.cpp` | Tour progression, map composition, road graph, tactical bots, waves and powerups |
 | `scenes/townsweep.scene` | Ordered towns and time between them |
 | `scenes/towns/old_town.scene` | Original arena and the shared grid, kit nodes, pickups, player tank and HUD |
