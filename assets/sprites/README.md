@@ -95,10 +95,9 @@ changes, then update this file.
 ## Wheels Up aircraft
 
 - **Source** — [video-toolkit](https://github.com/bzdrone/video-toolkit),
-  code-rendered still set `stills/2026-12-12-wheels-up-sprites`, format
-  `car48`. The generator was an uncommitted working copy based on
-  `c54d942d3205da8c11f816bcc4de7391a33f2506`. The PNG hashes below
-  identify the exact renders.
+  code-rendered in `car48` format using a working tree based on
+  `c54d942d3205da8c11f816bcc4de7391a33f2506`. The exact generator is not
+  included in that public revision. The PNG hashes below identify the renders.
 - **License** — [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
   by bzdrone, generated from MIT code. Credit bzdrone, link the source
   and license, and indicate changes.
@@ -119,9 +118,9 @@ changes, then update this file.
 ## Wheels Up ground sprites
 
 - **Source** — [video-toolkit](https://github.com/bzdrone/video-toolkit),
-  code-rendered still set `stills/2026-12-12-wheels-up-sprites`, page
-  `vehicles`, format `car40`. The generator was an uncommitted working
-  copy based on `c54d942d3205da8c11f816bcc4de7391a33f2506`.
+  code-rendered in `car40` format using a working tree based on
+  `c54d942d3205da8c11f816bcc4de7391a33f2506`. The exact generator is not
+  included in that public revision.
   SHA-256 of `vehicles-car40.png`
   `47ac829647cf16ff681744a795e493f80d8173e64c45a850592a37a44a6d73e5`.
 - **License** — [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)

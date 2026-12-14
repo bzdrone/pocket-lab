@@ -12,7 +12,11 @@ The sprite sheets in assets\sprites, the music in assets\music and the sound
 effects in assets\sfx are by bzdrone, licensed under Creative Commons
 Attribution 4.0 International (CC BY 4.0):
 https://creativecommons.org/licenses/by/4.0/
-They are copied unchanged from their sources.
+Source toolkit: https://github.com/bzdrone/video-toolkit
+The Wheels Up jet and ground sheets (wheels-up-jet-48.png and
+wheels-up-ground-40.png) select frames or rows from larger source sheets
+without resizing. See the asset READMEs for source and change details:
+https://github.com/bzdrone/pocket-lab/tree/main/assets
 
 Third-party software
 --------------------

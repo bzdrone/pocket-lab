@@ -118,8 +118,9 @@ same entries and timestamps. The packager is
 The [Windows release workflow](.github/workflows/windows-release.yml) does the
 same on a GitHub Windows runner with MSYS2 UCRT64, after the tests pass.
 Pushing a tag `v*` publishes the zip and its `.sha256` as a GitHub release;
-running the workflow by hand keeps them as a 14-day workflow artifact. A
-release is visible to whoever can see the repository, which must stay private.
+running the workflow by hand keeps them as a 14-day workflow artifact.
+Pocket Lab is public, so a tagged release is public too. Pushing only the
+`main` branch does not publish a release.
 
 ### Workflow helper
 

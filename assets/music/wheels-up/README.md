@@ -1,11 +1,10 @@
 # Wheels Up music
 
 Unmodified mono WAVs, 44.1 kHz signed 16-bit PCM. Synthesized in code by
-bzdrone with no external recordings. Source is the [video-toolkit](https://github.com/bzdrone/video-toolkit)
-working tree based on `c54d942d3205da8c11f816bcc4de7391a33f2506`.
-The pack source was uncommitted at export. Rebuild with
-`npm run sfx -- wheels-up-music` from `sounds/2026-12-13-wheels-up-music`
-using the toolkit root as the working directory. The hashes identify the imported WAVs.
+bzdrone with no external recordings, using [video-toolkit](https://github.com/bzdrone/video-toolkit)
+based on commit `c54d942d3205da8c11f816bcc4de7391a33f2506`. The exact
+pack generator is not included in that public revision. The hashes below
+identify the WAVs distributed with Pocket Lab.
 
 Licensed [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 Credit bzdrone, link the toolkit and license, and indicate changes.
