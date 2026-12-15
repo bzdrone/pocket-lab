@@ -8,7 +8,8 @@ handheld sign-in prepared on Windows and moved with `scripts/pl copy-login`
 score outbox and local/online results status (ON5, ON6), tested against the
 backend running locally and, for a finish, end to end against its
 development deployment (2026-12-12). Online
-board browsing and a separate handheld token are still proposed. See the
+board browsing, a separate handheld token, and [server browser](SERVER-BROWSER.md)
+integration are still proposed. See the
 [PLE domain analysis](PLE-DOMAIN.md) for framing and terms,
 [leaderboards](LEADERBOARDS.md) for local run records, and
 [design principles](DESIGN-PRINCIPLES.md) for reviewing boundaries.
@@ -48,7 +49,7 @@ concerns, each changing for different reasons:
 | **Town Sweep** | Same as Time to Spare, later. | One account shared by every game (ON2). |
 | **Handheld (RG34XXSP, Knulli)** | No browser, no keyboard, slow CPU, often no network; no HTTPS transport in the build yet. | Sign in on Windows and move the credential (ON8); offline as a normal state (ON3, ON5). |
 | **Windows build** | Has a network and a keyboard; HTTPS through libcurl. | Where sign-in happens first. |
-| **Future multiplayer games** | Find servers and join them; schedule a match. | Online uses stay separate from the account (concern 4). |
+| **Future multiplayer games** | Find servers and join them; schedule a match. | Online uses stay separate from the account (concern 4); see [server browser](SERVER-BROWSER.md). |
 
 ## Required behaviour
 
