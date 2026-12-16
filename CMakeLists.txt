@@ -38,8 +38,10 @@ add_library(pocket_engine STATIC
     src/engine/online/credential.cpp
     src/engine/online/game_services.cpp
     src/engine/online/json.cpp
+    src/engine/online/local_ip.cpp
     src/engine/online/online_account.cpp
     src/engine/online/score_reporter.cpp
+    src/engine/online/server_session.cpp
     src/engine/online/sha256.cpp
     src/engine/physics/character_body_2d.cpp
     src/engine/physics/collision_object_2d.cpp
@@ -78,10 +80,17 @@ target_link_libraries(pocket_navigation PUBLIC pocket_engine)
 add_library(pocket_vehicle_combat STATIC src/features/vehicle_combat.cpp)
 target_link_libraries(pocket_vehicle_combat PUBLIC pocket_navigation PRIVATE pocket_game_common)
 
+add_library(pocket_platform_net STATIC src/platform/net/local_ip_system.cpp)
+target_link_libraries(pocket_platform_net PUBLIC pocket_engine)
+if(WIN32)
+    target_link_libraries(pocket_platform_net PRIVATE ws2_32)
+endif()
+
 add_executable(pocket_lab
     src/game/main.cpp
     src/game/input_scene.cpp
     src/game/online_scene.cpp
+    src/game/servers_scene.cpp
     src/game/side_scene.cpp
     games/town_sweep/town_sweep.cpp
     games/town_sweep/town_replication.cpp
@@ -90,7 +99,7 @@ add_executable(pocket_lab
     games/wheels_up/escape.cpp
     games/wheels_up/pursuit.cpp)
 target_include_directories(pocket_lab PRIVATE ${CMAKE_SOURCE_DIR})
-target_link_libraries(pocket_lab PRIVATE pocket_game_common pocket_navigation pocket_vehicle_combat pocket_leaderboard)
+target_link_libraries(pocket_lab PRIVATE pocket_game_common pocket_navigation pocket_vehicle_combat pocket_leaderboard pocket_platform_net)
 
 # Scenes and assets go next to the executable, as they will in a packaged
 # build; "res://" paths refer to that folder.
@@ -300,6 +309,7 @@ add_test(NAME leaderboard_tests COMMAND leaderboard_tests "${CMAKE_CURRENT_BINAR
 add_executable(menu_tests
     tests/menu_tests.cpp
     src/game/online_scene.cpp
+    src/game/servers_scene.cpp
     games/wheels_up/flight.cpp games/wheels_up/escape.cpp games/wheels_up/pursuit.cpp
     src/game/input_scene.cpp
     src/game/side_scene.cpp)
@@ -328,4 +338,5 @@ add_test(NAME headless_input COMMAND pocket_lab --headless --scene input --frame
 add_test(NAME headless_time_to_spare COMMAND pocket_lab --headless --scene time_to_spare --frames 10)
 add_test(NAME headless_wheels_up_flight COMMAND pocket_lab --headless --scene wheels_up_flight --frames 10)
 add_test(NAME headless_wheels_up COMMAND pocket_lab --headless --scene wheels_up --frames 10)
+add_test(NAME headless_servers COMMAND pocket_lab --headless --scene servers --frames 10)
 add_test(NAME headless_menu COMMAND pocket_lab --headless --scene menu --frames 10)

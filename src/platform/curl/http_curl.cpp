@@ -9,7 +9,7 @@ namespace pocket {
 namespace {
 
 // Replies from the game services backend are small; anything larger is refused.
-constexpr size_t kMaxBody = 64 * 1024;
+constexpr size_t kMaxBody = 128 * 1024;
 
 size_t append_body(char* data, size_t size, size_t count, void* user) {
     std::string* body = static_cast<std::string*>(user);
@@ -45,6 +45,7 @@ HttpResponse CurlTransport::send(const HttpRequest& request) {
     char error[CURL_ERROR_SIZE] = {};
     curl_easy_setopt(curl, CURLOPT_URL, request.url.c_str());
     curl_easy_setopt(curl, CURLOPT_PROTOCOLS_STR, "https,http");  // http only reaches the local test server
+    curl_easy_setopt(curl, CURLOPT_IPRESOLVE, CURL_IPRESOLVE_V4);
     curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 0L);
     curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);  // called off the main thread
     curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 10L);

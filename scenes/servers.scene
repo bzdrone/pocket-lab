@@ -1,0 +1,7 @@
+; Server browser and hosting lobby (docs/SERVER-BROWSER.md).
+[scene format=1]
+
+[node name="Servers" type="ServersScreen"]
+service = "pocketlab.1"
+default_port = 6869
+default_max_players = 4

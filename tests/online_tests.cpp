@@ -12,8 +12,10 @@
 #include "engine/online/credential.h"
 #include "engine/online/game_services.h"
 #include "engine/online/json.h"
+#include "engine/online/local_ip.h"
 #include "engine/online/online_account.h"
 #include "engine/online/score_reporter.h"
+#include "engine/online/server_session.h"
 #include "engine/online/sha256.h"
 #include "engine/save_data.h"
 
@@ -427,40 +429,190 @@ void test_offline_result_retries_on_its_own_account() {
     CHECK(!saves.files.empty() && saves.files.begin()->second.find("\"pending\":[]") != std::string::npos);
 }
 
-void test_prepare_handheld() {
+void test_handheld_reads_copied_credential() {
     const std::string dir = temp_dir("handheld");
     const std::string path = dir + "/online-credential";
     const std::string handheld = dir + "/handheld/online-credential";
 
-    // Signed out: nothing to prepare.
     FakeTransport transport;
-    OnlineAccount out(&transport, path);
-    out.load();
-    CHECK(std::filesystem::path(out.get_handheld_path()) == std::filesystem::path(handheld));
-    out.prepare_handheld();
-    CHECK(!std::filesystem::exists(handheld));
-
-    // Signed in: the copy is the same sign-in, written without a request.
     CHECK(write_credential(path, Credential{kService, "p_abc", "Pilot 4821", kRefresh}));
     OnlineAccount account(&transport, path);
     account.load();
-    account.prepare_handheld();
-    CHECK(account.get_status_message() == "handheld copy ready: run pl copy-login");
-    Credential copy;
-    CHECK(read_credential(handheld, &copy));
-    CHECK(copy.service_url == kService && copy.player_id == "p_abc" &&
-          copy.display_name == "Pilot 4821" && copy.refresh_token == kRefresh);
+
+    std::error_code ec;
+    std::filesystem::create_directories(std::filesystem::path(handheld).parent_path(), ec);
+    CHECK(std::filesystem::copy_file(path, handheld, std::filesystem::copy_options::overwrite_existing, ec));
     CHECK(transport.requests.empty());
 
-    // The handheld reads the moved copy as signed in.
+    // The handheld reads the copied credential as signed in.
     OnlineAccount device(nullptr, handheld);
     device.load();
     CHECK(device.is_signed_in() && device.get_display_name() == "Pilot 4821");
 
-    // Signing out also removes a copy that was never moved.
+    // Signing out on this device removes its own credential without touching the handheld copy.
     account.sign_out();
     CHECK(!std::filesystem::exists(path));
-    CHECK(!std::filesystem::exists(handheld));
+    CHECK(std::filesystem::exists(handheld));
+}
+
+void test_local_ip_target_and_server_client() {
+    CHECK(target_host_for_local_ip("https://api.example.net") == "api.example.net");
+    CHECK(target_host_for_local_ip("https://api.example.net:8443/v1") == "api.example.net");
+    CHECK(target_host_for_local_ip("http://127.0.0.1:8080") == "192.0.2.1");
+    CHECK(target_host_for_local_ip("http://localhost:8080") == "192.0.2.1");
+    CHECK(target_host_for_local_ip("") == "192.0.2.1");
+    CHECK(url_encode("a b+c") == "a%20b%2Bc");
+
+    FakeTransport net;
+    GameServicesClient client(net, kService);
+
+    // 1. Register server.
+    net.replies.push_back(HttpResponse{200,
+        R"({"server_id":"s_1","service":"pocketlab.1","reach":"lan","lan_address":"192.168.1.10","port":6869,"expires_at":"2026-12-15T17:01:30Z","refresh_after":30})",
+        ""});
+    ServerRegistration reg;
+    ServerRegistrationRequest req;
+    req.service = "pocketlab.1";
+    req.address = "192.168.1.10";
+    req.port = 6869;
+    req.display_name = "Alice Room";
+    req.players = 1;
+    req.max_players = 4;
+    req.region = "na-west";
+    ServiceResult res = client.register_server("tok1", req, &reg);
+    CHECK(res.ok && reg.server_id == "s_1" && reg.reach == "lan" && reg.port == 6869 && reg.refresh_after == 30);
+    CHECK(net.requests.back().method == "POST" && net.requests.back().url == "https://service.test/v1/servers");
+
+    // 2. Set and clear WAN port.
+    net.replies.push_back(HttpResponse{200,
+        R"({"server_id":"s_1","service":"pocketlab.1","reach":"lan+wan","lan_address":"192.168.1.10","port":6869,"wan_address":"203.0.113.5","wan_port":7000,"expires_at":"2026-12-15T17:01:30Z","refresh_after":30})",
+        ""});
+    res = client.set_server_wan_port("tok1", "s_1", 7000, &reg);
+    CHECK(res.ok && reg.reach == "lan+wan" && reg.wan_port == 7000);
+    CHECK(net.requests.back().method == "PUT" && net.requests.back().url == "https://service.test/v1/servers/s_1/wan-port");
+
+    net.replies.push_back(HttpResponse{200,
+        R"({"server_id":"s_1","service":"pocketlab.1","reach":"lan","lan_address":"192.168.1.10","port":6869,"expires_at":"2026-12-15T17:01:30Z","refresh_after":30})",
+        ""});
+    res = client.clear_server_wan_port("tok1", "s_1", &reg);
+    CHECK(res.ok && reg.reach == "lan" && reg.wan_port == 0);
+    CHECK(net.requests.back().method == "DELETE" && net.requests.back().url == "https://service.test/v1/servers/s_1/wan-port");
+
+    // 3. Search servers.
+    net.replies.push_back(HttpResponse{200,
+        R"({"service":"pocketlab.1","servers":[{"server_id":"s_1","display_name":"Alice Room","address":"192.168.1.10","port":6869,"reach":"lan","players":1,"max_players":4,"region":"na-west"}]})",
+        ""});
+    std::vector<ServerListing> listings;
+    res = client.search_servers("tok1", ServerSearchQuery{"pocketlab.1", "na-west", true, "alice room"}, &listings);
+    CHECK(res.ok && listings.size() == 1 && listings[0].server_id == "s_1" && listings[0].reach == "lan");
+    CHECK(net.requests.back().url ==
+          "https://service.test/v1/servers?service=pocketlab.1&region=na-west&has_space=true&q=alice%20room");
+
+    // 4. Delete server (204 No Content with empty body).
+    net.replies.push_back(HttpResponse{204, "", ""});
+    res = client.delete_server("tok1", "s_1");
+    CHECK(res.ok && res.status == 204);
+    CHECK(net.requests.back().method == "DELETE" && net.requests.back().url == "https://service.test/v1/servers/s_1");
+}
+
+void test_server_session_lifecycle_and_errors() {
+    const std::string dir = temp_dir("server_session");
+    const std::string cred_path = dir + "/online-credential";
+
+    // Signed out is completely silent.
+    {
+        FakeTransport net;
+        FixedLocalIpProvider ip("192.168.1.10");
+        OnlineAccount account(&net, cred_path);
+        account.load();
+        ServerSession session(account, &ip);
+        session.refresh_servers();
+        session.start_hosting(4);
+        session.pump(5.0);
+        CHECK(!session.can_use() && session.get_mode() == ServerSession::Mode::Idle);
+        CHECK(net.requests.empty());
+    }
+
+    CHECK(write_credential(cred_path, Credential{kService, "p_abc", "Pilot 4821", kRefresh}));
+    FakeTransport net;
+    FixedLocalIpProvider ip("192.168.1.10");
+    OnlineAccount account(&net, cred_path);
+    account.load();
+    ServerSession session(account, &ip);
+    session.set_default_service("pocketlab.1");
+    session.set_default_port(6869);
+
+    // Host startup: session refresh + POST /v1/servers.
+    net.replies.push_back(HttpResponse{200, R"({"access_token":"tok1","expires_in":900})", ""});
+    net.replies.push_back(HttpResponse{200,
+        R"({"server_id":"s_1","service":"pocketlab.1","reach":"lan","lan_address":"192.168.1.10","port":6869,"expires_at":"2026-12-15T17:01:30Z","refresh_after":30})",
+        ""});
+    session.start_hosting(4);
+    session.pump(0);
+    account.wait();
+    session.pump(0);
+    CHECK(session.get_mode() == ServerSession::Mode::Hosting && session.is_registered());
+    CHECK(session.get_registration().server_id == "s_1" && session.get_registration().reach == "lan");
+    CHECK(net.requests.size() == 2);
+
+    // Toggle WAN port -> PUT /v1/servers/s_1/wan-port.
+    net.replies.push_back(HttpResponse{200,
+        R"({"server_id":"s_1","service":"pocketlab.1","reach":"lan+wan","lan_address":"192.168.1.10","port":6869,"wan_address":"203.0.113.5","wan_port":6869,"expires_at":"2026-12-15T17:01:30Z","refresh_after":30})",
+        ""});
+    session.toggle_hosted_wan_port();
+    session.pump(0);
+    account.wait();
+    session.pump(0);
+    CHECK(session.get_registration().reach == "lan+wan" && session.get_registration().wan_port == 6869);
+
+    // Heartbeat after 30s omits wan_port and preserves lan+wan; tests 401 refresh + retry once.
+    net.replies.push_back(HttpResponse{401, "", ""});
+    net.replies.push_back(HttpResponse{200, R"({"access_token":"tok2","expires_in":900})", ""});
+    net.replies.push_back(HttpResponse{200,
+        R"({"server_id":"s_1","service":"pocketlab.1","reach":"lan+wan","lan_address":"192.168.1.10","port":6869,"wan_address":"203.0.113.5","wan_port":6869,"expires_at":"2026-12-15T17:02:00Z","refresh_after":30})",
+        ""});
+    session.pump(30.0);
+    account.wait();
+    session.pump(0);
+    CHECK(net.requests.size() == 6);
+    CHECK(net.requests.back().body.find("wan_port") == std::string::npos);
+
+    // Stop hosting -> DELETE /v1/servers/s_1 and refresh browse list.
+    net.replies.push_back(HttpResponse{204, "", ""});
+    net.replies.push_back(HttpResponse{200,
+        R"({"service":"pocketlab.1","servers":[{"server_id":"s_2","display_name":"Remote Room","address":"198.51.100.5","port":6869,"reach":"wan","players":2,"max_players":4,"region":"na-east"}]})",
+        ""});
+    session.stop_hosting();
+    session.pump(0);
+    account.wait();
+    session.pump(0);  // handles delete, starts search
+    account.wait();
+    session.pump(0);  // handles search
+    CHECK(session.get_mode() == ServerSession::Mode::Idle && !session.is_registered());
+    CHECK(session.get_listings().size() == 1 && session.get_listings()[0].server_id == "s_2");
+
+    // Join and leave server.
+    CHECK(session.join_server(0));
+    CHECK(session.get_mode() == ServerSession::Mode::Joined && session.get_joined().address == "198.51.100.5");
+    net.replies.push_back(HttpResponse{200, R"({"service":"pocketlab.1","servers":[]})", ""});
+    session.leave_server();
+    session.pump(0);
+    account.wait();
+    session.pump(0);
+    CHECK(session.get_mode() == ServerSession::Mode::Idle && session.get_listings().empty());
+
+    // Permanent rejection (409 server_limit) stops retrying and leaves clear message.
+    net.replies.push_back(HttpResponse{409, R"({"error":{"code":"server_limit","message":"limit reached"}})", ""});
+    session.start_hosting(4);
+    session.pump(0);
+    account.wait();
+    session.pump(0);
+    CHECK(session.get_mode() == ServerSession::Mode::Idle && session.get_status_message() == "server_limit");
+
+    // Sign out clears session state.
+    account.sign_out();
+    session.pump(0);
+    CHECK(!session.can_use() && session.get_listings().empty());
 }
 
 }  // namespace
@@ -475,9 +627,11 @@ int main(int argc, char** argv) {
     test_signed_out_is_silent();
     test_sign_in_round_trip();
     test_failures_are_messages();
-    test_prepare_handheld();
+    test_handheld_reads_copied_credential();
     test_report_and_refresh();
     test_offline_result_retries_on_its_own_account();
+    test_local_ip_target_and_server_client();
+    test_server_session_lifecycle_and_errors();
     if (g_failures == 0) std::printf("online_tests: all passed\n");
     return g_failures == 0 ? 0 : 1;
 }

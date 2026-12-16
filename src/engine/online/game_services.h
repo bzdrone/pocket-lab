@@ -1,9 +1,11 @@
 #pragma once
 
+#include <array>
 #include <atomic>
 #include <cstdint>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "engine/online/http.h"
 #include "engine/online/json.h"
@@ -51,6 +53,54 @@ struct OnlineBest {
     int rank = 0;  // 0 if the best is outside the public top 100
 };
 
+inline constexpr std::array<std::string_view, 10> kServerRegions = {
+    "", "na-west", "na-east", "sa", "eu", "me", "af", "as-east", "as-south", "oc",
+};
+
+struct ServerRegistrationRequest {
+    std::string service;
+    std::string address;
+    int port = 0;
+    int wan_port = 0;  // 0 = omitted (preserve existing on heartbeat)
+    std::string display_name;
+    int players = 0;
+    int max_players = 0;
+    std::string region;
+};
+
+struct ServerRegistration {
+    std::string server_id;
+    std::string service;
+    std::string reach;  // "lan", "wan", or "lan+wan"
+    std::string lan_address;
+    int port = 0;
+    std::string wan_address;
+    int wan_port = 0;
+    std::string expires_at;
+    int refresh_after = 30;
+};
+
+struct ServerSearchQuery {
+    std::string service;
+    std::string region;
+    bool has_space = false;
+    std::string query;
+};
+
+struct ServerListing {
+    std::string server_id;
+    std::string display_name;
+    std::string address;
+    int port = 0;
+    std::string reach;  // "lan" or "wan"
+    int players = 0;
+    int max_players = 0;
+    std::string region;
+};
+
+// Percent-encodes a query parameter value or path segment.
+std::string url_encode(std::string_view text);
+
 // Shared by the outbox file and the request; do not serialize credentials.
 std::string encode_ranked_run(const RankedRun& run);
 bool decode_ranked_run(const JsonValue& value, RankedRun& run);
@@ -77,9 +127,18 @@ public:
     ServiceResult create_session(const std::string& refresh_token, std::string* access_token);
     ServiceResult get_me(const std::string& access_token, Profile* out);
     ServiceResult post_result(const std::string& access_token, const RankedRun& run, OnlineBest* out);
+    ServiceResult register_server(const std::string& access_token, const ServerRegistrationRequest& req,
+                                  ServerRegistration* out);
+    ServiceResult set_server_wan_port(const std::string& access_token, const std::string& server_id,
+                                      int port, ServerRegistration* out);
+    ServiceResult clear_server_wan_port(const std::string& access_token, const std::string& server_id,
+                                        ServerRegistration* out);
+    ServiceResult delete_server(const std::string& access_token, const std::string& server_id);
+    ServiceResult search_servers(const std::string& access_token, const ServerSearchQuery& query,
+                                 std::vector<ServerListing>* out);
 
 private:
-    ServiceResult call(const char* method, const char* path, const std::string& body,
+    ServiceResult call(const char* method, const std::string& path, const std::string& body,
                        const std::string& access_token, int expected_status, JsonValue* reply);
 
     HttpTransport& transport_;

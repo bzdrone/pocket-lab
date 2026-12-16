@@ -17,6 +17,7 @@ class NodeRegistry;
 class SaveData;
 class StateBuffer;
 class ScoreReporter;
+class ServerSession;
 class Trace;
 struct SceneError;
 
@@ -162,6 +163,10 @@ public:
     SaveData* saves = nullptr;
     // Games enqueue qualifying online results here, never on the account itself.
     ScoreReporter* score_reports = nullptr;
+    // Server browser and hosting session, when online services are enabled.
+    ServerSession* server_session = nullptr;
+    // Optional --service-url CLI override for testing against a local backend.
+    std::string service_url_override;
 
     // "res://x" -> res_root + "/x"; other paths are returned as they are.
     std::string resolve_path(std::string_view path) const;

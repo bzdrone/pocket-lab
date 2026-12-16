@@ -5,6 +5,7 @@
 #include <optional>
 #include <string>
 #include <thread>
+#include <vector>
 
 #include "engine/online/credential.h"
 #include "engine/online/game_services.h"
@@ -28,6 +29,14 @@ struct OnlineIdentity {
 struct ResultPostReply {
     ServiceResult result;
     OnlineBest best;
+};
+
+struct ServerOpReply {
+    enum class Kind { Search, Register, SetWanPort, ClearWanPort, Delete };
+    Kind kind = Kind::Search;
+    ServiceResult result;
+    ServerRegistration registration;
+    std::vector<ServerListing> listings;
 };
 
 class OnlineAccount {
@@ -66,37 +75,47 @@ public:
     // Exchanges the saved refresh token for an access token and re-reads
     // the display name. Ignored unless signed in with a transport.
     void check_sign_in();
-    // Forgets the saved credential on this device, and any handheld copy
-    // not yet moved. The guest still exists on the service; without the
-    // file it cannot be recovered.
+    // Forgets the saved credential on this device. The guest still exists
+    // on the service; without the file it cannot be recovered.
     void sign_out();
-
-    // Writes a copy of the saved sign-in to get_handheld_path(), for
-    // `scripts/pl copy-login` to move to the handheld and then delete
-    // (docs/ONLINE.md, "Handheld sign-in"). For now the copy holds the
-    // same refresh token (option A). No requests; ignored unless signed in.
-    void prepare_handheld();
-    // handheld/online-credential beside the saved sign-in.
-    const std::string& get_handheld_path() const { return handheld_path_; }
 
     // The result reporter is the sole caller; at most one post is in flight.
     // Refuses if the active account is not the one that finished the run.
     bool start_result_post(const OnlineIdentity& owner, const RankedRun& run);
     std::optional<ResultPostReply> take_result_post_reply();
 
+    // Server browser operations share the same worker thread so HttpTransport
+    // stays single-threaded and tokens stay inside OnlineAccount.
+    bool is_server_op_in_flight() const;
+    bool start_server_search(const OnlineIdentity& owner, const ServerSearchQuery& query);
+    bool start_server_register(const OnlineIdentity& owner, const ServerRegistrationRequest& req);
+    bool start_server_set_wan_port(const OnlineIdentity& owner, const std::string& server_id, int port);
+    bool start_server_clear_wan_port(const OnlineIdentity& owner, const std::string& server_id);
+    bool start_server_delete(const OnlineIdentity& owner, const std::string& server_id);
+    std::optional<ServerOpReply> take_server_op_reply();
+
     // Waits for any request in progress (tests).
     void wait();
 
 private:
+    struct PendingServerOp {
+        ServerOpReply::Kind kind = ServerOpReply::Kind::Search;
+        ServerSearchQuery search;
+        ServerRegistrationRequest reg;
+        std::string server_id;
+        int wan_port = 0;
+    };
+
     void start(void (OnlineAccount::*job)(std::string), std::string arg);
+    bool start_server_op(const OnlineIdentity& owner, PendingServerOp op);
     void run_sign_in(std::string service_url);
     void run_check(std::string unused);
     void run_result_post(Credential credential, std::string access_token, RankedRun run);
+    void run_server_op(Credential credential, std::string access_token, PendingServerOp op);
     void finish(State state, const std::string& message);
 
     HttpTransport* transport_;
     std::string credential_path_;
-    std::string handheld_path_;
 
     mutable std::mutex mutex_;
     State state_ = State::SignedOut;
@@ -105,6 +124,8 @@ private:
     std::string status_;
     bool posting_result_ = false;
     std::optional<ResultPostReply> result_post_reply_;
+    bool server_op_in_flight_ = false;
+    std::optional<ServerOpReply> server_op_reply_;
 
     std::thread worker_;
     std::atomic<bool> cancel_{false};

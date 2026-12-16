@@ -1,10 +1,15 @@
 // Menu navigation, page and utility actions, and BackNavigator tests.
 
 #include <cstdio>
+#include <filesystem>
 #include <fstream>
 #include <string>
 
 #include "engine/node2d.h"
+#include "engine/online/credential.h"
+#include "engine/online/local_ip.h"
+#include "engine/online/online_account.h"
+#include "engine/online/server_session.h"
 #include "engine/physics/character_body_2d.h"
 #include "engine/scene_file.h"
 #include "engine/scene_tree.h"
@@ -34,6 +39,7 @@ NodeRegistry make_registry() {
     register_input_types(registry);
     register_menu_types(registry);
     register_online_types(registry);
+    register_servers_types(registry);
     register_wheels_up_types(registry);
     register_wheels_up_escape_types(registry);
     register_wheels_up_pursuit_types(registry);
@@ -152,7 +158,7 @@ void test_replay_library() {
     CHECK(tree.get_current_scene()->get_name() == "Online");
     tap(tree, "fire");
     CHECK(tree.get_current_scene()->get_name() == "Online");
-    for (int i = 0; i < 3; ++i) tap(tree, "move_down");
+    for (int i = 0; i < 2; ++i) tap(tree, "move_down");
     tap(tree, "fire");
     CHECK(tree.get_current_scene()->get_name() == "Menu" && !tree.online && !tree.saves);
 }
@@ -431,6 +437,58 @@ void test_side_yard_pause_menu() {
     }
 }
 
+void test_menu_servers_button_requires_sign_in() {
+    const NodeRegistry reg = make_registry();
+    const std::filesystem::path dir = std::filesystem::temp_directory_path() / "pocket_menu_servers_test";
+    std::error_code ec;
+    std::filesystem::remove_all(dir, ec);
+    std::filesystem::create_directories(dir, ec);
+    const std::string cred_path = (dir / "online-credential").string();
+
+    // 1. Signed out: neither the "servers" shortcut nor clicking kServers leaves the menu.
+    {
+        OnlineAccount account(nullptr, cred_path);
+        account.load();
+        SceneTree tree;
+        tree.registry = &reg;
+        tree.res_root = ".";
+        tree.online = &account;
+        add_back_navigator(tree.get_root(), true);
+        SceneError err;
+        CHECK(tree.change_scene_now("res://scenes/menu.scene", &err));
+        tap(tree, "servers");
+        CHECK(tree.get_current_scene()->get_name() == "Menu");
+        click_at(tree, {350.0f, 370.0f});
+        CHECK(tree.get_current_scene()->get_name() == "Menu");
+    }
+
+    // 2. Signed in: both the "servers" shortcut and clicking kServers open Servers, and back returns.
+    {
+        CHECK(write_credential(cred_path, Credential{"https://service.test", "p_abc", "Pilot 4821", "p_abc.r.sec.tag"}));
+        OnlineAccount account(nullptr, cred_path);
+        account.load();
+        FixedLocalIpProvider ip("192.168.1.10");
+        SceneTree tree;
+        tree.registry = &reg;
+        tree.res_root = ".";
+        tree.online = &account;
+        tree.server_session = tree.get_root()->add_child<ServerSession>(account, &ip);
+        add_back_navigator(tree.get_root(), true);
+        SceneError err;
+        CHECK(tree.change_scene_now("res://scenes/menu.scene", &err));
+
+        tap(tree, "servers");
+        CHECK(tree.get_current_scene()->get_name() == "Servers");
+        tap(tree, "back");
+        CHECK(tree.get_current_scene()->get_name() == "Menu");
+
+        click_at(tree, {350.0f, 370.0f});
+        CHECK(tree.get_current_scene()->get_name() == "Servers");
+    }
+
+    std::filesystem::remove_all(dir, ec);
+}
+
 }  // namespace
 
 int main() {
@@ -440,6 +498,7 @@ int main() {
     test_input_scene_exit();
     test_side_yard_win_condition();
     test_side_yard_pause_menu();
+    test_menu_servers_button_requires_sign_in();
     if (g_failures > 0) {
         std::printf("%d failures\n", g_failures);
         return 1;

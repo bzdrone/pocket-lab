@@ -104,7 +104,7 @@ make win-run SCENE=side RUN_ARGS="--frames 60 --headless"
 
 ### Windows releases
 
-`scripts/pl package-windows` builds `windows-native` and writes
+`scripts/pl package windows` builds `windows-native` and writes
 `build/package/PocketLab-windows-REV.zip` and its `.sha256`, where REV is
 `git describe` (with `-dirty` for uncommitted changes). The zip holds the game,
 its three MinGW runtime DLLs, the scenes and assets, a player
@@ -130,23 +130,24 @@ Pocket Lab is public, so a tagged release is public too. Pushing only the
 scripts/pl help
 scripts/pl build
 scripts/pl test
-scripts/pl run townsweep
-scripts/pl retro
-scripts/pl package
-scripts/pl package-windows
+scripts/pl run menu
+scripts/pl run menu local-gs
+scripts/pl build retro
+scripts/pl package retro
+scripts/pl package windows
 scripts/pl copy //host/share/roms/ports
-scripts/pl copy-login
+scripts/pl copy login
 ```
 
 `copy` packages the existing handheld build and overwrites matching files
 at the destination; it does not rebuild first. Optional `PL_PRESET`,
-`PL_SCENE`, `PL_RG_HOST` and `PL_RG_PORTS` defaults can be set in an
-ignored `local/pl.env` or the environment. The local file is sourced as
-shell code, so use only a trusted file. For Bash tab completion, source
-`scripts/pl-completion.bash` in the current shell or in `~/.bashrc`.
-`copy-login` moves a sign-in prepared on the `ONLINE` screen to the
-handheld (see [Online sign-in](#online-sign-in)); `PL_SAVE_DIR` overrides
-the computer's save directory it reads from.
+`PL_SCENE`, `PL_LOCAL_URL`, `PL_RG_HOST` and `PL_RG_PORTS` defaults can
+be set in an ignored `local/pl.env` or the environment. The local file is
+sourced as shell code, so use only a trusted file. For Bash tab
+completion, source `scripts/pl-completion.bash` in the current shell or
+in `~/.bashrc`. `copy login` copies this computer's saved `ONLINE`
+sign-in to the handheld (see [Online sign-in](#online-sign-in));
+`PL_SAVE_DIR` overrides the computer's save directory it reads from.
 
 ### Handheld build (RG34XXSP, Knulli)
 
@@ -466,12 +467,11 @@ to end on 2026-12-12. DNFs post the same way but have been tested
 only against the local service.
 See [docs/ONLINE.md](docs/ONLINE.md).
 
-To sign in the handheld, sign in on Windows, choose `PREPARE HANDHELD`,
-then run `scripts/pl copy-login` (with the handheld's share reachable, as
-for `pl copy`). It copies the sign-in to the handheld's `pocketlab/save/`
-and deletes the prepared copy. The handheld then shares the computer's
-guest: for now both hold the same token, so signing out on one device does
-not sign out the other.
+To sign in the handheld, sign in on Windows on the `ONLINE` screen, then run
+`scripts/pl copy login` (with the handheld's share reachable, as for
+`pl copy`). It copies the saved sign-in to the handheld's `pocketlab/save/`.
+Both devices then share the computer's guest: for now both hold the same
+token, so signing out on one device does not sign out the other.
 
 SDL chooses X11 on the Chromebook by default. To try Wayland:
 `SDL_VIDEO_DRIVER=wayland ./build/native-release/pocket_lab`.

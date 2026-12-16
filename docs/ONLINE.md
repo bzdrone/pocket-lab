@@ -3,7 +3,7 @@
 **Status: first-pass domain analysis.** Built (2026-12-11): optional guest
 sign-in on the Windows build (ON1–ON4, ON7, ON9), on the `ONLINE` screen,
 tested end to end against the game services backend's development deployment, and
-handheld sign-in prepared on Windows and moved with `scripts/pl copy-login`
+handheld sign-in copied from Windows with `scripts/pl copy login`
 (ON8, option A below), tested on the RG34XXSP. Time to Spare uses the
 score outbox and local/online results status (ON5, ON6), tested against the
 backend running locally and, for a finish, end to end against its
@@ -123,7 +123,7 @@ starting ruleset 2. The backend raised ruleset 1's bounds to
   local record remains.
 - Headless and screenshot runs do not post or drain the outbox. The
   handheld has no HTTPS transport yet: it queues signed-in finishes
-  locally, and `pl copy-login` moves only credentials, not scores.
+  locally, and `pl copy login` moves only credentials, not scores.
 
 The response reports whether the run improved the player's best, the best
 score, and its rank if in the public top 100. The results screen shows this
@@ -139,17 +139,15 @@ computer, then copy the credentials.
 
 ### How the credential moves
 
-1. On Windows, the player signs in on the Online screen.
-2. The Online screen's **Prepare handheld** action writes a handheld
-   credential file to `handheld/online-credential` in the save directory.
-   Signing out on the computer deletes a copy that was not moved yet.
-3. `scripts/pl copy-login` copies that file to the handheld's
-   `pocketlab/save/` folder, checks the copy, then deletes the prepared
-   copy on Windows. It refuses to replace a sign-in for a different player
-   on the handheld unless given `--replace`, and never prints the token.
-   It is separate from `pl copy`, so a build package never contains a
-   credential.
-4. On start, the handheld reads `pocketlab/save/online-credential` and
+1. On Windows, the player signs in on the Online screen, which saves
+   `online-credential` in the save directory.
+2. `scripts/pl copy login` copies `online-credential` from this computer's
+   save directory to the handheld's `pocketlab/save/` folder and checks
+   the copy (keeping the computer's saved sign-in intact). It refuses to
+   replace a sign-in for a different player on the handheld unless given
+   `--replace`, and never prints the token. It is separate from
+   `pl copy`, so a build package never contains a credential.
+3. On start, the handheld reads `pocketlab/save/online-credential` and
    shows "signed in as Pilot 4821". Until it has a transport, its runs
    wait in the outbox, and the scoreboard says they cannot be posted from
    this device yet.

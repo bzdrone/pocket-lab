@@ -20,6 +20,7 @@ void register_wheels_up_pursuit_types(NodeRegistry& registry);
 void register_input_types(NodeRegistry& registry);    // PenTrail, InputReadout
 void register_menu_types(NodeRegistry& registry);     // LabMenu, MenuEntry
 void register_online_types(NodeRegistry& registry);   // OnlineScreen
+void register_servers_types(NodeRegistry& registry);  // ServersScreen
 void register_pause_menu_type(NodeRegistry& registry);  // PauseMenu
 
 // Root-level handler for "back" (Esc / Select / Menu): returns to menu when

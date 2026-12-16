@@ -49,9 +49,9 @@ bool is_allowed_service_url(std::string_view url) {
 GameServicesClient::GameServicesClient(HttpTransport& transport, std::string base_url)
     : transport_(transport), base_url_(std::move(base_url)) {}
 
-ServiceResult GameServicesClient::call(const char* method, const char* path, const std::string& body,
-                                       const std::string& access_token, int expected_status,
-                                       JsonValue* reply) {
+ServiceResult GameServicesClient::call(const char* method, const std::string& path,
+                                       const std::string& body, const std::string& access_token,
+                                       int expected_status, JsonValue* reply) {
     ServiceResult result;
     if (!is_allowed_service_url(base_url_)) {
         result.message = "the service address is not HTTPS";
@@ -69,6 +69,11 @@ ServiceResult GameServicesClient::call(const char* method, const char* path, con
     result.status = response.status;
     if (response.status == 0) {
         result.message = response.error.empty() ? "no response" : response.error;
+        return result;
+    }
+
+    if (response.status == expected_status && (expected_status == 204 || reply == nullptr)) {
+        result.ok = true;
         return result;
     }
 
@@ -205,6 +210,160 @@ ServiceResult GameServicesClient::post_result(const std::string& access_token, c
         return result;
     }
     *out = {improved->boolean, best_score, static_cast<int>(position)};
+    return result;
+}
+
+std::string url_encode(std::string_view text) {
+    static constexpr char kHex[] = "0123456789ABCDEF";
+    std::string out;
+    out.reserve(text.size());
+    for (const unsigned char ch : text) {
+        const bool unreserved = (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
+                                (ch >= '0' && ch <= '9') || ch == '-' || ch == '_' || ch == '.' ||
+                                ch == '~';
+        if (unreserved) {
+            out.push_back(static_cast<char>(ch));
+        } else {
+            out.push_back('%');
+            out.push_back(kHex[ch >> 4]);
+            out.push_back(kHex[ch & 0x0F]);
+        }
+    }
+    return out;
+}
+
+namespace {
+
+bool read_optional_int(const JsonValue& obj, std::string_view key, int min_v, int max_v, int* out) {
+    const JsonValue* v = obj.get(key);
+    if (!v || v->kind == JsonValue::Kind::Null) return true;
+    int64_t n = 0;
+    if (!read_score(v, n) || n < min_v || n > max_v) return false;
+    *out = static_cast<int>(n);
+    return true;
+}
+
+bool parse_registration(const JsonValue& reply, ServerRegistration* out) {
+    ServerRegistration reg;
+    reg.server_id = reply.get_string("server_id");
+    reg.service = reply.get_string("service");
+    reg.reach = reply.get_string("reach");
+    reg.lan_address = reply.get_string("lan_address");
+    reg.wan_address = reply.get_string("wan_address");
+    reg.expires_at = reply.get_string("expires_at");
+    if (reg.server_id.empty() || reg.service.empty() || reg.reach.empty() ||
+        !read_optional_int(reply, "port", 0, 65535, &reg.port) ||
+        !read_optional_int(reply, "wan_port", 0, 65535, &reg.wan_port) ||
+        !read_optional_int(reply, "refresh_after", 1, 3600, &reg.refresh_after)) {
+        return false;
+    }
+    *out = std::move(reg);
+    return true;
+}
+
+}  // namespace
+
+ServiceResult GameServicesClient::register_server(const std::string& access_token,
+                                                  const ServerRegistrationRequest& req,
+                                                  ServerRegistration* out) {
+    std::string body = "{\"service\":" + quote_json(req.service) + ",\"address\":" +
+                       quote_json(req.address) + ",\"port\":" + std::to_string(req.port);
+    if (req.wan_port > 0) body += ",\"wan_port\":" + std::to_string(req.wan_port);
+    if (!req.display_name.empty()) body += ",\"display_name\":" + quote_json(req.display_name);
+    body += ",\"players\":" + std::to_string(req.players) +
+            ",\"max_players\":" + std::to_string(req.max_players);
+    if (!req.region.empty()) body += ",\"region\":" + quote_json(req.region);
+    body += "}";
+
+    JsonValue reply;
+    ServiceResult result = call("POST", "/v1/servers", body, access_token, 200, &reply);
+    if (!result.ok) return result;
+    if (!parse_registration(reply, out)) {
+        result.ok = false;
+        result.message = "the server registration was not understood";
+    }
+    return result;
+}
+
+ServiceResult GameServicesClient::set_server_wan_port(const std::string& access_token,
+                                                      const std::string& server_id, int port,
+                                                      ServerRegistration* out) {
+    const std::string path = "/v1/servers/" + url_encode(server_id) + "/wan-port";
+    const std::string body = "{\"port\":" + std::to_string(port) + "}";
+    JsonValue reply;
+    ServiceResult result = call("PUT", path, body, access_token, 200, &reply);
+    if (!result.ok) return result;
+    if (!parse_registration(reply, out)) {
+        result.ok = false;
+        result.message = "the server registration was not understood";
+    }
+    return result;
+}
+
+ServiceResult GameServicesClient::clear_server_wan_port(const std::string& access_token,
+                                                        const std::string& server_id,
+                                                        ServerRegistration* out) {
+    const std::string path = "/v1/servers/" + url_encode(server_id) + "/wan-port";
+    JsonValue reply;
+    ServiceResult result = call("DELETE", path, "", access_token, 200, &reply);
+    if (!result.ok) return result;
+    if (!parse_registration(reply, out)) {
+        result.ok = false;
+        result.message = "the server registration was not understood";
+    }
+    return result;
+}
+
+ServiceResult GameServicesClient::delete_server(const std::string& access_token,
+                                                const std::string& server_id) {
+    const std::string path = "/v1/servers/" + url_encode(server_id);
+    return call("DELETE", path, "", access_token, 204, nullptr);
+}
+
+ServiceResult GameServicesClient::search_servers(const std::string& access_token,
+                                                 const ServerSearchQuery& query,
+                                                 std::vector<ServerListing>* out) {
+    std::string path = "/v1/servers?service=" + url_encode(query.service);
+    if (!query.region.empty()) path += "&region=" + url_encode(query.region);
+    if (query.has_space) path += "&has_space=true";
+    if (!query.query.empty()) path += "&q=" + url_encode(query.query);
+
+    JsonValue reply;
+    ServiceResult result = call("GET", path, "", access_token, 200, &reply);
+    if (!result.ok) return result;
+
+    const JsonValue* arr = reply.get("servers");
+    if (!arr || arr->kind != JsonValue::Kind::Array) {
+        result.ok = false;
+        result.message = "the server list was not understood";
+        return result;
+    }
+
+    std::vector<ServerListing> parsed;
+    parsed.reserve(arr->items.size());
+    for (const JsonValue& item : arr->items) {
+        if (!item.is_object()) {
+            result.ok = false;
+            result.message = "a server entry was not understood";
+            return result;
+        }
+        ServerListing s;
+        s.server_id = item.get_string("server_id");
+        s.display_name = item.get_string("display_name");
+        s.address = item.get_string("address");
+        s.reach = item.get_string("reach");
+        s.region = item.get_string("region");
+        if (s.server_id.empty() || s.address.empty() || s.reach.empty() ||
+            !read_optional_int(item, "port", 1, 65535, &s.port) || s.port <= 0 ||
+            !read_optional_int(item, "players", 0, 10000, &s.players) ||
+            !read_optional_int(item, "max_players", 0, 10000, &s.max_players)) {
+            result.ok = false;
+            result.message = "a server entry was not understood";
+            return result;
+        }
+        parsed.push_back(std::move(s));
+    }
+    *out = std::move(parsed);
     return result;
 }
 

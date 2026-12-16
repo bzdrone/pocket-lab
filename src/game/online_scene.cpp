@@ -169,7 +169,7 @@ protected:
     }
 
 private:
-    enum class Action { SignIn, Check, PrepareHandheld, SignOut, Back };
+    enum class Action { SignIn, Check, SignOut, Back };
 
     static OnlineAccount::State recorded_state(uint8_t flags) {
         if (flags & SessionState::Working) return OnlineAccount::State::Working;
@@ -186,7 +186,7 @@ private:
         switch (account ? account->get_state() : recorded_state(recorded)) {
             case OnlineAccount::State::SignedOut: return {Action::SignIn, Action::Back};
             case OnlineAccount::State::SignedIn:
-                return {Action::Check, Action::PrepareHandheld, Action::SignOut, Action::Back};
+                return {Action::Check, Action::SignOut, Action::Back};
             case OnlineAccount::State::Working: return {Action::Back};
         }
         return {Action::Back};
@@ -196,7 +196,6 @@ private:
         switch (action) {
             case Action::SignIn: return "SIGN IN AS GUEST";
             case Action::Check: return "CHECK SIGN-IN";
-            case Action::PrepareHandheld: return "PREPARE HANDHELD";
             case Action::SignOut: return confirm_sign_out_ ? "PRESS AGAIN TO SIGN OUT" : "SIGN OUT";
             case Action::Back: return "BACK";
         }
@@ -207,15 +206,16 @@ private:
         OnlineAccount* account = tree->online;
         switch (action) {
             case Action::SignIn:
-                if (account) account->sign_in_as_guest(service_url);
+                if (account) {
+                    const std::string& url =
+                        tree->service_url_override.empty() ? service_url : tree->service_url_override;
+                    account->sign_in_as_guest(url);
+                }
                 selected_ = 0;
                 break;
             case Action::Check:
                 if (account) account->check_sign_in();
                 selected_ = 0;
-                break;
-            case Action::PrepareHandheld:
-                if (account) account->prepare_handheld();
                 break;
             case Action::SignOut:
                 if (!confirm_sign_out_) {

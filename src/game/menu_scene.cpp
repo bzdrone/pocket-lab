@@ -6,6 +6,7 @@
 #include "engine/camera_2d.h"
 #include "engine/canvas.h"
 #include "engine/input_prompts.h"
+#include "engine/online/online_account.h"
 #include "engine/scene_file.h"
 #include "engine/scene_tree.h"
 #include "engine/value.h"
@@ -32,6 +33,7 @@ constexpr MenuBox kReplays{{276, 20}, {106, 44}};
 constexpr MenuBox kOnline{{392, 20}, {132, 44}};
 constexpr MenuBox kQuit{{536, 20}, {128, 44}};
 constexpr MenuBox kPrevious{{56, 352}, {128, 44}};
+constexpr MenuBox kServers{{284, 352}, {152, 44}};
 constexpr MenuBox kNext{{536, 352}, {128, 44}};
 
 MenuBox card(int row) {
@@ -40,6 +42,7 @@ MenuBox card(int row) {
 
 constexpr Color kBg{18, 23, 32, 255};
 constexpr Color kAccent{120, 235, 255, 255};
+constexpr Color kGood{140, 230, 140, 255};
 constexpr Color kQuitAccent{255, 110, 96, 255};
 constexpr Color kSand{241, 236, 223, 255};
 constexpr Color kMuted{150, 168, 188, 255};
@@ -82,6 +85,7 @@ public:
 protected:
     bool _set(std::string_view key, const Value& value) override {
         if (key == "online_scene") return value.get(&online_scene_);
+        if (key == "servers_scene") return value.get(&servers_scene_);
         return Node::_set(key, value);
     }
 
@@ -118,6 +122,11 @@ protected:
         if (!online_scene_.empty() && (input.is_action_just_pressed("interact") ||
                                       (tapped && kOnline.contains(pointer.position)))) {
             tree->change_scene_to_file(online_scene_);
+            return;
+        }
+        if (servers_available(tree) && (input.is_action_just_pressed("servers") ||
+                                        (tapped && kServers.contains(pointer.position)))) {
+            tree->change_scene_to_file(servers_scene_);
             return;
         }
 
@@ -203,17 +212,21 @@ protected:
             canvas.draw_text(box.pos + Vec2{52, 44}, entry.subtitle, selected ? kAccent : kMuted, 1);
         }
 
+        const bool show_servers = servers_available(tree);
+        if (show_servers) button(kServers, "servers", " SERVERS", kGood);
         if (pages > 1) {
             button(kPrevious, "", "< PREV", kSand);
             button(kNext, "", "NEXT >", kSand);
             const std::string label = "PAGE " + std::to_string(page + 1) + " / " + std::to_string(pages);
-            canvas.draw_text({screen.x / 2 - 4 * static_cast<real_t>(label.size()), 368}, label, kAccent, 1);
+            const real_t page_y = show_servers ? 404.0f : 368.0f;
+            canvas.draw_text({screen.x / 2 - 4 * static_cast<real_t>(label.size()), page_y}, label, kAccent, 1);
         }
+        const real_t hint_y = show_servers ? 432.0f : 420.0f;
         if (touch) {
-            canvas.draw_text({kCardX, 420}, "TAP A TITLE TO PLAY", kMuted, 1);
+            canvas.draw_text({kCardX, hint_y}, "TAP A TITLE TO PLAY", kMuted, 1);
         } else {
             const auto hint = pages > 1 ? "UP/DOWN MOVE    LEFT/RIGHT PAGE    " : "UP/DOWN MOVE    ";
-            draw_prompt_line_centered(canvas, screen.x, 420, hint, prompt_for_action("fire", device),
+            draw_prompt_line_centered(canvas, screen.x, hint_y, hint, prompt_for_action("fire", device),
                                       " PLAY", 1, kMuted, kSand);
         }
     }
@@ -287,7 +300,17 @@ private:
         return out;
     }
 
+    bool servers_available(const SceneTree* tree) const {
+        if (!tree || servers_scene_.empty()) return false;
+        if (tree->online) return tree->online->is_signed_in();
+        if (const auto* session = session_state(const_cast<SceneTree*>(tree))) {
+            return session->playback && (session->online & SessionState::SignedIn) != 0;
+        }
+        return false;
+    }
+
     std::string online_scene_;
+    std::string servers_scene_;
     int selected_ = 0;
     bool pointer_was_down_ = true;
 };

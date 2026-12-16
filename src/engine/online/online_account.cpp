@@ -1,6 +1,5 @@
 #include "engine/online/online_account.h"
 
-#include <filesystem>
 #include <utility>
 
 #include "engine/online/game_services.h"
@@ -21,10 +20,7 @@ std::string describe_failure(const ServiceResult& result) {
 }  // namespace
 
 OnlineAccount::OnlineAccount(HttpTransport* transport, std::string credential_path)
-    : transport_(transport), credential_path_(std::move(credential_path)) {
-    const std::filesystem::path folder = std::filesystem::path(credential_path_).parent_path();
-    handheld_path_ = (folder / "handheld" / "online-credential").string();
-}
+    : transport_(transport), credential_path_(std::move(credential_path)) {}
 
 OnlineAccount::~OnlineAccount() {
     cancel_ = true;
@@ -35,7 +31,7 @@ void OnlineAccount::load() {
     Credential saved;
     const bool found = read_credential(credential_path_, &saved);
     std::lock_guard<std::mutex> lock(mutex_);
-    if (state_ == State::Working || posting_result_) return;
+    if (state_ == State::Working || posting_result_ || server_op_in_flight_) return;
     access_token_.clear();
     if (found) {
         credential_ = saved;
@@ -101,7 +97,7 @@ void OnlineAccount::check_sign_in() {
     if (!transport_) return;
     {
         std::lock_guard<std::mutex> lock(mutex_);
-        if (state_ != State::SignedIn || posting_result_) return;
+        if (state_ != State::SignedIn || posting_result_ || server_op_in_flight_) return;
         state_ = State::Working;
         status_ = "checking sign-in";
     }
@@ -110,7 +106,7 @@ void OnlineAccount::check_sign_in() {
 
 void OnlineAccount::sign_out() {
     std::lock_guard<std::mutex> lock(mutex_);
-    if (state_ != State::SignedIn || posting_result_) return;
+    if (state_ != State::SignedIn || posting_result_ || server_op_in_flight_) return;
     if (!delete_credential(credential_path_)) {
         status_ = "could not delete the saved sign-in";
         return;
@@ -118,15 +114,7 @@ void OnlineAccount::sign_out() {
     credential_ = Credential{};
     access_token_.clear();
     state_ = State::SignedOut;
-    status_ = delete_credential(handheld_path_) ? "signed out on this device"
-                                                : "signed out; could not delete the handheld copy";
-}
-
-void OnlineAccount::prepare_handheld() {
-    std::lock_guard<std::mutex> lock(mutex_);
-    if (state_ != State::SignedIn) return;
-    status_ = write_credential(handheld_path_, credential_) ? "handheld copy ready: run pl copy-login"
-                                                            : "could not write the handheld copy";
+    status_ = "signed out on this device";
 }
 
 bool OnlineAccount::start_result_post(const OnlineIdentity& owner, const RankedRun& run) {
@@ -135,7 +123,7 @@ bool OnlineAccount::start_result_post(const OnlineIdentity& owner, const RankedR
     std::string access_token;
     {
         std::lock_guard<std::mutex> lock(mutex_);
-        if (state_ != State::SignedIn || posting_result_ || result_post_reply_ ||
+        if (state_ != State::SignedIn || posting_result_ || server_op_in_flight_ || result_post_reply_ ||
             owner.service_url != credential_.service_url || owner.player_id != credential_.player_id) {
             return false;
         }
@@ -152,6 +140,75 @@ bool OnlineAccount::start_result_post(const OnlineIdentity& owner, const RankedR
 std::optional<ResultPostReply> OnlineAccount::take_result_post_reply() {
     std::lock_guard<std::mutex> lock(mutex_);
     return std::exchange(result_post_reply_, std::nullopt);
+}
+
+bool OnlineAccount::is_server_op_in_flight() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return server_op_in_flight_;
+}
+
+bool OnlineAccount::start_server_op(const OnlineIdentity& owner, PendingServerOp op) {
+    if (!transport_) return false;
+    Credential credential;
+    std::string access_token;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (state_ != State::SignedIn || posting_result_ || server_op_in_flight_ || server_op_reply_ ||
+            owner.service_url != credential_.service_url || owner.player_id != credential_.player_id) {
+            return false;
+        }
+        credential = credential_;
+        access_token = access_token_;
+        server_op_in_flight_ = true;
+    }
+    if (worker_.joinable()) worker_.join();
+    worker_ = std::thread(&OnlineAccount::run_server_op, this, std::move(credential),
+                          std::move(access_token), std::move(op));
+    return true;
+}
+
+bool OnlineAccount::start_server_search(const OnlineIdentity& owner, const ServerSearchQuery& query) {
+    PendingServerOp op;
+    op.kind = ServerOpReply::Kind::Search;
+    op.search = query;
+    return start_server_op(owner, std::move(op));
+}
+
+bool OnlineAccount::start_server_register(const OnlineIdentity& owner,
+                                          const ServerRegistrationRequest& req) {
+    PendingServerOp op;
+    op.kind = ServerOpReply::Kind::Register;
+    op.reg = req;
+    return start_server_op(owner, std::move(op));
+}
+
+bool OnlineAccount::start_server_set_wan_port(const OnlineIdentity& owner,
+                                              const std::string& server_id, int port) {
+    PendingServerOp op;
+    op.kind = ServerOpReply::Kind::SetWanPort;
+    op.server_id = server_id;
+    op.wan_port = port;
+    return start_server_op(owner, std::move(op));
+}
+
+bool OnlineAccount::start_server_clear_wan_port(const OnlineIdentity& owner,
+                                                const std::string& server_id) {
+    PendingServerOp op;
+    op.kind = ServerOpReply::Kind::ClearWanPort;
+    op.server_id = server_id;
+    return start_server_op(owner, std::move(op));
+}
+
+bool OnlineAccount::start_server_delete(const OnlineIdentity& owner, const std::string& server_id) {
+    PendingServerOp op;
+    op.kind = ServerOpReply::Kind::Delete;
+    op.server_id = server_id;
+    return start_server_op(owner, std::move(op));
+}
+
+std::optional<ServerOpReply> OnlineAccount::take_server_op_reply() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return std::exchange(server_op_reply_, std::nullopt);
 }
 
 void OnlineAccount::wait() {
@@ -255,6 +312,52 @@ void OnlineAccount::run_result_post(Credential credential, std::string access_to
     access_token_ = std::move(access_token);
     result_post_reply_ = std::move(reply);
     posting_result_ = false;
+}
+
+void OnlineAccount::run_server_op(Credential credential, std::string access_token, PendingServerOp op) {
+    GameServicesClient client(*transport_, credential.service_url);
+    ServerOpReply reply;
+    reply.kind = op.kind;
+    auto run_once = [&]() {
+        if (access_token.empty() && !cancel_.load()) {
+            reply.result = client.create_session(credential.refresh_token, &access_token);
+            if (!reply.result.ok) return;
+        }
+        if (cancel_.load()) {
+            reply.result = {};
+            return;
+        }
+        switch (op.kind) {
+            case ServerOpReply::Kind::Search:
+                reply.result = client.search_servers(access_token, op.search, &reply.listings);
+                break;
+            case ServerOpReply::Kind::Register:
+                reply.result = client.register_server(access_token, op.reg, &reply.registration);
+                break;
+            case ServerOpReply::Kind::SetWanPort:
+                reply.result =
+                    client.set_server_wan_port(access_token, op.server_id, op.wan_port, &reply.registration);
+                break;
+            case ServerOpReply::Kind::ClearWanPort:
+                reply.result =
+                    client.clear_server_wan_port(access_token, op.server_id, &reply.registration);
+                break;
+            case ServerOpReply::Kind::Delete:
+                reply.result = client.delete_server(access_token, op.server_id);
+                break;
+        }
+    };
+    run_once();
+    if (reply.result.status == 401 && !access_token.empty()) {
+        access_token.clear();
+        run_once();
+        if (reply.result.status == 401) access_token.clear();
+    }
+
+    std::lock_guard<std::mutex> lock(mutex_);
+    access_token_ = std::move(access_token);
+    server_op_reply_ = std::move(reply);
+    server_op_in_flight_ = false;
 }
 
 }  // namespace pocket

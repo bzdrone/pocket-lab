@@ -288,6 +288,7 @@ constexpr KeyAction kKeyActions[] = {
     {SDL_SCANCODE_S, "move_down"},
     {SDL_SCANCODE_F1, "debug_collisions"},
     {SDL_SCANCODE_ESCAPE, "back"},     {SDL_SCANCODE_E, "interact"},
+    {SDL_SCANCODE_B, "servers"},
 };
 
 struct ButtonAction {
@@ -311,6 +312,7 @@ constexpr ButtonAction kButtonActions[] = {
     {SDL_CONTROLLER_BUTTON_X, "fire"},
     {SDL_CONTROLLER_BUTTON_X, "handbrake"},
     {SDL_CONTROLLER_BUTTON_RIGHTSHOULDER, "handbrake"},
+    {SDL_CONTROLLER_BUTTON_RIGHTSHOULDER, "servers"},
     {SDL_CONTROLLER_BUTTON_Y, "next_stage"},
     {SDL_CONTROLLER_BUTTON_Y, "interact"},
     {SDL_CONTROLLER_BUTTON_LEFTSHOULDER, "switch_tyres"},

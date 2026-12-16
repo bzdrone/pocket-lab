@@ -1,50 +1,135 @@
-# Bash tab-completion for `pl` and `scripts/pl`.
+# Bash tab-completion for `pl`, `./scripts/pl`, and `scripts/pl`.
 # Source from ~/.bashrc:
 #   . "/path/to/pocket-lab/scripts/pl-completion.bash"
 
 _PL_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
+_pl_trim_colon() {
+  local cur="$1"
+  if [[ "$cur" == *:* && "${COMP_WORDBREAKS-}" == *:* ]]; then
+    local prefix="${cur%"${cur##*:}"}"
+    local i
+    for i in "${!COMPREPLY[@]}"; do
+      COMPREPLY[i]="${COMPREPLY[i]#"$prefix"}"
+    done
+  fi
+}
+
+_pl_scenes() {
+  local scenes="" f
+  for f in "$_PL_ROOT"/scenes/*.scene "$_PL_ROOT"/games/*/scenes/*.scene; do
+    [ -e "$f" ] || continue
+    # The practice scene is directly runnable; complete the main run.
+    [[ "$f" == "$_PL_ROOT/games/wheels_up/scenes/wheels_up_flight.scene" ]] && continue
+    f="${f##*/}"
+    scenes="$scenes ${f%.scene}"
+  done
+  printf '%s' "$scenes"
+}
+
+_pl_local_profiles() {
+  local profiles="host client" d name
+  for d in "$_PL_ROOT"/build/local-saves/*; do
+    [ -d "$d" ] || continue
+    name="${d##*/}"
+    case " $profiles " in
+      *" $name "*) ;;
+      *) profiles="$profiles $name" ;;
+    esac
+  done
+  printf '%s' "$profiles"
+}
+
 _pl_complete() {
   local cur="${COMP_WORDS[COMP_CWORD]}"
+  local prev=""
+  local idx=$((COMP_CWORD - 1))
+  while (( idx >= 2 )) && [[ "${COMP_WORDS[idx]}" == ":" ]]; do
+    cur="${COMP_WORDS[idx-1]}:${cur}"
+    idx=$((idx - 2))
+  done
+  if (( idx >= 0 )); then
+    prev="${COMP_WORDS[idx]}"
+  fi
+
   local subcmd="${COMP_WORDS[1]-}"
   COMPREPLY=()
 
   if (( COMP_CWORD == 1 )); then
-    COMPREPLY=( $(compgen -W "build test run retro package package-windows copy copy-login help" -- "$cur") )
+    COMPREPLY=( $(compgen -W "build test run package copy help" -- "$cur") )
     return
   fi
 
   case "$subcmd" in
-    build|test)
+    build)
       if (( COMP_CWORD == 2 )); then
-        COMPREPLY=( $(compgen -W "windows-native windows-debug native-debug native-release handheld-arm64" -- "$cur") )
+        COMPREPLY=( $(compgen -W "windows debug retro" -- "$cur") )
       fi
       ;;
-    run)
-      if (( COMP_CWORD == 2 )) && [[ "$cur" != -* ]]; then
-        local scenes="" f
-        for f in "$_PL_ROOT"/scenes/*.scene "$_PL_ROOT"/games/*/scenes/*.scene; do
-          [ -e "$f" ] || continue
-          # The practice scene is directly runnable; complete the main run.
-          [[ "$f" == "$_PL_ROOT/games/wheels_up/scenes/wheels_up_flight.scene" ]] && continue
-          f="${f##*/}"
-          scenes="$scenes ${f%.scene}"
-        done
-        COMPREPLY=( $(compgen -W "$scenes" -- "$cur") )
-      else
-        COMPREPLY=( $(compgen -W "--headless --frames --fire --screenshot" -- "$cur") )
+    test)
+      if (( COMP_CWORD == 2 )); then
+        COMPREPLY=( $(compgen -W "windows debug" -- "$cur") )
+      fi
+      ;;
+    package)
+      if (( COMP_CWORD == 2 )); then
+        COMPREPLY=( $(compgen -W "retro windows" -- "$cur") )
       fi
       ;;
     copy)
       if (( COMP_CWORD == 2 )); then
+        if [[ "$cur" == /* || "$cur" == .* ]]; then
+          COMPREPLY=( $(compgen -d -- "$cur") )
+        else
+          COMPREPLY=( $(compgen -W "game login" -- "$cur") )
+        fi
+      elif [[ "${COMP_WORDS[2]-}" == "login" ]]; then
+        if [[ "$cur" == -* ]]; then
+          COMPREPLY=( $(compgen -W "--replace" -- "$cur") )
+        else
+          COMPREPLY=( $(compgen -d -- "$cur") )
+        fi
+      else
         COMPREPLY=( $(compgen -d -- "$cur") )
       fi
       ;;
-    copy-login)
-      if [[ "$cur" == -* ]]; then
-        COMPREPLY=( $(compgen -W "--replace" -- "$cur") )
+    run)
+      case "$prev" in
+        --scene)
+          COMPREPLY=( $(compgen -W "$(_pl_scenes)" -- "$cur") )
+          return
+          ;;
+        --save-dir)
+          COMPREPLY=( $(compgen -d -- "$cur") )
+          return
+          ;;
+        --service-url)
+          COMPREPLY=( $(compgen -W "http://127.0.0.1:8080" -- "$cur") )
+          _pl_trim_colon "$cur"
+          return
+          ;;
+        --server-port|--wan-port)
+          COMPREPLY=( $(compgen -W "6869 6870" -- "$cur") )
+          return
+          ;;
+        --local-ip)
+          COMPREPLY=( $(compgen -W "127.0.0.1" -- "$cur") )
+          return
+          ;;
+        local-gs)
+          if [[ "$cur" != -* ]]; then
+            COMPREPLY=( $(compgen -W "$(_pl_local_profiles)" -- "$cur") )
+            return
+          fi
+          ;;
+      esac
+
+      if (( COMP_CWORD == 2 )) && [[ "$cur" != -* ]]; then
+        COMPREPLY=( $(compgen -W "$(_pl_scenes) local-gs" -- "$cur") )
+      elif (( COMP_CWORD == 3 )) && [[ "${COMP_WORDS[2]-}" != "local-gs" ]] && [[ "${COMP_WORDS[2]-}" != -* ]] && [[ "$cur" != -* ]]; then
+        COMPREPLY=( $(compgen -W "local-gs" -- "$cur") )
       else
-        COMPREPLY=( $(compgen -d -- "$cur") )
+        COMPREPLY=( $(compgen -W "--save-dir --service-url --server-port --wan-port --local-ip --headless --frames --fire --screenshot" -- "$cur") )
       fi
       ;;
   esac

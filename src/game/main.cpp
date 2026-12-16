@@ -29,8 +29,11 @@
 #include <string>
 
 #include "engine/node2d.h"
+#include "engine/online/game_services.h"
+#include "engine/online/local_ip.h"
 #include "engine/online/online_account.h"
 #include "engine/online/score_reporter.h"
+#include "engine/online/server_session.h"
 #include "engine/platform_headless.h"
 #include "engine/save_data.h"
 #include "engine/scene_file.h"
@@ -39,6 +42,7 @@
 #include "game/common.h"
 #include "game/scenes.h"
 #include "game/town_session.h"
+#include "platform/net/local_ip_system.h"
 
 #if POCKET_WITH_CURL
 #include "platform/curl/http_curl.h"
@@ -160,6 +164,7 @@ void register_game_types(NodeRegistry& registry) {
     register_input_types(registry);
     register_menu_types(registry);
     register_online_types(registry);
+    register_servers_types(registry);
 }
 
 }  // namespace pocket
@@ -174,6 +179,10 @@ int main(int argc, char** argv) {
     std::string replay_file;
     std::string record_trace_prefix;
     std::string validate_trace_prefix;
+    std::string service_url_override;
+    std::string local_ip_override;
+    int server_port = 6869;
+    int wan_port = 0;
     [[maybe_unused]] bool frames_given = false;  // read only by windowed builds
     bool fire = false;
     bool wingman = false;
@@ -257,12 +266,33 @@ int main(int argc, char** argv) {
             record_trace_prefix = argv[++i];
         } else if (std::strcmp(argv[i], "--validate-trace") == 0 && i + 1 < argc && *argv[i + 1] != '\0') {
             validate_trace_prefix = argv[++i];
+        } else if (std::strcmp(argv[i], "--service-url") == 0 && i + 1 < argc) {
+            service_url_override = argv[++i];
+            if (!is_allowed_service_url(service_url_override)) {
+                std::fprintf(stderr, "--service-url must be https:// or localhost/127.0.0.1 http://\n");
+                return 2;
+            }
+        } else if (std::strcmp(argv[i], "--local-ip") == 0 && i + 1 < argc && *argv[i + 1] != '\0') {
+            local_ip_override = argv[++i];
+        } else if ((std::strcmp(argv[i], "--server-port") == 0 || std::strcmp(argv[i], "--wan-port") == 0) &&
+                   i + 1 < argc) {
+            const std::string option = argv[i];
+            const char* arg = argv[++i];
+            unsigned port_val = 0;
+            const auto parsed = std::from_chars(arg, arg + std::strlen(arg), port_val);
+            if (parsed.ec != std::errc{} || *parsed.ptr || port_val < 1 || port_val > 65535) {
+                std::fprintf(stderr, "invalid port for %s\n", option.c_str());
+                return 2;
+            }
+            if (option == "--server-port") server_port = static_cast<int>(port_val);
+            else wan_port = static_cast<int>(port_val);
         } else {
             std::fprintf(stderr,
                          "usage: %s [--scene NAME|PATH] [--headless | --screenshot FILE] [--frames N]"
                          " [--wingman] [--agreed-step normal|fixed|jitter] [--predict | --replicate full|p1|distance|reduced]"
                          " [--send-hz N] [--budget BYTES] [--delay TICKS] [--rewind-all] [--repeat-inputs]"
-                         " [--save-dir DIR] [--no-auto-record] [--record FILE | --replay FILE]"
+                         " [--save-dir DIR] [--service-url URL] [--server-port PORT] [--wan-port PORT] [--local-ip IP]"
+                         " [--no-auto-record] [--record FILE | --replay FILE]"
                          " [--record-trace PREFIX | --validate-trace PREFIX]\n",
                          argv[0]);
             return 2;
@@ -316,8 +346,10 @@ int main(int argc, char** argv) {
     if (!headless && !replay_experiment && !town_experiment && save_dir.empty()) save_dir = default_save_dir();
     FileSaveData saves(save_dir);
     std::unique_ptr<HttpTransport> transport;
+    std::unique_ptr<LocalIpProvider> local_ip;
     std::unique_ptr<OnlineAccount> account;
     SceneTree tree;
+    tree.service_url_override = service_url_override;
     if (!headless && !replay_experiment && !town_experiment) tree.saves = &saves;
     TownSession* experiment = nullptr;
     if (replicate) experiment = tree.get_root()->add_child<TownSession>(wingman, agreed, options);
@@ -375,7 +407,15 @@ int main(int argc, char** argv) {
         account = std::make_unique<OnlineAccount>(transport.get(), save_dir + "/online-credential");
         account->load();
         tree.online = account.get();
-        if (screenshot.empty()) tree.score_reports = tree.get_root()->add_child<ScoreReporter>(*account, saves);
+        if (!local_ip_override.empty()) local_ip = std::make_unique<FixedLocalIpProvider>(local_ip_override);
+        else local_ip = std::make_unique<SystemLocalIpProvider>();
+        if (screenshot.empty()) {
+            tree.score_reports = tree.get_root()->add_child<ScoreReporter>(*account, saves);
+            ServerSession* servers = tree.get_root()->add_child<ServerSession>(*account, local_ip.get());
+            servers->set_default_port(server_port);
+            servers->set_default_wan_port(wan_port);
+            tree.server_session = servers;
+        }
     }
 
 #if POCKET_WITH_SDL3 || POCKET_WITH_SDL2
@@ -392,10 +432,13 @@ int main(int argc, char** argv) {
     if (!fire && !town_experiment) {
         run_with_history(platform, tree, save_dir, launched_from_menu ? "menu" : scene_name,
                          auto_record && screenshot.empty() && !frames_given);
-        return 0;
+    } else {
+        run(platform, tree);
     }
-#endif
+#else
     run(platform, tree);
 #endif
+#endif
+    if (tree.server_session) tree.server_session->shutdown();
     return 0;
 }

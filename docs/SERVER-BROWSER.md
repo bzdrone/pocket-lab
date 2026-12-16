@@ -1,6 +1,6 @@
 # Server browser: game server expectations
 
-**Status: proposed (not yet built in Pocket Lab).** The game services backend defines the server registration, WAN port-forwarding, and search API; Pocket Lab has not implemented the game-server or browser side yet. See [online requirements](ONLINE.md) and [design principles](DESIGN-PRINCIPLES.md).
+**Status: host/browse/join lobby built locally (2026-12-15); gameplay transport and backend deployment remain proposed.** Pocket Lab now implements the signed-in `SERVERS` menu entry (`scenes/menu.scene`), `scenes/servers.scene` (`ServersScreen`), `ServerSession`, `GameServicesClient` server routes, `OnlineAccount` background ops, and `SystemLocalIpProvider` (`pocketlab.1`) and passes unit/menu/headless tests with a fake transport. Real gameplay UDP/WebRTC wiring and backend deployment of `/v1/servers` are still pending. See [online requirements](ONLINE.md) and [design principles](DESIGN-PRINCIPLES.md).
 
 This document covers what a Pocket Lab game server (listen or dedicated) is expected to do to advertise itself through the game services backend, how it discovers its local address without guessing NAT state, and where the responsibility sits across Pocket Lab's platform, engine, kit, and game layers.
 
@@ -124,16 +124,13 @@ Joining clients query `GET /v1/servers?service=<service>` (plus optional `region
 
 ## Pocket Lab platform boundary (engine, platform, kit, game)
 
-- **Platform (`src/platform/`):**
-  - Existing `HttpTransport` (libcurl on Windows; no handheld transport yet).
-  - `detect_local_ipv4()` using WinSock on Windows and POSIX sockets on Linux/handheld (plus a fake in tests).
-- **Engine (`src/engine/online/`):**
-  - Extend `GameServicesClient` with `register_server`, `set_server_wan_port`, `clear_server_wan_port`, `delete_server`, and `search_servers`.
-  - Add a background `ServerAdvertiser` (parallel to `ScoreReporter`): reads `OnlineAccount` identity/token handling without exposing tokens to game code, runs heartbeats off the game thread, throttles dirty metadata updates, refreshes on `401`, and issues best-effort `DELETE` on stop.
-- **Kit (`src/features/`):**
-  - Optional server browser list view and host reachability status (`LAN` / `WAN` / `LAN+WAN`).
-- **Game (`games/`):**
-  - Owns the `service` name and protocol version, binds the gameplay socket, supplies `port`, `display_name`, `players`, `max_players`, and optional `region`, and exposes any host/admin WAN-port control.
+- **Built in Pocket Lab (2026-12-15):**
+  - **Platform (`src/platform/net/`):** `SystemLocalIpProvider` (`detect_local_ipv4()`) using WinSock on Windows and POSIX sockets on Linux/handheld, plus IPv4 pinning (`CURLOPT_IPRESOLVE = CURL_IPRESOLVE_V4`) in `CurlTransport`.
+  - **Engine (`src/engine/online/`):** `LocalIpProvider` / `FixedLocalIpProvider`, `GameServicesClient` (`register_server`, `set_server_wan_port`, `clear_server_wan_port`, `delete_server`, `search_servers`), `OnlineAccount` background server ops with `401` refresh retry, and `ServerSession` (30s heartbeats, throttled metadata updates, WAN-port toggle, clean-exit `shutdown()`).
+  - **Game (`src/game/`, `scenes/`):** signed-in-only `SERVERS` button on `LabMenu` (`scenes/menu.scene`) and `ServersScreen` (`scenes/servers.scene`, service `pocketlab.1`) for hosting, toggling WAN port, browsing/filtering, and joining/leaving a lobby session.
+- **Later (proposed):**
+  - **Kit (`src/features/`):** reusable in-game server browser widgets once multiple games need them.
+  - **Game (`games/`):** bind a real gameplay socket and wire `TownSession` / game sessions to the joined endpoint.
 
 ## Checks that would demonstrate the boundary
 
