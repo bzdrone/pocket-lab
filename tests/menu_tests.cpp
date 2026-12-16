@@ -839,12 +839,28 @@ void test_room_host_pulls_client_into_game() {
     }
     CHECK(client_tree.get_current_scene_path() == "res://scenes/menu.scene");
 
-    // Client opens Room and sees IN GAME header status.
+    // Client opens Room, sees IN GAME + JOIN MATCH, and can rejoin via row 0.
     tap(client_tree, "servers");
     CHECK(client_tree.get_current_scene_path() == "res://scenes/room.scene");
     RecordingCanvas c_room;
     client_tree.draw(c_room);
     CHECK(c_room.has_substring("IN GAME"));
+    CHECK(c_room.has_substring("JOIN MATCH"));
+
+    tap(client_tree, "fire");
+    CHECK(client_tree.get_current_scene_path() == "res://scenes/side.scene");
+    host_tree.advance(host_tree.get_physics_delta());
+    const auto join_reqs = host_session->take_join_match_requests();
+    CHECK(join_reqs.size() == 1 && join_reqs[0] == "p_c1");
+
+    // Client backs out again to Room before Host returns to Menu.
+    tap(client_tree, "back");
+    tap(client_tree, "move_down");
+    tap(client_tree, "move_down");
+    tap(client_tree, "fire");
+    CHECK(client_tree.get_current_scene_path() == "res://scenes/menu.scene");
+    tap(client_tree, "servers");
+    CHECK(client_tree.get_current_scene_path() == "res://scenes/room.scene");
 
     // Host returns to Menu -> active_room_scene clears; Client already on Room stays there.
     tap(host_tree, "back");

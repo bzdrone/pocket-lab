@@ -18,9 +18,28 @@ double micros(Clock::time_point start) {
     return std::chrono::duration<double, std::micro>(Clock::now() - start).count();
 }
 
-enum class TownMsg : uint8_t { Welcome = 1, Input = 2, Snapshot = 3 };
+enum class TownMsg : uint8_t { Welcome = 1, Input = 2, Snapshot = 3, TownCleared = 4, JoinCatchup = 5 };
 enum class Change : uint8_t { Create = 0, Update = 1, Destroy = 2 };
 enum class Unit : uint8_t { Local = 0, Teammate = 1, Spawn = 2 };
+
+void put_town_result(StateBuffer& out, const TownResult& r) {
+    out.put(r.town_index);
+    out.put_string(r.title);
+    out.put(r.points_earned);
+    out.put(r.duration_seconds);
+    out.put(r.p1_kills);
+    out.put(r.p2_kills);
+}
+
+bool get_town_result(StateBuffer& in, TownResult& r) {
+    in.get(r.town_index);
+    in.get_string(r.title);
+    in.get(r.points_earned);
+    in.get(r.duration_seconds);
+    in.get(r.p1_kills);
+    in.get(r.p2_kills);
+    return in.ok();
+}
 
 Unit unit_type(const ControlledVehicle& body) {
     if (body.is_in_group("wingman")) return Unit::Teammate;
@@ -98,6 +117,7 @@ bool TownServer::start(const SceneTree& host_tree, int player_slots) {
     clients_.clear();
     tick_ = 0;
     send_phase_ = 0;
+    broadcasted_results_ = 0;
     stats_ = ReplicationStats{};
 
     world_ = std::make_unique<SceneTree>(host_tree.get_physics_ticks_per_second());
@@ -124,6 +144,7 @@ bool TownServer::add_client(int slot, std::unique_ptr<Connection> conn) {
     entry.conn = std::move(conn);
     clients_.push_back(std::move(entry));
     send_welcome(clients_.back());
+    send_join_catchup(clients_.back());
     return true;
 }
 
@@ -184,6 +205,29 @@ void TownServer::send_welcome(ClientSlot& client) const {
     out.put(tick_);
     out.put(static_cast<uint8_t>(player_slots_));
     client.conn->send(out.as_string_view(), Delivery::Reliable);
+}
+
+void TownServer::send_join_catchup(ClientSlot& client) const {
+    if (!client.conn || !world_) return;
+    const auto& results = town_results(*world_);
+    // Joining at tick 0/1 naturally degrades to zero catch-up messages.
+    if (results.empty()) return;
+    StateBuffer out;
+    out.put(TownMsg::JoinCatchup);
+    out.put(static_cast<uint16_t>(results.size()));
+    for (const TownResult& r : results) put_town_result(out, r);
+    client.conn->send(out.as_string_view(), Delivery::Reliable);
+}
+
+void TownServer::broadcast_town_cleared(const TownResult& result) {
+    StateBuffer out;
+    out.put(TownMsg::TownCleared);
+    put_town_result(out, result);
+    for (auto& c : clients_) {
+        if (c.conn && c.conn->get_state() != Connection::State::Closed) {
+            c.conn->send(out.as_string_view(), Delivery::Reliable);
+        }
+    }
 }
 
 bool TownServer::send_snapshot(ClientSlot& client, uint64_t tick) {
@@ -279,10 +323,12 @@ bool TownServer::send_snapshot(ClientSlot& client, uint64_t tick) {
         });
     });
 
+    const bool is_initial_sync = !client.initial_sent;
     StateBuffer out;
     out.put(TownMsg::Snapshot);
     out.put(tick);
     out.put(client.next_unacked_input_tick);
+    out.put(static_cast<uint8_t>(is_initial_sync ? 1 : 0));
     out.put(static_cast<uint8_t>(status_changed ? 1 : 0));
     if (status_changed) {
         out.put_bytes(status.as_string_view().data(), status.size());
@@ -304,7 +350,9 @@ bool TownServer::send_snapshot(ClientSlot& client, uint64_t tick) {
     client.shot_count = 0;
 
     const Delivery snap_delivery =
-        (status_changed || has_lifecycle || has_shots) ? Delivery::Reliable : Delivery::Unreliable;
+        (is_initial_sync || status_changed || has_lifecycle || has_shots)
+            ? Delivery::Reliable
+            : Delivery::Unreliable;
     client.conn->send(out.as_string_view(), snap_delivery);
 
     ++stats_.packets;
@@ -369,6 +417,11 @@ void TownServer::step_tick() {
     world_->advance(world_->get_physics_delta());
     world_->audio().clear_pending();
     ++tick_;
+
+    const auto& results = town_results(*world_);
+    while (broadcasted_results_ < results.size()) {
+        broadcast_town_cleared(results[broadcasted_results_++]);
+    }
 
     if (town_index(*world_) != town_) {
         reset_for_town_change();
@@ -464,9 +517,11 @@ bool TownClient::apply_record(SceneTree& client_tree, StateBuffer& in, uint64_t 
 bool TownClient::handle_snapshot(SceneTree& client_tree, StateBuffer& in) {
     uint64_t server_tick = 0;
     uint64_t next_unacked = 0;
+    uint8_t initial_sync = 0;
     uint8_t has_status = 0;
     in.get(server_tick);
     in.get(next_unacked);
+    in.get(initial_sync);
     in.get(has_status);
     if (!in.ok()) return false;
     if (!reset_pending_ && server_tick < last_server_tick_) return true;
@@ -487,7 +542,7 @@ bool TownClient::handle_snapshot(SceneTree& client_tree, StateBuffer& in) {
                 while (layer->get_child_count()) layer->remove_child(layer->get_child(0));
             }
         }
-        if (!apply_town_status(client_tree, status_buf)) return false;
+        if (!apply_town_status(client_tree, status_buf, initial_sync != 0)) return false;
     }
 
     uint16_t record_count = 0;
@@ -595,7 +650,18 @@ void TownClient::poll_network(SceneTree& client_tree) {
                 layer->forget_shots_before(UINT64_MAX);
                 while (layer->get_child_count()) layer->remove_child(layer->get_child(0));
             }
+            clear_town_results(client_tree);
             if (re_welcome) enter_replica_town(client_tree, 0);
+        } else if (type == TownMsg::JoinCatchup && welcomed_) {
+            uint16_t count = 0;
+            in.get(count);
+            for (uint16_t i = 0; i < count && in.ok(); ++i) {
+                TownResult r;
+                if (get_town_result(in, r)) record_town_result(client_tree, std::move(r));
+            }
+        } else if (type == TownMsg::TownCleared && welcomed_) {
+            TownResult r;
+            if (get_town_result(in, r)) record_town_result(client_tree, std::move(r));
         } else if (type == TownMsg::Snapshot && welcomed_) {
             handle_snapshot(client_tree, in);
         }
@@ -821,6 +887,13 @@ void TownNetSession::leave_match(SceneTree& tree) {
 
 void TownNetSession::advance_input_tick(SceneTree& tree) {
     if (tree.server_session) tree.server_session->pump_connections();
+    if (server_ && tree.server_session) {
+        for (const std::string& pid : tree.server_session->take_join_match_requests()) {
+            if (auto peer_conn = tree.server_session->open_peer_game_connection(pid)) {
+                server_->add_client(1, std::move(peer_conn));
+            }
+        }
+    }
     if (server_) server_->step_tick();
     if (client_) client_->advance_tick(tree);
 }

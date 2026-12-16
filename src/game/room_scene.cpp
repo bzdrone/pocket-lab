@@ -96,7 +96,7 @@ protected:
         }
 
         const View view = current_view(session);
-        const int count = row_count(view);
+        const int count = row_count(view, session);
         selected_ = ((selected_ % count) + count) % count;
 
         const Input& input = tree->input();
@@ -190,11 +190,16 @@ private:
         return View::Unavailable;
     }
 
-    int row_count(View view) const {
+    bool can_join_match(View view, const ServerSession* session) const {
+        return view == View::Joined && session && session->is_room_connected() &&
+               !session->get_active_room_scene().empty();
+    }
+
+    int row_count(View view, const ServerSession* session) const {
         switch (view) {
             case View::Unavailable: return 1;
             case View::Hosting: return 4;
-            case View::Joined: return 2;
+            case View::Joined: return can_join_match(view, session) ? 3 : 2;
         }
         return 1;
     }
@@ -238,7 +243,20 @@ private:
             return;
         }
         if (view == View::Joined) {
-            if (idx == 0) {
+            if (can_join_match(view, session)) {
+                switch (idx) {
+                    case 0:
+                        session->request_join_match();
+                        break;
+                    case 1:
+                        session->leave_server();
+                        return_to_servers(tree);
+                        break;
+                    case 2:
+                        trigger_back(tree);
+                        break;
+                }
+            } else if (idx == 0) {
                 session->leave_server();
                 return_to_servers(tree);
             } else {
@@ -386,6 +404,19 @@ private:
                 const real_t y = kActionY0 + static_cast<real_t>(i) * (kRowH + kRowGap);
                 draw_row_box(canvas, y, selected, i == 2 ? kWarn : kAccent);
                 canvas.draw_text({kLeft + 14, y + 9}, truncate_text((selected ? "> " : "  ") + labels[i], 36),
+                                 selected ? kSand : kMuted, 2);
+            }
+            return;
+        }
+
+        if (can_join_match(view, session)) {
+            const char* labels[3] = {"JOIN MATCH", "LEAVE ROOM", "BACK TO MENU"};
+            for (int i = 0; i < 3; ++i) {
+                const bool selected = i == selected_;
+                const real_t y = kActionY0 + static_cast<real_t>(i) * (kRowH + kRowGap);
+                const Color accent = i == 0 ? kGood : (i == 1 ? kWarn : kAccent);
+                draw_row_box(canvas, y, selected, accent);
+                canvas.draw_text({kLeft + 14, y + 9}, std::string(selected ? "> " : "  ") + labels[i],
                                  selected ? kSand : kMuted, 2);
             }
             return;

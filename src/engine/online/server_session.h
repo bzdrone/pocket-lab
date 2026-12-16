@@ -54,6 +54,8 @@ public:
 
     void set_host_scene(std::string_view scene_path);
     std::string take_pending_scene_change();
+    bool request_join_match();
+    std::vector<std::string> take_join_match_requests();
 
     std::unique_ptr<Connection> open_peer_game_connection(const std::string& player_id);
     std::unique_ptr<Connection> open_host_game_connection();
@@ -160,6 +162,7 @@ private:
     std::string last_observed_scene_;
     std::string pulled_scene_;
     std::string pending_scene_change_;
+    std::vector<std::string> pending_join_match_peers_;
     std::shared_ptr<detail::GameChannelState> client_game_channel_;
     std::deque<std::string> client_pending_game_inbox_;
 };

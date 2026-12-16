@@ -99,13 +99,25 @@ private:
 
 };
 
+struct TownResult {
+    uint32_t town_index = 0;
+    std::string title;
+    int points_earned = 0;
+    double duration_seconds = 0;
+    int p1_kills = 0;
+    int p2_kills = 0;
+};
+
 // The tour owns the scene layout, HUD and initial objects in both worlds.
 size_t town_index(SceneTree& tree);
 bool enter_replica_town(SceneTree& tree, size_t index);
 void apply_town_commands(SceneTree& tree, PlayerInput local, PlayerInput remote);
 PlayerInput collect_town_slot_input(SceneTree& tree, int slot);
 void save_town_status(SceneTree& server, StateBuffer& out);
-bool apply_town_status(SceneTree& client, StateBuffer& in);
+bool apply_town_status(SceneTree& client, StateBuffer& in, bool silent_items = false);
+const std::vector<TownResult>& town_results(const SceneTree& tree);
+void record_town_result(SceneTree& tree, TownResult result);
+void clear_town_results(SceneTree& tree);
 
 struct TownCoopConfig : Node {
     int slots = 2;

@@ -304,6 +304,7 @@ void ServerSession::start_hosting(int max_players) {
     last_observed_scene_ = get_tree() ? get_tree()->get_current_scene_path() : std::string();
     pulled_scene_.clear();
     pending_scene_change_.clear();
+    pending_join_match_peers_.clear();
 
     mode_ = Mode::Hosting;
     registered_ = false;
@@ -564,6 +565,11 @@ void ServerSession::pump_host_room(double elapsed) {
                 peer.conn->close();
                 membership_changed = true;
                 break;
+            } else if (type == "join_match" && peer.admitted && !active_room_scene_.empty()) {
+                if (std::find(pending_join_match_peers_.begin(), pending_join_match_peers_.end(),
+                              peer.player_id) == pending_join_match_peers_.end()) {
+                    pending_join_match_peers_.push_back(peer.player_id);
+                }
             }
         }
 
@@ -601,6 +607,7 @@ void ServerSession::set_host_scene(std::string_view scene_path) {
     last_observed_scene_ = std::string(scene_path);
     const std::string canonical = canonicalize_game_scene(scene_path);
     if (canonical.empty()) {
+        pending_join_match_peers_.clear();
         if (!active_room_scene_.empty()) {
             active_room_scene_.clear();
             ++room_scene_seq_;
@@ -620,6 +627,24 @@ void ServerSession::set_host_scene(std::string_view scene_path) {
 std::string ServerSession::take_pending_scene_change() {
     std::string out = std::move(pending_scene_change_);
     pending_scene_change_.clear();
+    return out;
+}
+
+bool ServerSession::request_join_match() {
+    if (mode_ != Mode::Joined || !room_connected_ || active_room_scene_.empty() ||
+        !client_conn_ || !client_conn_->is_connected()) {
+        return false;
+    }
+    if (!client_conn_->send("{\"type\":\"join_match\"}", Delivery::Reliable)) return false;
+    pulled_scene_ = active_room_scene_;
+    pending_scene_change_ = active_room_scene_;
+    apply_pending_scene_change();
+    return true;
+}
+
+std::vector<std::string> ServerSession::take_join_match_requests() {
+    std::vector<std::string> out = std::move(pending_join_match_peers_);
+    pending_join_match_peers_.clear();
     return out;
 }
 
@@ -883,6 +908,7 @@ void ServerSession::close_room_connections(const char* notify_type) {
     last_observed_scene_.clear();
     pulled_scene_.clear();
     pending_scene_change_.clear();
+    pending_join_match_peers_.clear();
 }
 
 void ServerSession::sync_account() {

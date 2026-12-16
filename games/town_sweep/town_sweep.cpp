@@ -582,12 +582,27 @@ private:
 };
 
 // The current arena is one subtree: retiring it also retires its camera,
-// enemies, shots and pickups. Only the score and remaining lives carry on.
+// enemies, shots and pickups. Only the score, remaining lives, and completed
+// town results carry on.
 class TownTour : public Node {
 public:
     TownTour() : Node("TownTour") {}
 
     size_t index() const { return current_; }
+    const std::vector<TownResult>& results() const { return results_; }
+
+    void add_result(TownResult result) {
+        for (TownResult& existing : results_) {
+            if (existing.town_index == result.town_index) {
+                existing = std::move(result);
+                return;
+            }
+        }
+        results_.push_back(std::move(result));
+    }
+
+    void clear_results() { results_.clear(); }
+
     bool enter_replica(size_t index) {
         if (index >= stops_.size()) return false;
         auto arena = build_town(index);
@@ -608,6 +623,7 @@ protected:
     }
 
     void _ready() override {
+        add_child<TourResultsOverlay>(this);
         for (int i = 0; i < get_child_count(); ++i) {
             Node* child = get_child(i);
             if (child->is_in_group("town_stop")) stops_.push_back(static_cast<TownStop*>(child));
@@ -636,10 +652,26 @@ protected:
             return;
         }
         Match* match = find_match(get_tree());
-        if (!active_ || !match || match->is_playing()) return;
+        if (!active_ || !match) return;
+        if (match->is_playing()) {
+            town_elapsed_ += delta;
+            return;
+        }
         if (match->phase == Match::Phase::Lost) {
             match->auto_reload = true;
             return;
+        }
+        if (!current_town_recorded_ && current_ < stops_.size()) {
+            const int score = find_score(get_tree()) ? find_score(get_tree())->score : 0;
+            add_result(TownResult{
+                static_cast<uint32_t>(current_),
+                stops_[current_]->title,
+                std::max(0, score - town_start_points_),
+                town_elapsed_,
+                p1_kills_,
+                p2_kills_,
+            });
+            current_town_recorded_ = true;
         }
         if (current_ + 1 >= stops_.size() || next_failed_) return;
         if (remaining_ < 0) remaining_ = clear_delay_;
@@ -659,6 +691,45 @@ protected:
     }
 
 private:
+    class TourResultsOverlay final : public CanvasLayer {
+    public:
+        explicit TourResultsOverlay(TownTour* owner) : owner_(owner) {
+            set_name("TourResultsOverlay");
+            layer = 50;
+        }
+
+    protected:
+        void _draw(Canvas& canvas) override {
+            SceneTree* tree = get_tree();
+            if (!tree || !owner_ || owner_->results().empty()) return;
+            const Match* match = find_match(tree);
+            if (!match || match->is_playing()) return;
+
+            const auto& rows = owner_->results();
+            constexpr real_t kBoxX = 96.0f;
+            constexpr real_t kBoxY = 296.0f;
+            constexpr real_t kBoxW = 528.0f;
+            const real_t box_h = 34.0f + 22.0f * static_cast<real_t>(rows.size());
+            canvas.fill_rect({kBoxX, kBoxY}, {kBoxW, box_h}, Color{10, 12, 20, 205});
+            canvas.stroke_rect({kBoxX, kBoxY}, {kBoxW, box_h}, Color{80, 110, 145, 255});
+            canvas.draw_text({kBoxX + 14.0f, kBoxY + 10.0f}, "TOWN RESULTS", Color{120, 235, 255, 255}, 1);
+
+            for (size_t i = 0; i < rows.size(); ++i) {
+                const TownResult& r = rows[i];
+                const int secs = std::max(0, static_cast<int>(std::lround(r.duration_seconds)));
+                char line[128];
+                std::snprintf(line, sizeof line, "%u. %-14.14s +%4d  %d:%02d  P1 %2d  P2 %2d",
+                              r.town_index + 1, r.title.c_str(), r.points_earned,
+                              secs / 60, secs % 60, r.p1_kills, r.p2_kills);
+                canvas.draw_text({kBoxX + 14.0f, kBoxY + 30.0f + static_cast<real_t>(i) * 22.0f},
+                                 line, Color{241, 236, 223, 255}, 1);
+            }
+        }
+
+    private:
+        TownTour* owner_ = nullptr;
+    };
+
     std::unique_ptr<Node> build_town(size_t index) {
         SceneError error;
         auto arena = get_tree()->instantiate(arena_file_, &error);
@@ -704,12 +775,30 @@ private:
             // A fresh tank and one replacement life, up to the town's starting limit.
             if (Lives* lives = find_lives(get_tree())) lives->lives = std::min(lives->lives, lives_ + 1);
         }
+        town_elapsed_ = 0;
+        p1_kills_ = 0;
+        p2_kills_ = 0;
+        current_town_recorded_ = false;
+        town_start_points_ = find_score(get_tree()) ? find_score(get_tree())->score : 0;
+        const auto* p1 = as_controlled_vehicle(active_->get_node("Crew/You/Tank"));
+        const auto* p2 = as_controlled_vehicle(active_->get_node("Crew/Wingman/Tank"));
+        p1_owner_id_ = p1 ? p1->get_owner_id() : 0;
+        p2_owner_id_ = p2 ? p2->get_owner_id() : 0;
+        if (Events* events = find_events(get_tree())) {
+            events->unit_destroyed.connect([this](const UnitDestroyed& e) {
+                if (e.victim_team != 0 && e.attacker_team == 0) {
+                    if (p2_owner_id_ != 0 && e.attacker_id == p2_owner_id_) ++p2_kills_;
+                    else ++p1_kills_;
+                }
+            });
+        }
         if (Match* match = find_match(get_tree())) match->announce(stops_[current_]->title, 1.4);
         remaining_ = -1;
     }
 
     std::string arena_file_ = "res://scenes/towns/old_town.scene";
     std::vector<TownStop*> stops_;
+    std::vector<TownResult> results_;
     std::unique_ptr<Node> pending_;
     Node* active_ = nullptr;
     size_t current_ = 0;
@@ -717,6 +806,13 @@ private:
     int lives_ = 0;
     double clear_delay_ = 2.0;
     double remaining_ = -1;
+    double town_elapsed_ = 0;
+    int town_start_points_ = 0;
+    int p1_kills_ = 0;
+    int p2_kills_ = 0;
+    int p1_owner_id_ = 0;
+    int p2_owner_id_ = 0;
+    bool current_town_recorded_ = false;
     bool next_failed_ = false;
 };
 
@@ -1073,7 +1169,7 @@ void save_town_status(SceneTree& server, StateBuffer& out) {
     for (const Node* item : items) out.put_string(item->get_name());
 }
 
-bool apply_town_status(SceneTree& client, StateBuffer& in) {
+bool apply_town_status(SceneTree& client, StateBuffer& in, bool silent_items) {
     uint32_t index = 0;
     in.get(index);
     if (town_index(client) != index && !enter_replica_town(client, index)) return false;
@@ -1099,12 +1195,30 @@ bool apply_town_status(SceneTree& client, StateBuffer& in) {
         // undo a speculative collection by a different player.
         if (std::find(remaining.begin(), remaining.end(), item->get_name()) == remaining.end()) {
             item->get_parent()->remove_child(item);
-            client.audio().play("res://assets/sfx/item-get.wav", 0.55f);
+            if (!silent_items) client.audio().play("res://assets/sfx/item-get.wav", 0.55f);
         } else {
             item->add_to_group("server_confirmed");
         }
     }
     return in.ok();
+}
+
+const std::vector<TownResult>& town_results(const SceneTree& tree) {
+    static const std::vector<TownResult> kEmpty;
+    const Node* scene = tree.get_current_scene();
+    return scene ? static_cast<const TownTour*>(scene)->results() : kEmpty;
+}
+
+void record_town_result(SceneTree& tree, TownResult result) {
+    if (Node* scene = tree.get_current_scene()) {
+        static_cast<TownTour*>(scene)->add_result(std::move(result));
+    }
+}
+
+void clear_town_results(SceneTree& tree) {
+    if (Node* scene = tree.get_current_scene()) {
+        static_cast<TownTour*>(scene)->clear_results();
+    }
 }
 
 void TownSession::_ready() {

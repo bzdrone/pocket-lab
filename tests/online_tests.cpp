@@ -1031,6 +1031,14 @@ void test_room_scene_sync() {
     CHECK(c1.take_pending_scene_change() == "res://scenes/townsweep.scene");
     CHECK(c2.take_pending_scene_change() == "res://scenes/townsweep.scene");
 
+    // Joining match explicitly from a connected room member notifies host.
+    CHECK(c2.request_join_match());
+    CHECK(c2.take_pending_scene_change() == "res://scenes/townsweep.scene");
+    host.pump(0);
+    const auto join_reqs = host.take_join_match_requests();
+    CHECK(join_reqs.size() == 1 && join_reqs[0] == "p_c2");
+    CHECK(host.take_join_match_requests().empty());
+
     host_net.replies.push_back(HttpResponse{204, "", ""});
     c1_net.replies.push_back(HttpResponse{200, R"({"service":"pocketlab.1","servers":[]})", ""});
     c2_net.replies.push_back(HttpResponse{200, R"({"service":"pocketlab.1","servers":[]})", ""});

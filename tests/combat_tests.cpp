@@ -2197,6 +2197,162 @@ void run_town_net_tests(const char* resources) {
         c2_acc.wait();
         std::filesystem::remove_all(dir, ec);
     }
+
+    // Test D: Late-Join Equivalence Test (Town 1 cleared -> Town 2 pickup removed -> Client B joins mid-match).
+    {
+        ReplicationOptions opts;
+        TownServer server(opts);
+        ConnectionPair p1_pair = create_virtual_connection_pair();
+        ConnectionPair p2_pair = create_virtual_connection_pair();
+
+        SceneTree cA_tree;
+        cA_tree.registry = &reg;
+        cA_tree.res_root = resources;
+        cA_tree.get_root()->add_child<TownCoopConfig>(2, false);
+        cA_tree.get_root()->add_child<CosmeticLayer>();
+        SceneError err;
+        CHECK(cA_tree.change_scene_now("res://scenes/townsweep.scene", &err));
+
+        CHECK(server.start(cA_tree, 2));
+        CHECK(server.add_client(0, std::move(p1_pair.a)));
+        TownClient cA(std::move(p1_pair.b), opts);
+
+        ControlledVehicle* srv_p1 = find_slot_tank(server.world(), 0);
+        CHECK(srv_p1 != nullptr);
+        if (!srv_p1) return;
+
+        // Fire a shot in Town 1 and defeat Town 1 enemies as P1 until Town 2 begins.
+        cA_tree.input().press("fire");
+        int defeated = 0;
+        for (int tick = 0; tick < 2400 && town_index(server.world()) == 0; ++tick) {
+            if (tick == 4) cA_tree.input().release("fire");
+            const auto arenas = server.world().get_nodes_in_group("vehicle_world");
+            if (!arenas.empty()) {
+                Node* human = arenas.front()->get_node("Crew/You");
+                Events* events = find_events(&server.world());
+                Match* srv_match = find_match(&server.world());
+                if (srv_match && srv_match->is_playing() && events) {
+                    for (Node* unit : server.world().get_nodes_in_group("participants")) {
+                        if (unit == human || unit->is_in_group("players") ||
+                            unit->get_name() == "Wingman") {
+                            continue;
+                        }
+                        UnitDestroyed ev;
+                        ev.victim_id = combat_player_id(*unit);
+                        ev.victim_team = 1;
+                        ev.attacker_id = srv_p1->get_owner_id();
+                        ev.attacker_team = 0;
+                        ev.points = 100;
+                        events->unit_destroyed.emit(ev);
+                        unit->queue_free();
+                        ++defeated;
+                    }
+                }
+            }
+            server.step_tick();
+            cA.advance_tick(cA_tree);
+        }
+        CHECK(defeated > 0);
+        CHECK(town_index(server.world()) == 1);
+        for (int i = 0; i < 10 && town_index(cA_tree) != 1; ++i) {
+            server.step_tick();
+            cA.advance_tick(cA_tree);
+        }
+        CHECK(town_index(cA_tree) == 1);
+        CHECK(town_results(server.world()).size() == 1);
+        CHECK(town_results(cA_tree).size() == 1);
+        if (town_results(cA_tree).size() == 1) {
+            const TownResult& rA = town_results(cA_tree)[0];
+            CHECK(rA.town_index == 0);
+            CHECK(rA.title == "OLD TOWN");
+            CHECK(rA.points_earned > 0);
+            CHECK(rA.p1_kills == defeated);
+            CHECK(rA.p2_kills == 0);
+            CHECK(rA.duration_seconds > 0.0);
+        }
+
+        // Remove one authored pickup in Town 2 and let Client A receive the live update.
+        const size_t initial_market_items = server.world().get_nodes_in_group("town_items").size();
+        CHECK(initial_market_items > 0);
+        if (initial_market_items > 0) {
+            Node* item = server.world().get_nodes_in_group("town_items").front();
+            item->get_parent()->remove_child(item);
+        }
+        for (int i = 0; i < 10; ++i) {
+            server.step_tick();
+            cA.advance_tick(cA_tree);
+        }
+
+        // Dynamically attach Client B mid-Town 2 via the exact same add_client path.
+        SceneTree cB_tree;
+        cB_tree.registry = &reg;
+        cB_tree.res_root = resources;
+        cB_tree.get_root()->add_child<TownCoopConfig>(2, false);
+        cB_tree.get_root()->add_child<CosmeticLayer>();
+        CHECK(cB_tree.change_scene_now("res://scenes/townsweep.scene", &err));
+        cB_tree.audio().clear_pending();
+
+        CHECK(server.add_client(1, std::move(p2_pair.a)));
+        TownClient cB(std::move(p2_pair.b), opts);
+
+        for (int i = 0; i < 20; ++i) {
+            server.step_tick();
+            cA.advance_tick(cA_tree);
+            cB.advance_tick(cB_tree);
+            CHECK(!has_sound(cB_tree, "res://assets/sfx/item-get.wav"));
+            cB_tree.audio().clear_pending();
+        }
+
+        // Late-Join Equivalence: Client B matches Client A on world, ledger, score, lives, items.
+        CHECK(cB.is_welcomed() && cB.get_local_slot() == 1);
+        CHECK(town_index(cB_tree) == 1);
+        CHECK(town_results(cB_tree).size() == 1);
+        if (town_results(cA_tree).size() == 1 && town_results(cB_tree).size() == 1) {
+            const TownResult& rA = town_results(cA_tree)[0];
+            const TownResult& rB = town_results(cB_tree)[0];
+            CHECK(rB.town_index == rA.town_index);
+            CHECK(rB.title == rA.title);
+            CHECK(rB.points_earned == rA.points_earned);
+            CHECK(rB.p1_kills == rA.p1_kills);
+            CHECK(rB.p2_kills == rA.p2_kills);
+            CHECK(near(rB.duration_seconds, rA.duration_seconds));
+        }
+        CHECK(find_score(&cB_tree)->score == find_score(&cA_tree)->score);
+        CHECK(find_lives(&cB_tree)->lives == find_lives(&cA_tree)->lives);
+
+        auto item_names = [](SceneTree& tree) {
+            std::vector<std::string> names;
+            for (const Node* n : tree.get_nodes_in_group("town_items")) {
+                names.push_back(n->get_name());
+            }
+            std::sort(names.begin(), names.end());
+            return names;
+        };
+        const auto itemsA = item_names(cA_tree);
+        const auto itemsB = item_names(cB_tree);
+        CHECK(itemsB == itemsA);
+        CHECK(itemsB.size() + 1 == initial_market_items);
+
+        // No stale Town 1 shots leaked onto Client B's cosmetic layer.
+        CHECK(static_cast<CosmeticLayer*>(cB_tree.cosmetic_root)->late_shots == 0);
+
+        // Client B immediately takes control of P2 and syncs across all three worlds.
+        ControlledVehicle* srv_p2 = find_slot_tank(server.world(), 1);
+        ControlledVehicle* cA_p2 = find_slot_tank(cA_tree, 1);
+        ControlledVehicle* cB_p2 = find_slot_tank(cB_tree, 1);
+        CHECK(srv_p2 && cA_p2 && cB_p2);
+        if (!srv_p2 || !cA_p2 || !cB_p2) return;
+        const Vec2 p2_start = srv_p2->position;
+        cB_tree.input().press("move_up");
+        for (int i = 0; i < 45; ++i) {
+            server.step_tick();
+            cA.advance_tick(cA_tree);
+            cB.advance_tick(cB_tree);
+        }
+        CHECK((srv_p2->position - p2_start).length() > 10.0f);
+        CHECK((cA_p2->position - p2_start).length() > 10.0f);
+        CHECK((cB_p2->position - p2_start).length() > 10.0f);
+    }
 }
 
 }  // namespace

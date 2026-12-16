@@ -72,6 +72,8 @@ private:
     void connect_arena_events();
     void reset_for_town_change();
     void send_welcome(ClientSlot& client) const;
+    void send_join_catchup(ClientSlot& client) const;
+    void broadcast_town_cleared(const TownResult& result);
     bool send_snapshot(ClientSlot& client, uint64_t tick);
     static uint32_t identity_for(const std::vector<Sender>& senders, int owner);
 
@@ -80,6 +82,7 @@ private:
     std::unique_ptr<SceneTree> world_;
     std::vector<ClientSlot> clients_;
     size_t town_ = 0;
+    size_t broadcasted_results_ = 0;
     uint64_t tick_ = 0;
     unsigned send_phase_ = 0;
     int player_slots_ = 2;
