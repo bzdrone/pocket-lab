@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <cstring>
 #include <string>
+#include <string_view>
 #include <type_traits>
 #include <vector>
 
@@ -32,6 +33,15 @@ public:
     }
     bool same_bytes(const StateBuffer& other) const { return bytes_ == other.bytes_; }
     bool ok() const { return ok_; }
+    size_t remaining() const { return read_ <= bytes_.size() ? bytes_.size() - read_ : 0; }
+    std::string_view as_string_view() const {
+        return {reinterpret_cast<const char*>(bytes_.data()), bytes_.size()};
+    }
+    void assign_bytes(std::string_view data) {
+        bytes_.assign(reinterpret_cast<const uint8_t*>(data.data()),
+                      reinterpret_cast<const uint8_t*>(data.data()) + data.size());
+        rewind();
+    }
 
     template <class T>
     void put(const T& value) {
@@ -75,6 +85,23 @@ public:
         get(count);
         if (!ok_ || !take(count)) return;
         text.assign(reinterpret_cast<const char*>(bytes_.data() + read_ - count), count);
+    }
+
+    void put_bytes(const void* data, size_t count) {
+        put(static_cast<uint32_t>(count));
+        if (count > 0 && data) {
+            const auto* p = static_cast<const uint8_t*>(data);
+            bytes_.insert(bytes_.end(), p, p + count);
+        }
+    }
+
+    bool get_bytes(StateBuffer& out) {
+        uint32_t count = 0;
+        get(count);
+        if (!ok_ || !take(count)) return false;
+        out.bytes_.assign(bytes_.data() + read_ - count, bytes_.data() + read_);
+        out.rewind();
+        return true;
     }
 
 private:

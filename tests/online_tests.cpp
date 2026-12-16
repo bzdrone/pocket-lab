@@ -1045,6 +1045,94 @@ void test_room_scene_sync() {
     host_acc.wait();
 }
 
+void test_room_game_channel_multiplexing() {
+    const std::string dir = temp_dir("room_game_channel");
+    const std::string host_cred = dir + "/host-cred";
+    const std::string c1_cred = dir + "/c1-cred";
+    CHECK(write_credential(host_cred, Credential{kService, "p_host", "Host Pilot", kRefresh}));
+    CHECK(write_credential(c1_cred, Credential{kService, "p_c1", "Wing One", kRefresh}));
+
+    MemoryConnectionFactory conn_factory;
+    FixedLocalIpProvider ip("192.168.1.10");
+
+    FakeTransport host_net, c1_net;
+    OnlineAccount host_acc(&host_net, host_cred);
+    OnlineAccount c1_acc(&c1_net, c1_cred);
+    host_acc.load();
+    c1_acc.load();
+
+    ServerSession host(host_acc, &ip, &conn_factory);
+    ServerSession c1(c1_acc, &ip, &conn_factory);
+
+    host_net.replies.push_back(HttpResponse{200, R"({"access_token":"th","expires_in":900})", ""});
+    host_net.replies.push_back(HttpResponse{200,
+        R"({"server_id":"s_1","service":"pocketlab.1","reach":"lan","lan_address":"192.168.1.10","port":6869,"expires_at":"2026-12-16T18:00:00Z","refresh_after":30})",
+        ""});
+    host.start_hosting(4);
+    host.pump(0);
+    host_acc.wait();
+    host.pump(0);
+
+    c1_net.replies.push_back(HttpResponse{200, R"({"access_token":"t1","expires_in":900})", ""});
+    c1_net.replies.push_back(HttpResponse{200,
+        R"({"service":"pocketlab.1","servers":[{"server_id":"s_1","display_name":"Host Pilot Room","address":"192.168.1.10","port":6869,"reach":"lan","players":1,"max_players":4}]})",
+        ""});
+    c1.refresh_servers();
+    c1.pump(0);
+    c1_acc.wait();
+    c1.pump(0);
+    CHECK(c1.join_server(0));
+    host.pump(0);
+    c1.pump(0);
+    host.pump(0);
+    c1.pump(0);
+    CHECK(c1.is_room_connected());
+
+    // Host opens peer game channel and sends binary data BEFORE client opens its channel.
+    auto host_game = host.open_peer_game_connection("p_c1");
+    CHECK(host_game != nullptr && host_game->is_connected());
+    const std::string binary_hello("\x00\x01\xFF{\"raw\":true}\x00", 16);
+    CHECK(host_game->send(binary_hello, Delivery::Reliable));
+
+    // Client pumps room first: game frame is buffered without breaking JSON parsing.
+    c1.pump(0);
+    CHECK(c1.is_room_connected());
+    auto c1_game = c1.open_host_game_connection();
+    CHECK(c1_game != nullptr && c1_game->is_connected());
+
+    std::vector<std::string> rx;
+    c1_game->poll(&rx);
+    CHECK(rx.size() == 1 && rx[0] == binary_hello);
+
+    // Bidirectional binary frame back to host.
+    const std::string binary_reply("\x02\x00\xFE\x7F", 4);
+    CHECK(c1_game->send(binary_reply, Delivery::Unreliable));
+    host.pump(0);
+    rx.clear();
+    host_game->poll(&rx);
+    CHECK(rx.size() == 1 && rx[0] == binary_reply);
+
+    // Closing the game channel leaves the room connection open (Connected != Joined).
+    c1_game->close();
+    CHECK(c1_game->get_state() == Connection::State::Closed);
+    host.pump(0);
+    c1.pump(0);
+    CHECK(c1.is_room_connected() && host.get_members().size() == 2);
+
+    // Stopping the room closes open game channels on host/client.
+    auto c1_game2 = c1.open_host_game_connection();
+    CHECK(c1_game2 && c1_game2->is_connected());
+    host_net.replies.push_back(HttpResponse{204, "", ""});
+    c1_net.replies.push_back(HttpResponse{200, R"({"service":"pocketlab.1","servers":[]})", ""});
+    host.stop_hosting();
+    CHECK(host_game->get_state() == Connection::State::Closed);
+    c1.pump(0);
+    CHECK(c1_game2->get_state() == Connection::State::Closed);
+
+    c1_acc.wait();
+    host_acc.wait();
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -1066,6 +1154,7 @@ int main(int argc, char** argv) {
     test_virtual_connection_pair();
     test_room_membership_and_roster();
     test_room_scene_sync();
+    test_room_game_channel_multiplexing();
     if (g_failures == 0) std::printf("online_tests: all passed\n");
     return g_failures == 0 ? 0 : 1;
 }

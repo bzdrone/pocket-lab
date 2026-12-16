@@ -41,6 +41,7 @@
 #include "features/vehicle_combat.h"
 #include "game/common.h"
 #include "game/scenes.h"
+#include "game/town_net.h"
 #include "game/town_session.h"
 #include "platform/net/local_ip_system.h"
 #include "platform/net/tcp_connection.h"
@@ -420,6 +421,7 @@ int main(int argc, char** argv) {
             servers->set_default_port(server_port);
             servers->set_default_wan_port(wan_port);
             tree.server_session = servers;
+            tree.get_root()->add_child<TownNetSession>();
         }
     }
 

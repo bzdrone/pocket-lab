@@ -634,8 +634,26 @@ void test_servers_and_room_navigation() {
     tree.draw(c_room);
     CHECK(c_room.has_prefix("MEMBERS (1/4)"));
     CHECK(c_room.find_color("PILOT 4821") != nullptr);
+    CHECK(c_room.has_substring("BACK TO MENU"));
 
-    // Back to Menu keeps room active and shows ROOM 1/4 button.
+    // Select BACK TO MENU (row 3) keeps room active and returns to Menu.
+    tap(tree, "move_down");
+    tap(tree, "move_down");
+    tap(tree, "move_down");
+    tap(tree, "fire");
+    CHECK(session->is_in_room());
+    CHECK(tree.get_current_scene()->get_name() == "Menu");
+
+    // Re-enter Room, then click top-right BACK button -> returns to Menu keeping room active.
+    tap(tree, "servers");
+    CHECK(tree.get_current_scene()->get_name() == "Room");
+    click_at(tree, {600.0f, 32.0f});
+    CHECK(session->is_in_room());
+    CHECK(tree.get_current_scene()->get_name() == "Menu");
+
+    // Back to Menu shortcut also keeps room active and shows ROOM 1/4 button.
+    tap(tree, "servers");
+    CHECK(tree.get_current_scene()->get_name() == "Room");
     tap(tree, "back");
     CHECK(tree.get_current_scene()->get_name() == "Menu");
     RecordingCanvas c_menu;

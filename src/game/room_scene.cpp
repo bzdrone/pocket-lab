@@ -20,10 +20,19 @@ namespace {
 
 constexpr real_t kLeft = 56.0f;
 constexpr real_t kWidth = 608.0f;
-constexpr real_t kActionY0 = 296.0f;
-constexpr real_t kRowH = 38.0f;
+constexpr real_t kActionY0 = 262.0f;
+constexpr real_t kRowH = 34.0f;
 constexpr real_t kRowGap = 6.0f;
 constexpr int kMaxVisibleMembers = 4;
+
+struct RoomBox {
+    Vec2 pos, size;
+    bool contains(Vec2 p) const {
+        return p.x >= pos.x && p.x < pos.x + size.x && p.y >= pos.y && p.y < pos.y + size.y;
+    }
+};
+
+constexpr RoomBox kBackButton{{536.0f, 14.0f}, {128.0f, 36.0f}};
 
 constexpr Color kBg{18, 23, 32, 255};
 constexpr Color kAccent{120, 235, 255, 255};
@@ -101,6 +110,10 @@ protected:
         pointer_was_down_ = pointer_down;
         if (tapped) {
             const Vec2 pos = input.pointer().position;
+            if (kBackButton.contains(pos)) {
+                trigger_back(tree);
+                return;
+            }
             const real_t y0 = row_y0(view);
             for (int idx = 0; idx < count; ++idx) {
                 const real_t y = y0 + static_cast<real_t>(idx) * (kRowH + kRowGap);
@@ -127,6 +140,21 @@ protected:
         canvas.fill_rect({0, 0}, {screen.x, 4}, kAccent);
         canvas.draw_text({kLeft, 14}, "ROOM", kSand, 4);
 
+        const InputDevice device = tree->input().active_device();
+        const bool touch = device == InputDevice::Touch || device == InputDevice::Pen;
+        canvas.fill_rect(kBackButton.pos, kBackButton.size, kPanel);
+        canvas.stroke_rect(kBackButton.pos, kBackButton.size, kBorder);
+        auto back_glyph = touch ? PromptGlyph{} : prompt_for_action("back", device);
+        if (back_glyph.kind == PromptGlyphKind::Text) back_glyph.kind = PromptGlyphKind::Badge;
+        const int glyph_scale = back_glyph.kind == PromptGlyphKind::FaceDiamond ? 2 : 1;
+        const real_t key_w = measure_prompt_glyph(back_glyph, glyph_scale);
+        const std::string_view back_label = touch ? "BACK" : " BACK";
+        const real_t label_w = key_w + 8.0f * static_cast<real_t>(back_label.size());
+        const Vec2 back_origin = kBackButton.pos + Vec2{(kBackButton.size.x - label_w) * 0.5f, 14.0f};
+        draw_prompt_glyph(canvas, back_origin - Vec2{0.0f, glyph_scale == 2 ? 4.0f : 0.0f},
+                          back_glyph, glyph_scale, kSand, kSand);
+        canvas.draw_text(back_origin + Vec2{key_w, 0.0f}, back_label, kSand, 1);
+
         if (view == View::Unavailable) {
             draw_unavailable(canvas, session);
         } else {
@@ -135,10 +163,16 @@ protected:
             draw_actions(canvas, view, session);
         }
 
-        const InputDevice device = tree->input().active_device();
-        if (device != InputDevice::Touch && device != InputDevice::Pen) {
-            draw_prompt_line_centered(canvas, screen.x, 432.0f, "UP/DOWN MOVE    ",
-                                      prompt_for_action("fire", device), " SELECT    ", 1, kMuted, kSand);
+        if (!touch) {
+            const PromptGlyph select_glyph = prompt_for_action("fire", device);
+            const PromptGlyph hint_back_glyph = prompt_for_action("back", device);
+            const real_t part1 = measure_prompt_line("UP/DOWN MOVE    ", select_glyph, " SELECT    ", 1);
+            const real_t part2 = measure_prompt_line("", hint_back_glyph, " BACK", 1);
+            const real_t fx = (screen.x - (part1 + part2)) * 0.5f;
+            draw_prompt_line(canvas, {fx, 432.0f}, "UP/DOWN MOVE    ", select_glyph, " SELECT    ", 1,
+                             kMuted, kSand);
+            draw_prompt_line(canvas, {fx + part1, 432.0f}, "", hint_back_glyph, " BACK", 1,
+                             kMuted, kSand);
         }
         draw_local_service_badge(canvas, tree);
     }
@@ -159,7 +193,7 @@ private:
     int row_count(View view) const {
         switch (view) {
             case View::Unavailable: return 1;
-            case View::Hosting: return 3;
+            case View::Hosting: return 4;
             case View::Joined: return 2;
         }
         return 1;
@@ -197,6 +231,9 @@ private:
                     session->stop_hosting();
                     return_to_servers(tree);
                     break;
+                case 3:
+                    trigger_back(tree);
+                    break;
             }
             return;
         }
@@ -228,8 +265,8 @@ private:
     }
 
     void draw_header(Canvas& canvas, View view, const ServerSession* session) const {
-        canvas.fill_rect({kLeft, 64}, {kWidth, 74}, kPanel);
-        canvas.stroke_rect({kLeft, 64}, {kWidth, 74}, kBorder);
+        canvas.fill_rect({kLeft, 58}, {kWidth, 72}, kPanel);
+        canvas.stroke_rect({kLeft, 58}, {kWidth, 72}, kBorder);
 
         const auto& members = session->get_members();
         const int max_p = session->get_room_max_players();
@@ -272,7 +309,7 @@ private:
             detail = "ENDPOINT: " + s.address + ":" + std::to_string(s.port) + " (" + upper(s.reach) + ")";
         }
 
-        canvas.draw_text({kLeft + 16, 72}, heading, heading_col, 2);
+        canvas.draw_text({kLeft + 16, 66}, heading, heading_col, 2);
 
         const int count = static_cast<int>(members.size());
         std::string line2 =
@@ -280,29 +317,29 @@ private:
         if (!session->get_active_room_scene().empty()) {
             line2 += "   IN GAME";
         }
-        canvas.draw_text({kLeft + 16, 98}, truncate_text(line2, 70), kSand, 1);
+        canvas.draw_text({kLeft + 16, 92}, truncate_text(line2, 70), kSand, 1);
 
         if (!session->get_status_message().empty()) {
             detail += "   " + upper(session->get_status_message());
         }
-        canvas.draw_text({kLeft + 16, 116}, truncate_text(detail, 70), kMuted, 1);
+        canvas.draw_text({kLeft + 16, 110}, truncate_text(detail, 70), kMuted, 1);
     }
 
     void draw_members(Canvas& canvas, View view, const ServerSession* session) const {
-        canvas.fill_rect({kLeft, 148}, {kWidth, 136}, kPanel);
-        canvas.stroke_rect({kLeft, 148}, {kWidth, 136}, kBorder);
+        canvas.fill_rect({kLeft, 138}, {kWidth, 114}, kPanel);
+        canvas.stroke_rect({kLeft, 138}, {kWidth, 114}, kBorder);
 
         const auto& members = session->get_members();
         const int max_p = session->get_room_max_players();
         const std::string hdr =
             "MEMBERS (" + format_players(static_cast<int>(members.size()), max_p) + ")";
-        canvas.draw_text({kLeft + 16, 158}, hdr, kMuted, 1);
+        canvas.draw_text({kLeft + 16, 146}, hdr, kMuted, 1);
 
         if (members.empty()) {
             const char* wait_msg = (view == View::Joined && !session->is_room_connected())
                                        ? "CONNECTING TO ROOM..."
                                        : "NO ROSTER YET.";
-            canvas.draw_text({kLeft + 16, 186}, wait_msg, kAccent, 2);
+            canvas.draw_text({kLeft + 16, 176}, wait_msg, kAccent, 2);
             return;
         }
 
@@ -310,7 +347,7 @@ private:
         const int shown = overflow ? (kMaxVisibleMembers - 1) : static_cast<int>(members.size());
         for (int i = 0; i < shown; ++i) {
             const RoomMember& m = members[static_cast<size_t>(i)];
-            const real_t y = 180.0f + static_cast<real_t>(i) * 24.0f;
+            const real_t y = 166.0f + static_cast<real_t>(i) * 21.0f;
             const std::string name = m.display_name.empty() ? m.player_id : upper(m.display_name);
             canvas.draw_text({kLeft + 16, y}, truncate_text(name, 30), kSand, 2);
             if (m.is_host) {
@@ -319,7 +356,7 @@ private:
         }
         if (overflow) {
             const int more = static_cast<int>(members.size()) - shown;
-            const real_t y = 180.0f + static_cast<real_t>(shown) * 24.0f;
+            const real_t y = 166.0f + static_cast<real_t>(shown) * 21.0f;
             canvas.draw_text({kLeft + 16, y + 4.0f}, "+ " + std::to_string(more) + " MORE", kMuted, 1);
         }
     }
@@ -338,16 +375,17 @@ private:
                                 ? "WAN PORT: ON (PORT " + std::to_string(reg.wan_port) + ")"
                                 : "WAN PORT: OFF (LAN ONLY)";
             }
-            const std::string labels[3] = {
+            const std::string labels[4] = {
                 wan_label,
                 "REGION: " + format_region(cfg.region, "UNDEFINED"),
                 "CLOSE ROOM",
+                "BACK TO MENU",
             };
-            for (int i = 0; i < 3; ++i) {
+            for (int i = 0; i < 4; ++i) {
                 const bool selected = i == selected_;
                 const real_t y = kActionY0 + static_cast<real_t>(i) * (kRowH + kRowGap);
                 draw_row_box(canvas, y, selected, i == 2 ? kWarn : kAccent);
-                canvas.draw_text({kLeft + 14, y + 11}, truncate_text((selected ? "> " : "  ") + labels[i], 36),
+                canvas.draw_text({kLeft + 14, y + 9}, truncate_text((selected ? "> " : "  ") + labels[i], 36),
                                  selected ? kSand : kMuted, 2);
             }
             return;
@@ -358,7 +396,7 @@ private:
             const bool selected = i == selected_;
             const real_t y = kActionY0 + static_cast<real_t>(i) * (kRowH + kRowGap);
             draw_row_box(canvas, y, selected, i == 0 ? kWarn : kAccent);
-            canvas.draw_text({kLeft + 14, y + 11}, std::string(selected ? "> " : "  ") + labels[i],
+            canvas.draw_text({kLeft + 14, y + 9}, std::string(selected ? "> " : "  ") + labels[i],
                              selected ? kSand : kMuted, 2);
         }
     }

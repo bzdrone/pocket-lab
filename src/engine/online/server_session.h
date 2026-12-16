@@ -1,5 +1,6 @@
 #pragma once
 
+#include <deque>
 #include <memory>
 #include <optional>
 #include <string>
@@ -12,6 +13,10 @@
 #include "engine/online/online_account.h"
 
 namespace pocket {
+
+namespace detail {
+struct GameChannelState;
+}  // namespace detail
 
 struct RoomMember {
     std::string player_id;
@@ -50,6 +55,10 @@ public:
     void set_host_scene(std::string_view scene_path);
     std::string take_pending_scene_change();
 
+    std::unique_ptr<Connection> open_peer_game_connection(const std::string& player_id);
+    std::unique_ptr<Connection> open_host_game_connection();
+    void pump_connections();
+
     void set_default_service(std::string service);
     void set_default_port(int port);
     void set_default_wan_port(int port);
@@ -87,6 +96,8 @@ private:
         double unadmitted_seconds = 0;
         std::string player_id;
         std::string display_name;
+        std::shared_ptr<detail::GameChannelState> game_channel;
+        std::deque<std::string> pending_game_inbox;
     };
 
     void sync_account();
@@ -149,6 +160,8 @@ private:
     std::string last_observed_scene_;
     std::string pulled_scene_;
     std::string pending_scene_change_;
+    std::shared_ptr<detail::GameChannelState> client_game_channel_;
+    std::deque<std::string> client_pending_game_inbox_;
 };
 
 }  // namespace pocket

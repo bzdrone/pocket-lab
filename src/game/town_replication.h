@@ -103,7 +103,17 @@ private:
 size_t town_index(SceneTree& tree);
 bool enter_replica_town(SceneTree& tree, size_t index);
 void apply_town_commands(SceneTree& tree, PlayerInput local, PlayerInput remote);
+PlayerInput collect_town_slot_input(SceneTree& tree, int slot);
 void save_town_status(SceneTree& server, StateBuffer& out);
 bool apply_town_status(SceneTree& client, StateBuffer& in);
+
+struct TownCoopConfig : Node {
+    int slots = 2;
+    bool ai_wingman = false;
+    explicit TownCoopConfig(int s = 2, bool ai = false)
+        : Node("TownCoopConfig"), slots(s), ai_wingman(ai) {
+        add_to_group("town_coop_config");
+    }
+};
 
 }  // namespace pocket

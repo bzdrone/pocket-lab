@@ -7,6 +7,7 @@
 #include <utility>
 #include <vector>
 
+#include "engine/online/server_session.h"
 #include "engine/physics/area_2d.h"
 #include "engine/physics/collision_shape_2d.h"
 #include "engine/scene_file.h"
@@ -18,6 +19,7 @@
 #include "features/vehicle_combat.h"
 #include "game/common.h"
 #include "game/scenes.h"
+#include "game/town_net.h"
 #include "game/town_session.h"
 
 namespace pocket {
@@ -615,9 +617,14 @@ protected:
             trigger_back(get_tree());
         } else if (auto first = build_town(0)) {
             enter_town(std::move(first));
+            if (auto* net = find_town_net_session(get_tree())) net->enter_match(*get_tree());
         } else {
             trigger_back(get_tree());
         }
+    }
+
+    void _exit_tree() override {
+        if (auto* net = find_town_net_session(get_tree())) net->leave_match(*get_tree());
     }
 
     void _physics_process(double delta) override {
@@ -923,10 +930,12 @@ class TownPlayers : public Node {
 public:
     TownPlayers() : Node("TownPlayers") { add_to_group("town_crew"); }
 
-    PlayerInput collect_local() const {
-        const auto* tank = as_controlled_vehicle(get_node("You/Tank"));
+    PlayerInput collect_slot(int slot) const {
+        const auto* tank = as_controlled_vehicle(get_node(slot == 0 ? "You/Tank" : "Wingman/Tank"));
         return tank ? read_player_input(*get_tree(), *tank) : PlayerInput{};
     }
+
+    PlayerInput collect_local() const { return collect_slot(0); }
 
     PlayerInput collect_remote() const {
         const auto* tank = as_controlled_vehicle(get_node("Wingman/Tank"));
@@ -949,9 +958,43 @@ protected:
 
     void _ready() override {
         SceneTree* tree = get_tree();
+        const auto configs = tree->get_nodes_in_group("town_coop_config");
+        const TownCoopConfig* config =
+            configs.empty() ? nullptr : static_cast<TownCoopConfig*>(configs.front());
         const auto sessions = tree->get_nodes_in_group("town_session");
-        const TownSession* session = sessions.empty() ? nullptr : static_cast<TownSession*>(sessions.front());
-        const int slots = session && session->has_wingman() ? 2 : 1;
+        const TownSession* session =
+            sessions.empty() ? nullptr : static_cast<TownSession*>(sessions.front());
+
+        const auto is_room_coop_town = [](const SceneTree& t) {
+            const ServerSession* s = t.server_session;
+            if (!s) return false;
+            if (s->get_mode() == ServerSession::Mode::Hosting && s->get_members().size() >= 2) {
+                return true;
+            }
+            if (s->get_mode() == ServerSession::Mode::Joined &&
+                s->get_active_room_scene() == "res://scenes/townsweep.scene") {
+                return true;
+            }
+            return false;
+        };
+
+        int slots = 1;
+        bool use_commands = false;
+        bool ai_wingman = false;
+        if (config) {
+            slots = config->slots;
+            use_commands = true;
+            ai_wingman = config->ai_wingman && slots == 2;
+        } else if (session) {
+            slots = session->has_wingman() ? 2 : 1;
+            use_commands = true;
+            ai_wingman = slots == 2;
+        } else if (is_room_coop_town(*tree)) {
+            slots = 2;
+            use_commands = true;
+            ai_wingman = false;
+        }
+
         for (int slot = 0; slot < slots; ++slot) {
             SceneError error;
             auto player = tree->instantiate("res://scenes/units/player_tank.scene", &error);
@@ -960,7 +1003,7 @@ protected:
                 tree->quit();
                 return;
             }
-            if (session) player->add_child<CommandController>()->set_name("Commands");
+            if (use_commands) player->add_child<CommandController>()->set_name("Commands");
             else player->add_child(tree->registry->create("HumanController"))->set_name("Controller");
             if (slot == 1) {
                 player->set_name("Wingman");
@@ -976,9 +1019,11 @@ protected:
             add_child(std::move(player));
         }
         if (slots == 2) {
-            auto* brain = add_child<BotController>(false);
-            brain->set_name("WingmanInput");
-            brain->possessed(*as_controlled_vehicle(get_node("Wingman/Tank")));
+            if (ai_wingman) {
+                auto* brain = add_child<BotController>(false);
+                brain->set_name("WingmanInput");
+                brain->possessed(*as_controlled_vehicle(get_node("Wingman/Tank")));
+            }
             get_parent()->add_child<PowerupStatus>(true);
         }
     }
@@ -1004,6 +1049,11 @@ bool enter_replica_town(SceneTree& tree, size_t index) {
 
 void apply_town_commands(SceneTree& tree, PlayerInput local, PlayerInput remote) {
     if (auto* crew = find_crew(tree)) crew->apply({local, remote});
+}
+
+PlayerInput collect_town_slot_input(SceneTree& tree, int slot) {
+    const TownPlayers* crew = find_crew(tree);
+    return crew ? crew->collect_slot(slot) : PlayerInput{};
 }
 
 // A town roster is small, reliable and sent only on change. Static item

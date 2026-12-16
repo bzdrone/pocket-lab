@@ -14,6 +14,8 @@ constexpr double kFirstRetrySeconds = 10.0;
 constexpr double kMaxRetrySeconds = 30.0;
 constexpr double kHelloTimeoutSeconds = 5.0;
 constexpr size_t kMaxDisplayName = 48;
+constexpr char kGameFrameTag = '\x01';
+constexpr size_t kMaxPendingGameFrames = 256;
 
 std::string make_hello_json(const std::string& player_id, const std::string& display_name) {
     return "{\"type\":\"hello\",\"player_id\":" + quote_json(player_id) +
@@ -121,6 +123,64 @@ size_t find_region_index(std::string_view region) {
     }
     return 0;
 }
+
+}  // namespace
+
+namespace detail {
+struct GameChannelState {
+    Connection* transport = nullptr;
+    std::deque<std::string> incoming;
+    bool transport_closed = false;
+    bool client_closed = false;
+};
+}  // namespace detail
+
+namespace {
+
+class GameSubConnection final : public Connection {
+public:
+    explicit GameSubConnection(std::shared_ptr<detail::GameChannelState> state)
+        : state_(std::move(state)) {}
+
+    ~GameSubConnection() override { close(); }
+
+    State get_state() const override {
+        if (!state_ || state_->client_closed) return State::Closed;
+        const bool down = state_->transport_closed || !state_->transport ||
+                          state_->transport->get_state() == State::Closed;
+        if (down && state_->incoming.empty()) return State::Closed;
+        return State::Connected;
+    }
+
+    bool send(std::string_view message, Delivery delivery) override {
+        if (!state_ || state_->client_closed || state_->transport_closed || !state_->transport) {
+            return false;
+        }
+        if (state_->transport->get_state() != State::Connected) return false;
+        std::string framed;
+        framed.reserve(1 + message.size());
+        framed.push_back(kGameFrameTag);
+        framed.append(message);
+        return state_->transport->send(framed, delivery);
+    }
+
+    void poll(std::vector<std::string>* incoming) override {
+        if (!state_ || state_->client_closed) return;
+        while (!state_->incoming.empty()) {
+            if (incoming) incoming->push_back(std::move(state_->incoming.front()));
+            state_->incoming.pop_front();
+        }
+    }
+
+    void close() override {
+        if (!state_) return;
+        state_->client_closed = true;
+        state_->incoming.clear();
+    }
+
+private:
+    std::shared_ptr<detail::GameChannelState> state_;
+};
 
 }  // namespace
 
@@ -442,6 +502,17 @@ void ServerSession::pump_host_room(double elapsed) {
         messages.clear();
         peer.conn->poll(&messages);
         for (const std::string& raw : messages) {
+            if (!raw.empty() && raw[0] == kGameFrameTag) {
+                if (peer.admitted) {
+                    std::string payload = raw.substr(1);
+                    if (peer.game_channel && !peer.game_channel->client_closed) {
+                        peer.game_channel->incoming.push_back(std::move(payload));
+                    } else if (peer.pending_game_inbox.size() < kMaxPendingGameFrames) {
+                        peer.pending_game_inbox.push_back(std::move(payload));
+                    }
+                }
+                continue;
+            }
             JsonValue msg;
             if (!parse_json(raw, &msg) || !msg.is_object()) continue;
             const std::string type = msg.get_string("type");
@@ -462,6 +533,12 @@ void ServerSession::pump_host_room(double elapsed) {
                 // Drop any older connection for the same player before checking room capacity.
                 for (size_t j = 0; j < peers_.size(); ++j) {
                     if (j != i && peers_[j].admitted && peers_[j].player_id == pid) {
+                        if (peers_[j].game_channel) {
+                            peers_[j].game_channel->transport = nullptr;
+                            peers_[j].game_channel->transport_closed = true;
+                            peers_[j].game_channel.reset();
+                        }
+                        peers_[j].pending_game_inbox.clear();
                         if (peers_[j].conn) peers_[j].conn->close();
                         peers_[j].admitted = false;
                         membership_changed = true;
@@ -496,8 +573,14 @@ void ServerSession::pump_host_room(double elapsed) {
     }
 
     for (size_t i = peers_.size(); i-- > 0;) {
-        const auto& peer = peers_[i];
+        auto& peer = peers_[i];
         if (!peer.conn || peer.conn->get_state() == Connection::State::Closed) {
+            if (peer.game_channel) {
+                peer.game_channel->transport = nullptr;
+                peer.game_channel->transport_closed = true;
+                peer.game_channel.reset();
+            }
+            peer.pending_game_inbox.clear();
             if (peer.admitted) membership_changed = true;
             peers_.erase(peers_.begin() + static_cast<std::ptrdiff_t>(i));
         }
@@ -557,6 +640,52 @@ void ServerSession::broadcast_room_scene() {
     }
 }
 
+std::unique_ptr<Connection> ServerSession::open_peer_game_connection(const std::string& player_id) {
+    if (mode_ != Mode::Hosting) return nullptr;
+    for (auto& peer : peers_) {
+        if (!peer.admitted || peer.player_id != player_id || !peer.conn ||
+            peer.conn->get_state() == Connection::State::Closed) {
+            continue;
+        }
+        if (peer.game_channel) {
+            peer.game_channel->transport = nullptr;
+            peer.game_channel->transport_closed = true;
+            peer.game_channel.reset();
+        }
+        auto state = std::make_shared<detail::GameChannelState>();
+        state->transport = peer.conn.get();
+        state->incoming = std::move(peer.pending_game_inbox);
+        peer.pending_game_inbox.clear();
+        peer.game_channel = state;
+        return std::make_unique<GameSubConnection>(std::move(state));
+    }
+    return nullptr;
+}
+
+std::unique_ptr<Connection> ServerSession::open_host_game_connection() {
+    if (mode_ != Mode::Joined || !client_conn_ ||
+        client_conn_->get_state() == Connection::State::Closed) {
+        return nullptr;
+    }
+    if (client_game_channel_) {
+        client_game_channel_->transport = nullptr;
+        client_game_channel_->transport_closed = true;
+        client_game_channel_.reset();
+    }
+    auto state = std::make_shared<detail::GameChannelState>();
+    state->transport = client_conn_.get();
+    state->incoming = std::move(client_pending_game_inbox_);
+    client_pending_game_inbox_.clear();
+    client_game_channel_ = state;
+    return std::make_unique<GameSubConnection>(std::move(state));
+}
+
+void ServerSession::pump_connections() {
+    sync_account();
+    if (!owner_) return;
+    pump_room(0.0);
+}
+
 void ServerSession::pump_client_room() {
     if (!client_conn_) return;
     std::vector<std::string> messages;
@@ -571,6 +700,15 @@ void ServerSession::pump_client_room() {
     }
 
     for (const std::string& raw : messages) {
+        if (!raw.empty() && raw[0] == kGameFrameTag) {
+            std::string payload = raw.substr(1);
+            if (client_game_channel_ && !client_game_channel_->client_closed) {
+                client_game_channel_->incoming.push_back(std::move(payload));
+            } else if (client_pending_game_inbox_.size() < kMaxPendingGameFrames) {
+                client_pending_game_inbox_.push_back(std::move(payload));
+            }
+            continue;
+        }
         JsonValue msg;
         if (!parse_json(raw, &msg) || !msg.is_object()) continue;
         const std::string type = msg.get_string("type");
@@ -625,6 +763,7 @@ void ServerSession::pump_client_room() {
                         pending_scene_change_ = "res://scenes/room.scene";
                     }
                     pulled_scene_.clear();
+                    client_pending_game_inbox_.clear();
                 }
             }
         } else if (type == "reject") {
@@ -711,6 +850,12 @@ void ServerSession::close_room_connections(const char* notify_type) {
         }
     }
     for (auto& peer : peers_) {
+        if (peer.game_channel) {
+            peer.game_channel->transport = nullptr;
+            peer.game_channel->transport_closed = true;
+            peer.game_channel.reset();
+        }
+        peer.pending_game_inbox.clear();
         if (peer.conn) peer.conn->close();
     }
     peers_.clear();
@@ -718,6 +863,12 @@ void ServerSession::close_room_connections(const char* notify_type) {
         listener_->close();
         listener_.reset();
     }
+    if (client_game_channel_) {
+        client_game_channel_->transport = nullptr;
+        client_game_channel_->transport_closed = true;
+        client_game_channel_.reset();
+    }
+    client_pending_game_inbox_.clear();
     if (client_conn_) {
         client_conn_->close();
         client_conn_.reset();

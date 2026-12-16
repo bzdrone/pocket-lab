@@ -3,13 +3,22 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <deque>
+#include <filesystem>
 #include <limits>
+#include <map>
 #include <memory>
 #include <string>
 #include <string_view>
 #include <vector>
 
+#include "engine/net/connection.h"
+#include "engine/net/virtual_connection.h"
 #include "engine/node2d.h"
+#include "engine/online/credential.h"
+#include "engine/online/local_ip.h"
+#include "engine/online/online_account.h"
+#include "engine/online/server_session.h"
 #include "engine/scene_file.h"
 #include "engine/scene_tree.h"
 #include "engine/sprite_2d.h"
@@ -17,6 +26,7 @@
 #include "features/vehicle_combat.h"
 #include "game/common.h"
 #include "game/scenes.h"
+#include "game/town_net.h"
 #include "game/town_session.h"
 #include "engine/trace.h"
 
@@ -1795,9 +1805,407 @@ void test_town_tour(const char* resources) {
     CHECK(find_lives(&tree) && find_lives(&tree)->lives == 3);
 }
 
+class DelayedConnection final : public Connection {
+public:
+    DelayedConnection(std::unique_ptr<Connection> inner, uint64_t delay_ticks)
+        : inner_(std::move(inner)), delay_(delay_ticks) {}
+
+    void step() { ++tick_; }
+
+    State get_state() const override {
+        return inner_ ? inner_->get_state() : State::Closed;
+    }
+
+    bool send(std::string_view message, Delivery delivery) override {
+        if (!inner_ || inner_->get_state() == State::Closed) return false;
+        outbound_.push_back({tick_ + delay_, delivery, std::string(message)});
+        return true;
+    }
+
+    void poll(std::vector<std::string>* incoming) override {
+        if (!inner_) return;
+        while (!outbound_.empty() && outbound_.front().deliver_at <= tick_) {
+            inner_->send(outbound_.front().payload, outbound_.front().delivery);
+            outbound_.pop_front();
+        }
+        std::vector<std::string> raw;
+        inner_->poll(&raw);
+        for (std::string& msg : raw) {
+            inbound_.push_back({tick_ + delay_, Delivery::Reliable, std::move(msg)});
+        }
+        while (!inbound_.empty() && inbound_.front().deliver_at <= tick_) {
+            if (incoming) incoming->push_back(std::move(inbound_.front().payload));
+            inbound_.pop_front();
+        }
+    }
+
+    void close() override {
+        if (inner_) inner_->close();
+    }
+
+private:
+    struct Queued {
+        uint64_t deliver_at = 0;
+        Delivery delivery = Delivery::Reliable;
+        std::string payload;
+    };
+
+    std::unique_ptr<Connection> inner_;
+    uint64_t delay_ = 0;
+    uint64_t tick_ = 0;
+    std::deque<Queued> outbound_;
+    std::deque<Queued> inbound_;
+};
+
+void run_town_net_tests(const char* resources) {
+    const NodeRegistry reg = make_registry();
+    auto find_slot_tank = [](SceneTree& tree, int slot) -> ControlledVehicle* {
+        const auto crews = tree.get_nodes_in_group("town_crew");
+        if (crews.empty()) return nullptr;
+        return as_controlled_vehicle(crews.front()->get_node(slot == 0 ? "You/Tank" : "Wingman/Tank"));
+    };
+
+    // Test A: TownServer + virtual P1 + virtual P2
+    {
+        ReplicationOptions opts;
+        TownServer server(opts);
+        ConnectionPair p1_pair = create_virtual_connection_pair();
+        ConnectionPair p2_pair = create_virtual_connection_pair();
+
+        SceneTree c1_tree;
+        c1_tree.registry = &reg;
+        c1_tree.res_root = resources;
+        c1_tree.get_root()->add_child<TownCoopConfig>(2, false);
+        c1_tree.get_root()->add_child<CosmeticLayer>();
+        SceneError err;
+        CHECK(c1_tree.change_scene_now("res://scenes/townsweep.scene", &err));
+
+        SceneTree c2_tree;
+        c2_tree.registry = &reg;
+        c2_tree.res_root = resources;
+        c2_tree.get_root()->add_child<TownCoopConfig>(2, false);
+        c2_tree.get_root()->add_child<CosmeticLayer>();
+        CHECK(c2_tree.change_scene_now("res://scenes/townsweep.scene", &err));
+
+        CHECK(server.start(c1_tree, 2));
+        CHECK(server.add_client(0, std::move(p1_pair.a)));
+        CHECK(server.add_client(1, std::move(p2_pair.a)));
+
+        Connection* c2_conn = p2_pair.b.get();
+        TownClient c1(std::move(p1_pair.b), opts);
+        TownClient c2(std::move(p2_pair.b), opts);
+
+        ControlledVehicle* srv_p1 = find_slot_tank(server.world(), 0);
+        ControlledVehicle* srv_p2 = find_slot_tank(server.world(), 1);
+        ControlledVehicle* c1_p1 = find_slot_tank(c1_tree, 0);
+        ControlledVehicle* c2_p2 = find_slot_tank(c2_tree, 1);
+        CHECK(srv_p1 && srv_p2 && c1_p1 && c2_p2);
+        if (!srv_p1 || !srv_p2 || !c1_p1 || !c2_p2) return;
+        const Vec2 p1_start = srv_p1->position;
+        const Vec2 p2_start = srv_p2->position;
+
+        for (int tick = 0; tick < 240; ++tick) {
+            if (tick < 120) {
+                c1_tree.input().press("move_up");
+                c1_tree.input().press("fire");
+                c2_tree.input().press("move_up");
+                c2_tree.input().press("move_right");
+                c2_tree.input().press("fire");
+            } else {
+                c1_tree.input().release("move_up");
+                c1_tree.input().release("fire");
+                c2_tree.input().release("move_up");
+                c2_tree.input().release("move_right");
+                c2_tree.input().release("fire");
+            }
+            server.step_tick();
+            c1.advance_tick(c1_tree);
+            c2.advance_tick(c2_tree);
+        }
+
+        CHECK(c1.is_welcomed() && c1.get_local_slot() == 0);
+        CHECK(c2.is_welcomed() && c2.get_local_slot() == 1);
+        CHECK((srv_p1->position - p1_start).length() > 10.0f);
+        CHECK((srv_p2->position - p2_start).length() > 10.0f);
+        CHECK((c1_p1->position - srv_p1->position).length() < 1.0f);
+        CHECK((c2_p2->position - srv_p2->position).length() < 1.0f);
+        CHECK(c1.stats().creates >= 2 && c2.stats().creates >= 2);
+        CHECK(server.stats().packets > 0 && server.stats().bytes > 0);
+
+        // Disconnecting P2 lets P1 and server keep running cleanly.
+        c2_conn->close();
+        c2.advance_tick(c2_tree);
+        for (int tick = 0; tick < 30; ++tick) {
+            server.step_tick();
+            c1.advance_tick(c1_tree);
+        }
+        CHECK(server.connected_client_count() == 1);
+        CHECK(c1.is_connected());
+    }
+
+    // Test B: Delayed P2 connection (4 ticks each way -> predicts ahead, then converges).
+    {
+        ReplicationOptions opts;
+        TownServer server(opts);
+        ConnectionPair p1_pair = create_virtual_connection_pair();
+        ConnectionPair p2_pair = create_virtual_connection_pair();
+        auto delayed_srv_ptr = std::make_unique<DelayedConnection>(std::move(p2_pair.a), 2);
+        auto delayed_cli_ptr = std::make_unique<DelayedConnection>(std::move(p2_pair.b), 2);
+        DelayedConnection* delayed_srv = delayed_srv_ptr.get();
+        DelayedConnection* delayed_cli = delayed_cli_ptr.get();
+
+        SceneTree c1_tree;
+        c1_tree.registry = &reg;
+        c1_tree.res_root = resources;
+        c1_tree.get_root()->add_child<TownCoopConfig>(2, false);
+        c1_tree.get_root()->add_child<CosmeticLayer>();
+        SceneError err;
+        CHECK(c1_tree.change_scene_now("res://scenes/townsweep.scene", &err));
+
+        SceneTree c2_tree;
+        c2_tree.registry = &reg;
+        c2_tree.res_root = resources;
+        c2_tree.get_root()->add_child<TownCoopConfig>(2, false);
+        c2_tree.get_root()->add_child<CosmeticLayer>();
+        CHECK(c2_tree.change_scene_now("res://scenes/townsweep.scene", &err));
+
+        CHECK(server.start(c1_tree, 2));
+        CHECK(server.add_client(0, std::move(p1_pair.a)));
+        CHECK(server.add_client(1, std::move(delayed_srv_ptr)));
+
+        TownClient c1(std::move(p1_pair.b), opts);
+        TownClient c2(std::move(delayed_cli_ptr), opts);
+
+        ControlledVehicle* srv_p2 = find_slot_tank(server.world(), 1);
+        ControlledVehicle* c2_p2 = find_slot_tank(c2_tree, 1);
+        CHECK(srv_p2 && c2_p2);
+        if (!srv_p2 || !c2_p2) return;
+        const Vec2 p2_start = srv_p2->position;
+
+        // Pump Welcome through the 4-tick delay before driving.
+        for (int i = 0; i < 6; ++i) {
+            delayed_srv->step();
+            delayed_cli->step();
+            server.step_tick();
+            c1.advance_tick(c1_tree);
+            c2.advance_tick(c2_tree);
+        }
+        CHECK(c2.is_welcomed());
+
+        bool saw_prediction_ahead = false;
+        c2_tree.input().press("move_up");
+        for (int i = 0; i < 60; ++i) {
+            delayed_srv->step();
+            delayed_cli->step();
+            server.step_tick();
+            c1.advance_tick(c1_tree);
+            c2.advance_tick(c2_tree);
+            const float client_dist = (c2_p2->position - p2_start).length();
+            const float srv_dist = (srv_p2->position - p2_start).length();
+            if (client_dist > srv_dist + 0.5f) saw_prediction_ahead = true;
+        }
+        CHECK(saw_prediction_ahead);
+
+        c2_tree.input().release("move_up");
+        for (int i = 0; i < 60; ++i) {
+            delayed_srv->step();
+            delayed_cli->step();
+            server.step_tick();
+            c1.advance_tick(c1_tree);
+            c2.advance_tick(c2_tree);
+        }
+        CHECK((c2_p2->position - srv_p2->position).length() < 1.0f);
+    }
+
+    // Test C: Full ServerSession + TownNetSession room -> match -> return lifecycle.
+    {
+        struct StubRoomHttp final : HttpTransport {
+            HttpResponse send(const HttpRequest& req) override {
+                if (req.url.find("/servers") == std::string::npos) {
+                    return {200, R"({"access_token":"tok","expires_in":900})", ""};
+                }
+                if (req.method == "GET") {
+                    return {200,
+                            R"({"service":"pocketlab.1","servers":[{"server_id":"s_1","display_name":"Host Room","address":"192.168.1.10","port":6869,"reach":"lan","players":1,"max_players":4}]})",
+                            ""};
+                }
+                if (req.method == "POST") {
+                    return {200,
+                            R"({"server_id":"s_1","service":"pocketlab.1","reach":"lan","lan_address":"192.168.1.10","port":6869,"expires_at":"2026-12-16T18:00:00Z","refresh_after":60})",
+                            ""};
+                }
+                if (req.method == "DELETE") return {204, "", ""};
+                return {503, "", ""};
+            }
+        };
+
+        struct StubRoomScreen final : Node {
+            StubRoomScreen() : Node("Room") {}
+            bool _set(std::string_view key, const Value&) override { return key == "servers_scene"; }
+        };
+
+        class TestConnFactory final : public ConnectionFactory {
+        public:
+            std::unique_ptr<ConnectionListener> listen(uint16_t port) override {
+                auto& slot = state_->listeners[port];
+                if (slot.open) return std::make_unique<Listener>(state_, port, false);
+                slot.open = true;
+                slot.pending.clear();
+                return std::make_unique<Listener>(state_, port, true);
+            }
+            std::unique_ptr<Connection> connect(std::string_view, uint16_t port) override {
+                auto it = state_->listeners.find(port);
+                if (it == state_->listeners.end() || !it->second.open) {
+                    auto dead = create_virtual_connection_pair();
+                    dead.a->close();
+                    return std::move(dead.b);
+                }
+                ConnectionPair pair = create_virtual_connection_pair();
+                it->second.pending.push_back(std::move(pair.a));
+                return std::move(pair.b);
+            }
+
+        private:
+            struct State {
+                struct Slot {
+                    bool open = false;
+                    std::deque<std::unique_ptr<Connection>> pending;
+                };
+                std::map<uint16_t, Slot> listeners;
+            };
+            class Listener final : public ConnectionListener {
+            public:
+                Listener(std::shared_ptr<State> s, uint16_t p, bool open)
+                    : state_(std::move(s)), port_(p), open_(open) {}
+                ~Listener() override { close(); }
+                bool is_open() const override { return open_; }
+                uint16_t get_port() const override { return port_; }
+                std::unique_ptr<Connection> accept() override {
+                    if (!open_ || !state_) return nullptr;
+                    auto it = state_->listeners.find(port_);
+                    if (it == state_->listeners.end() || it->second.pending.empty()) return nullptr;
+                    auto c = std::move(it->second.pending.front());
+                    it->second.pending.pop_front();
+                    return c;
+                }
+                void close() override {
+                    if (open_ && state_) state_->listeners[port_].open = false;
+                    open_ = false;
+                }
+
+            private:
+                std::shared_ptr<State> state_;
+                uint16_t port_ = 0;
+                bool open_ = false;
+            };
+            std::shared_ptr<State> state_ = std::make_shared<State>();
+        };
+
+        NodeRegistry net_reg = make_registry();
+        register_menu_types(net_reg);
+        net_reg.add<StubRoomScreen>("RoomScreen");
+
+        const std::filesystem::path dir = std::filesystem::path(resources) / "test-tmp/town-net-lifecycle";
+        std::error_code ec;
+        std::filesystem::remove_all(dir, ec);
+        std::filesystem::create_directories(dir, ec);
+        const std::string host_cred = (dir / "host-cred").string();
+        const std::string c2_cred = (dir / "c2-cred").string();
+        CHECK(write_credential(host_cred, Credential{"https://service.test", "p_host", "Host", "p_host.r.s.t"}));
+        CHECK(write_credential(c2_cred, Credential{"https://service.test", "p_c2", "ClientTwo", "p_c2.r.s.t"}));
+
+        StubRoomHttp host_http, c2_http;
+        OnlineAccount host_acc(&host_http, host_cred);
+        OnlineAccount c2_acc(&c2_http, c2_cred);
+        host_acc.load();
+        c2_acc.load();
+        FixedLocalIpProvider ip("192.168.1.10");
+        TestConnFactory factory;
+
+        SceneTree host_tree;
+        host_tree.registry = &net_reg;
+        host_tree.res_root = resources;
+        host_tree.online = &host_acc;
+        ServerSession* host_session = host_tree.get_root()->add_child<ServerSession>(host_acc, &ip, &factory);
+        host_tree.server_session = host_session;
+        TownNetSession* host_net = host_tree.get_root()->add_child<TownNetSession>();
+
+        SceneTree c2_tree;
+        c2_tree.registry = &net_reg;
+        c2_tree.res_root = resources;
+        c2_tree.online = &c2_acc;
+        ServerSession* c2_session = c2_tree.get_root()->add_child<ServerSession>(c2_acc, &ip, &factory);
+        c2_tree.server_session = c2_session;
+        TownNetSession* c2_net = c2_tree.get_root()->add_child<TownNetSession>();
+
+        SceneError err;
+        CHECK(host_tree.change_scene_now("res://scenes/menu.scene", &err));
+        CHECK(c2_tree.change_scene_now("res://scenes/room.scene", &err));
+
+        host_session->start_hosting(4);
+        host_tree.advance(host_tree.get_physics_delta());
+        host_acc.wait();
+        host_tree.advance(host_tree.get_physics_delta());
+
+        c2_session->refresh_servers();
+        c2_tree.advance(c2_tree.get_physics_delta());
+        c2_acc.wait();
+        c2_tree.advance(c2_tree.get_physics_delta());
+        CHECK(c2_session->join_server(0));
+        for (int i = 0; i < 4; ++i) {
+            host_tree.advance(host_tree.get_physics_delta());
+            c2_tree.advance(c2_tree.get_physics_delta());
+        }
+        CHECK(host_session->get_members().size() == 2 && c2_session->get_members().size() == 2);
+
+        // Host enters Town Sweep -> Client 2 pulled in -> both activate TownNetSession.
+        CHECK(host_tree.change_scene_now("res://scenes/townsweep.scene", &err));
+        host_tree.advance(host_tree.get_physics_delta());
+        c2_tree.advance(c2_tree.get_physics_delta());
+        CHECK(c2_tree.get_current_scene_path() == "res://scenes/townsweep.scene");
+        CHECK(host_net->is_active() && c2_net->is_active());
+
+        ControlledVehicle* h_p1 = find_slot_tank(host_tree, 0);
+        ControlledVehicle* c2_p2 = find_slot_tank(c2_tree, 1);
+        CHECK(h_p1 && c2_p2);
+        if (!h_p1 || !c2_p2) return;
+        const Vec2 h_start = h_p1->position;
+        const Vec2 c2_start = c2_p2->position;
+
+        host_tree.input().press("move_up");
+        c2_tree.input().press("move_up");
+        for (int i = 0; i < 60; ++i) {
+            host_tree.advance(host_tree.get_physics_delta());
+            c2_tree.advance(c2_tree.get_physics_delta());
+        }
+        CHECK((h_p1->position - h_start).length() > 10.0f);
+        CHECK((c2_p2->position - c2_start).length() > 10.0f);
+
+        // Host returns to Menu -> Client 2 returns to Room, match cleans up, room stays connected.
+        CHECK(host_tree.change_scene_now("res://scenes/menu.scene", &err));
+        host_tree.advance(host_tree.get_physics_delta());
+        c2_tree.advance(c2_tree.get_physics_delta());
+        CHECK(c2_tree.get_current_scene_path() == "res://scenes/room.scene");
+        CHECK(!host_net->is_active() && !c2_net->is_active());
+        CHECK(host_tree.tick_driver == nullptr && c2_tree.tick_driver == nullptr);
+        CHECK(host_tree.cosmetic_root == nullptr && c2_tree.cosmetic_root == nullptr);
+        CHECK(host_session->is_in_room() && c2_session->is_in_room());
+
+        host_session->shutdown();
+        c2_session->shutdown();
+        host_acc.wait();
+        c2_acc.wait();
+        std::filesystem::remove_all(dir, ec);
+    }
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
+    if (argc == 3 && std::string_view(argv[1]) == "--town-net") {
+        run_town_net_tests(argv[2]);
+        return g_failures == 0 ? 0 : 1;
+    }
     if (argc == 3 && std::string_view(argv[1]) == "--town-replication") {
         test_replication(argv[2]);
         return g_failures == 0 ? 0 : 1;
