@@ -27,6 +27,7 @@ add_library(pocket_engine STATIC
     src/engine/input_prompts.cpp
     src/engine/node.cpp
     src/engine/node2d.cpp
+    src/engine/net/virtual_connection.cpp
     src/engine/platform.cpp
     src/engine/platform_headless.cpp
     src/engine/save_data.cpp

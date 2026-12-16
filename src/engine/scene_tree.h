@@ -178,6 +178,7 @@ public:
 
     // The current scene: a child of the root, replaced by these calls.
     Node* get_current_scene() const { return current_scene_; }
+    const std::string& get_current_scene_path() const { return current_scene_path_; }
     // Loads a scene file and makes it the current scene right away.
     // Returns false (keeping the old scene) and fills `error` on failure.
     bool change_scene_now(std::string_view path, SceneError* error);

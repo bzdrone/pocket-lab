@@ -275,8 +275,11 @@ private:
         canvas.draw_text({kLeft + 16, 72}, heading, heading_col, 2);
 
         const int count = static_cast<int>(members.size());
-        const std::string line2 =
+        std::string line2 =
             "ROOM: " + upper(room_name) + "   PLAYERS: " + format_players(count, max_p);
+        if (!session->get_active_room_scene().empty()) {
+            line2 += "   IN GAME";
+        }
         canvas.draw_text({kLeft + 16, 98}, truncate_text(line2, 70), kSand, 1);
 
         if (!session->get_status_message().empty()) {

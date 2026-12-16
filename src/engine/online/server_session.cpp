@@ -4,6 +4,7 @@
 #include <utility>
 
 #include "engine/online/json.h"
+#include "engine/scene_tree.h"
 
 namespace pocket {
 namespace {
@@ -23,12 +24,54 @@ std::string make_reject_json(const std::string& reason) {
     return "{\"type\":\"reject\",\"reason\":" + quote_json(reason) + "}";
 }
 
+bool is_lobby_scene(std::string_view path) {
+    if (path.empty()) return true;
+    const size_t slash = path.find_last_of("/\\");
+    const std::string_view base = slash == std::string_view::npos ? path : path.substr(slash + 1);
+    return base == "menu.scene" || base == "online.scene" ||
+           base == "servers.scene" || base == "room.scene";
+}
+
+bool is_safe_res_scene(std::string_view path) {
+    constexpr std::string_view kPrefix = "res://scenes/";
+    constexpr std::string_view kSuffix = ".scene";
+    if (path.size() <= kPrefix.size() + kSuffix.size()) return false;
+    if (path.compare(0, kPrefix.size(), kPrefix) != 0) return false;
+    if (path.compare(path.size() - kSuffix.size(), kSuffix.size(), kSuffix) != 0) return false;
+    if (path.find("..") != std::string_view::npos) return false;
+    if (path.find('\\') != std::string_view::npos) return false;
+    return true;
+}
+
+std::string canonicalize_game_scene(std::string_view path) {
+    if (is_lobby_scene(path)) return {};
+    if (is_safe_res_scene(path)) return std::string(path);
+    std::string normalized(path);
+    for (char& c : normalized) {
+        if (c == '\\') c = '/';
+    }
+    const size_t pos = normalized.find("/scenes/");
+    if (pos == std::string::npos) return {};
+    std::string candidate = "res://" + normalized.substr(pos + 1);
+    return is_safe_res_scene(candidate) ? candidate : std::string();
+}
+
+std::string make_scene_json(uint64_t seq, const std::string& scene) {
+    return "{\"type\":\"scene\",\"seq\":" + std::to_string(seq) +
+           ",\"scene\":" + quote_json(scene) + "}";
+}
+
 std::string encode_roster_json(const std::string& room_name, int max_players,
-                               const std::vector<RoomMember>& members) {
+                               const std::vector<RoomMember>& members,
+                               const std::string& active_scene, uint64_t scene_seq) {
     std::string out = "{\"type\":\"roster\",\"room_name\":";
     out += quote_json(room_name);
     out += ",\"max_players\":";
     out += std::to_string(max_players);
+    out += ",\"scene\":";
+    out += quote_json(active_scene);
+    out += ",\"scene_seq\":";
+    out += std::to_string(scene_seq);
     out += ",\"members\":[";
     for (size_t i = 0; i < members.size(); ++i) {
         if (i > 0) out += ',';
@@ -196,6 +239,11 @@ void ServerSession::start_hosting(int max_players) {
     room_max_players_ = config_.max_players;
     room_connected_ = true;
     hello_sent_ = false;
+    active_room_scene_.clear();
+    room_scene_seq_ = 0;
+    last_observed_scene_ = get_tree() ? get_tree()->get_current_scene_path() : std::string();
+    pulled_scene_.clear();
+    pending_scene_change_.clear();
 
     mode_ = Mode::Hosting;
     registered_ = false;
@@ -456,6 +504,57 @@ void ServerSession::pump_host_room(double elapsed) {
     }
 
     if (membership_changed) rebuild_host_members_and_broadcast();
+
+    if (SceneTree* tree = get_tree()) {
+        const std::string& cur = tree->get_current_scene_path();
+        if (!cur.empty() && cur != last_observed_scene_) {
+            set_host_scene(cur);
+        }
+    }
+}
+
+void ServerSession::set_host_scene(std::string_view scene_path) {
+    if (mode_ != Mode::Hosting) return;
+    last_observed_scene_ = std::string(scene_path);
+    const std::string canonical = canonicalize_game_scene(scene_path);
+    if (canonical.empty()) {
+        if (!active_room_scene_.empty()) {
+            active_room_scene_.clear();
+            ++room_scene_seq_;
+            broadcast_room_scene();
+        }
+        return;
+    }
+    // Solo stays solo: don't broadcast or mark in-game when no peer is in the room.
+    if (members_.size() < 2) return;
+    if (canonical != active_room_scene_) {
+        active_room_scene_ = canonical;
+        ++room_scene_seq_;
+        broadcast_room_scene();
+    }
+}
+
+std::string ServerSession::take_pending_scene_change() {
+    std::string out = std::move(pending_scene_change_);
+    pending_scene_change_.clear();
+    return out;
+}
+
+void ServerSession::apply_pending_scene_change() {
+    if (pending_scene_change_.empty()) return;
+    if (SceneTree* tree = get_tree()) {
+        tree->change_scene_to_file(pending_scene_change_);
+        pending_scene_change_.clear();
+    }
+}
+
+void ServerSession::broadcast_room_scene() {
+    const std::string payload = make_scene_json(room_scene_seq_, active_room_scene_);
+    for (auto& peer : peers_) {
+        if (peer.admitted && peer.conn && peer.conn->get_state() != Connection::State::Closed) {
+            peer.conn->send(payload, Delivery::Reliable);
+        }
+    }
 }
 
 void ServerSession::pump_client_room() {
@@ -480,6 +579,17 @@ void ServerSession::pump_client_room() {
             if (!name.empty()) room_name_ = name;
             const double max_p = msg.get_number("max_players", -1);
             if (max_p >= 0) room_max_players_ = static_cast<int>(max_p);
+            const std::string scene = msg.get_string("scene");
+            if (scene.empty() || is_safe_res_scene(scene)) {
+                const double seq = msg.get_number("scene_seq", -1);
+                if (seq >= 0) {
+                    const uint64_t u_seq = static_cast<uint64_t>(seq);
+                    if (u_seq >= room_scene_seq_) {
+                        room_scene_seq_ = u_seq;
+                        active_room_scene_ = scene;
+                    }
+                }
+            }
             const JsonValue* arr = msg.get("members");
             if (arr && arr->kind == JsonValue::Kind::Array) {
                 std::vector<RoomMember> updated;
@@ -497,31 +607,72 @@ void ServerSession::pump_client_room() {
             }
             room_connected_ = true;
             status_message_ = "connected";
+        } else if (type == "scene") {
+            const double seq_num = msg.get_number("seq", 0);
+            const uint64_t seq = seq_num > 0 ? static_cast<uint64_t>(seq_num) : 0;
+            const std::string scene = msg.get_string("scene");
+            if ((scene.empty() || is_safe_res_scene(scene)) && seq > room_scene_seq_) {
+                room_scene_seq_ = seq;
+                active_room_scene_ = scene;
+                if (!scene.empty()) {
+                    pulled_scene_ = scene;
+                    pending_scene_change_ = scene;
+                } else {
+                    const bool still_in_pulled =
+                        !pulled_scene_.empty() &&
+                        (!get_tree() || get_tree()->get_current_scene_path() == pulled_scene_);
+                    if (still_in_pulled) {
+                        pending_scene_change_ = "res://scenes/room.scene";
+                    }
+                    pulled_scene_.clear();
+                }
+            }
         } else if (type == "reject") {
             const std::string reason = msg.get_string("reason");
+            const bool return_to_servers =
+                !pulled_scene_.empty() &&
+                (!get_tree() || get_tree()->get_current_scene_path() == pulled_scene_);
             close_room_connections(nullptr);
             joined_ = ServerListing{};
             mode_ = Mode::Idle;
             status_message_ = reason.empty() ? "room rejected connection" : reason;
             if (can_use()) refresh_requested_ = true;
+            if (return_to_servers) {
+                pending_scene_change_ = "res://scenes/servers.scene";
+                apply_pending_scene_change();
+            }
             return;
         } else if (type == "closed") {
+            const bool return_to_servers =
+                !pulled_scene_.empty() &&
+                (!get_tree() || get_tree()->get_current_scene_path() == pulled_scene_);
             close_room_connections(nullptr);
             joined_ = ServerListing{};
             mode_ = Mode::Idle;
             status_message_ = "room closed";
             if (can_use()) refresh_requested_ = true;
+            if (return_to_servers) {
+                pending_scene_change_ = "res://scenes/servers.scene";
+                apply_pending_scene_change();
+            }
             return;
         }
     }
 
     if (client_conn_ && client_conn_->get_state() == Connection::State::Closed) {
+        const bool return_to_servers =
+            !pulled_scene_.empty() &&
+            (!get_tree() || get_tree()->get_current_scene_path() == pulled_scene_);
         close_room_connections(nullptr);
         joined_ = ServerListing{};
         mode_ = Mode::Idle;
         status_message_ = "disconnected from room";
         if (can_use()) refresh_requested_ = true;
+        if (return_to_servers) {
+            pending_scene_change_ = "res://scenes/servers.scene";
+        }
     }
+    apply_pending_scene_change();
 }
 
 void ServerSession::rebuild_host_members_and_broadcast() {
@@ -539,7 +690,9 @@ void ServerSession::rebuild_host_members_and_broadcast() {
         config_.players = new_players;
         dirty_ = true;
     }
-    const std::string payload = encode_roster_json(config_.display_name, config_.max_players, members_);
+    const std::string payload =
+        encode_roster_json(config_.display_name, config_.max_players, members_,
+                           active_room_scene_, room_scene_seq_);
     for (auto& peer : peers_) {
         if (peer.admitted && peer.conn) peer.conn->send(payload, Delivery::Reliable);
     }
@@ -574,6 +727,11 @@ void ServerSession::close_room_connections(const char* notify_type) {
     room_name_.clear();
     room_max_players_ = 0;
     members_.clear();
+    active_room_scene_.clear();
+    room_scene_seq_ = 0;
+    last_observed_scene_.clear();
+    pulled_scene_.clear();
+    pending_scene_change_.clear();
 }
 
 void ServerSession::sync_account() {

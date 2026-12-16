@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "engine/net/connection.h"
+#include "engine/net/virtual_connection.h"
 #include "engine/online/credential.h"
 #include "engine/online/game_services.h"
 #include "engine/online/json.h"
@@ -670,62 +671,86 @@ void test_tcp_connection_loopback() {
     CHECK(client->get_state() == Connection::State::Closed);
 }
 
-struct MemoryLink {
-    std::deque<std::string> c_to_s;
-    std::deque<std::string> s_to_c;
-    bool c_closed = false;
-    bool s_closed = false;
-    bool accepted = false;
-};
+void test_virtual_connection_pair() {
+    // 1. Bidirectional send/poll for both Reliable and Unreliable delivery.
+    {
+        auto pair = create_virtual_connection_pair();
+        CHECK(pair.a->is_connected() && pair.b->is_connected());
+        CHECK(pair.a->send("one", Delivery::Reliable));
+        CHECK(pair.a->send("two", Delivery::Unreliable));
+        CHECK(pair.b->send("back", Delivery::Reliable));
 
-class MemoryConnection final : public Connection {
-public:
-    MemoryConnection(std::shared_ptr<MemoryLink> link, bool is_server)
-        : link_(std::move(link)), server_(is_server) {}
+        std::vector<std::string> in_b;
+        pair.b->poll(&in_b);
+        CHECK(in_b.size() == 2 && in_b[0] == "one" && in_b[1] == "two");
 
-    State get_state() const override {
-        if (closed_ || !link_) return State::Closed;
-        if (!server_ && !link_->accepted) return State::Connecting;
-        return State::Connected;
+        std::vector<std::string> in_a;
+        pair.a->poll(&in_a);
+        CHECK(in_a.size() == 1 && in_a[0] == "back");
+
+        // Drain-before-close: closing a after sending lets b read final messages first.
+        CHECK(pair.a->send("final", Delivery::Reliable));
+        pair.a->close();
+        CHECK(pair.a->get_state() == Connection::State::Closed);
+        CHECK(!pair.a->send("after", Delivery::Reliable));
+        CHECK(pair.b->get_state() == Connection::State::Connected);
+
+        in_b.clear();
+        pair.b->poll(&in_b);
+        CHECK(in_b.size() == 1 && in_b[0] == "final");
+        CHECK(pair.b->get_state() == Connection::State::Closed);
+        CHECK(!pair.b->send("late", Delivery::Reliable));
     }
 
-    bool send(std::string_view message, Delivery) override {
-        if (get_state() == State::Closed || !link_) return false;
-        auto& q = server_ ? link_->s_to_c : link_->c_to_s;
-        q.emplace_back(message);
-        return true;
+    // 2. Closing with empty incoming queue immediately shows Closed on peer.
+    {
+        auto pair = create_virtual_connection_pair();
+        pair.a->close();
+        CHECK(pair.b->get_state() == Connection::State::Closed);
+    }
+}
+
+struct PendingVirtualLink {
+    ConnectionPair pair;
+    std::shared_ptr<bool> accepted = std::make_shared<bool>(false);
+};
+
+class PendingClientConnection final : public Connection {
+public:
+    PendingClientConnection(std::unique_ptr<Connection> inner, std::shared_ptr<bool> accepted)
+        : inner_(std::move(inner)), accepted_(std::move(accepted)) {}
+
+    State get_state() const override {
+        if (!inner_) return State::Closed;
+        const State inner_state = inner_->get_state();
+        if (inner_state == State::Closed) return State::Closed;
+        if (!*accepted_) return State::Connecting;
+        return inner_state;
+    }
+
+    bool send(std::string_view message, Delivery delivery) override {
+        if (!*accepted_ || !inner_) return false;
+        return inner_->send(message, delivery);
     }
 
     void poll(std::vector<std::string>* incoming) override {
-        if (closed_ || !link_) return;
-        if (!server_ && !link_->accepted) return;
-        auto& in = server_ ? link_->c_to_s : link_->s_to_c;
-        while (!in.empty()) {
-            if (incoming) incoming->push_back(std::move(in.front()));
-            in.pop_front();
-        }
-        const bool peer_closed = server_ ? link_->c_closed : link_->s_closed;
-        if (peer_closed) closed_ = true;
+        if (!*accepted_ || !inner_) return;
+        inner_->poll(incoming);
     }
 
     void close() override {
-        if (link_) {
-            if (server_) link_->s_closed = true;
-            else link_->c_closed = true;
-        }
-        closed_ = true;
+        if (inner_) inner_->close();
     }
 
 private:
-    std::shared_ptr<MemoryLink> link_;
-    bool server_ = false;
-    bool closed_ = false;
+    std::unique_ptr<Connection> inner_;
+    std::shared_ptr<bool> accepted_;
 };
 
 struct MemoryFactoryState {
     struct Slot {
         bool open = false;
-        std::deque<std::shared_ptr<MemoryLink>> pending;
+        std::deque<PendingVirtualLink> pending;
     };
     std::map<uint16_t, Slot> listeners;
 };
@@ -744,10 +769,10 @@ public:
         if (!open_ || !state_) return nullptr;
         auto it = state_->listeners.find(port_);
         if (it == state_->listeners.end() || it->second.pending.empty()) return nullptr;
-        auto link = std::move(it->second.pending.front());
+        PendingVirtualLink link = std::move(it->second.pending.front());
         it->second.pending.pop_front();
-        link->accepted = true;
-        return std::make_unique<MemoryConnection>(std::move(link), true);
+        *link.accepted = true;
+        return std::move(link.pair.a);
     }
 
     void close() override {
@@ -776,13 +801,14 @@ public:
     std::unique_ptr<Connection> connect(std::string_view, uint16_t port) override {
         auto it = state_->listeners.find(port);
         if (it == state_->listeners.end() || !it->second.open) {
-            auto conn = std::make_unique<MemoryConnection>(nullptr, false);
-            conn->close();
-            return conn;
+            auto dead = create_virtual_connection_pair();
+            dead.a->close();
+            return std::move(dead.b);
         }
-        auto link = std::make_shared<MemoryLink>();
-        it->second.pending.push_back(link);
-        return std::make_unique<MemoryConnection>(std::move(link), false);
+        PendingVirtualLink link{create_virtual_connection_pair(), std::make_shared<bool>(false)};
+        auto client_conn = std::make_unique<PendingClientConnection>(std::move(link.pair.b), link.accepted);
+        it->second.pending.push_back(std::move(link));
+        return client_conn;
     }
 
 private:
@@ -903,6 +929,122 @@ void test_room_membership_and_roster() {
     host_acc.wait();
 }
 
+void test_room_scene_sync() {
+    const std::string dir = temp_dir("room_scene_sync");
+    const std::string host_cred = dir + "/host-cred";
+    const std::string c1_cred = dir + "/c1-cred";
+    const std::string c2_cred = dir + "/c2-cred";
+    CHECK(write_credential(host_cred, Credential{kService, "p_host", "Host Pilot", kRefresh}));
+    CHECK(write_credential(c1_cred, Credential{kService, "p_c1", "Wing One", kRefresh}));
+    CHECK(write_credential(c2_cred, Credential{kService, "p_c2", "Wing Two", kRefresh}));
+
+    MemoryConnectionFactory conn_factory;
+    FixedLocalIpProvider ip("192.168.1.10");
+
+    FakeTransport host_net, c1_net, c2_net;
+    OnlineAccount host_acc(&host_net, host_cred);
+    OnlineAccount c1_acc(&c1_net, c1_cred);
+    OnlineAccount c2_acc(&c2_net, c2_cred);
+    host_acc.load();
+    c1_acc.load();
+    c2_acc.load();
+
+    ServerSession host(host_acc, &ip, &conn_factory);
+    ServerSession c1(c1_acc, &ip, &conn_factory);
+    ServerSession c2(c2_acc, &ip, &conn_factory);
+
+    // Host starts a 4-player room.
+    host_net.replies.push_back(HttpResponse{200, R"({"access_token":"th","expires_in":900})", ""});
+    host_net.replies.push_back(HttpResponse{200,
+        R"({"server_id":"s_1","service":"pocketlab.1","reach":"lan","lan_address":"192.168.1.10","port":6869,"expires_at":"2026-12-15T17:01:30Z","refresh_after":30})",
+        ""});
+    host.start_hosting(4);
+    host.pump(0);
+    host_acc.wait();
+    host.pump(0);
+
+    // Solo stays solo: entering a game with 1 member does not set active_room_scene.
+    host.set_host_scene("res://scenes/townsweep.scene");
+    CHECK(host.get_active_room_scene().empty());
+    host.set_host_scene("res://scenes/menu.scene");
+
+    // Client 1 joins -> 2 members.
+    c1_net.replies.push_back(HttpResponse{200, R"({"access_token":"t1","expires_in":900})", ""});
+    c1_net.replies.push_back(HttpResponse{200,
+        R"({"service":"pocketlab.1","servers":[{"server_id":"s_1","display_name":"Host Pilot Room","address":"192.168.1.10","port":6869,"reach":"lan","players":1,"max_players":4}]})",
+        ""});
+    c1.refresh_servers();
+    c1.pump(0);
+    c1_acc.wait();
+    c1.pump(0);
+    CHECK(c1.join_server(0));
+    host.pump(0);
+    c1.pump(0);
+    host.pump(0);
+    c1.pump(0);
+    CHECK(c1.get_members().size() == 2 && c1.take_pending_scene_change().empty());
+
+    // Host enters Town Sweep -> Client 1 is pulled in.
+    host.set_host_scene("res://scenes/townsweep.scene");
+    CHECK(host.get_active_room_scene() == "res://scenes/townsweep.scene");
+    c1.pump(0);
+    CHECK(c1.get_active_room_scene() == "res://scenes/townsweep.scene");
+    CHECK(c1.take_pending_scene_change() == "res://scenes/townsweep.scene");
+
+    // Client 2 joins mid-match -> sees active scene in roster, not pulled mid-match.
+    c2_net.replies.push_back(HttpResponse{200, R"({"access_token":"t2","expires_in":900})", ""});
+    c2_net.replies.push_back(HttpResponse{200,
+        R"({"service":"pocketlab.1","servers":[{"server_id":"s_1","display_name":"Host Pilot Room","address":"192.168.1.10","port":6869,"reach":"lan","players":2,"max_players":4}]})",
+        ""});
+    c2.refresh_servers();
+    c2.pump(0);
+    c2_acc.wait();
+    c2.pump(0);
+    CHECK(c2.join_server(0));
+    host.pump(0);
+    c2.pump(0);
+    host.pump(0);
+    c2.pump(0);
+    c1.pump(0);
+    CHECK(c2.get_active_room_scene() == "res://scenes/townsweep.scene");
+    CHECK(c2.take_pending_scene_change().empty());
+
+    // Host returns to menu -> Client 1 (pulled) returns to room.scene; Client 2 stays put.
+    host.set_host_scene("res://scenes/menu.scene");
+    CHECK(host.get_active_room_scene().empty());
+    c1.pump(0);
+    c2.pump(0);
+    CHECK(c1.get_active_room_scene().empty() && c2.get_active_room_scene().empty());
+    CHECK(c1.take_pending_scene_change() == "res://scenes/room.scene");
+    CHECK(c2.take_pending_scene_change().empty());
+
+    // Reject unsafe scene paths over the wire if host sends malformed scenes.
+    host.set_host_scene("../escape.scene");
+    host.set_host_scene("C:/evil.scene");
+    host.set_host_scene("res://scenes/foo.txt");
+    CHECK(host.get_active_room_scene().empty());
+
+    // Host launches again -> both C1 and C2 get pulled in; Host stops hosting -> both sent to servers.scene.
+    host.set_host_scene("res://scenes/townsweep.scene");
+    c1.pump(0);
+    c2.pump(0);
+    CHECK(c1.take_pending_scene_change() == "res://scenes/townsweep.scene");
+    CHECK(c2.take_pending_scene_change() == "res://scenes/townsweep.scene");
+
+    host_net.replies.push_back(HttpResponse{204, "", ""});
+    c1_net.replies.push_back(HttpResponse{200, R"({"service":"pocketlab.1","servers":[]})", ""});
+    c2_net.replies.push_back(HttpResponse{200, R"({"service":"pocketlab.1","servers":[]})", ""});
+    host.stop_hosting();
+    c1.pump(0);
+    c2.pump(0);
+    CHECK(c1.take_pending_scene_change() == "res://scenes/servers.scene");
+    CHECK(c2.take_pending_scene_change() == "res://scenes/servers.scene");
+
+    c1_acc.wait();
+    c2_acc.wait();
+    host_acc.wait();
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -921,7 +1063,9 @@ int main(int argc, char** argv) {
     test_local_ip_target_and_server_client();
     test_server_session_lifecycle_and_errors();
     test_tcp_connection_loopback();
+    test_virtual_connection_pair();
     test_room_membership_and_roster();
+    test_room_scene_sync();
     if (g_failures == 0) std::printf("online_tests: all passed\n");
     return g_failures == 0 ? 0 : 1;
 }

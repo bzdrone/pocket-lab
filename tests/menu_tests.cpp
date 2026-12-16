@@ -1,11 +1,16 @@
 // Menu navigation, page and utility actions, and BackNavigator tests.
 
 #include <cstdio>
+#include <deque>
 #include <filesystem>
 #include <fstream>
+#include <map>
+#include <memory>
 #include <string>
 
 #include "engine/canvas.h"
+#include "engine/net/connection.h"
+#include "engine/net/virtual_connection.h"
 #include "engine/node2d.h"
 #include "engine/online/credential.h"
 #include "engine/online/local_ip.h"
@@ -47,6 +52,12 @@ struct RecordingCanvas : Canvas {
     bool has_prefix(std::string_view prefix) const {
         for (const auto& c : calls) {
             if (c.text.rfind(prefix, 0) == 0) return true;
+        }
+        return false;
+    }
+    bool has_substring(std::string_view substr) const {
+        for (const auto& c : calls) {
+            if (c.text.find(substr) != std::string::npos) return true;
         }
         return false;
     }
@@ -646,6 +657,211 @@ void test_servers_and_room_navigation() {
     std::filesystem::remove_all(dir, ec);
 }
 
+void test_room_host_pulls_client_into_game() {
+    struct StubRoomHttp final : HttpTransport {
+        HttpResponse send(const HttpRequest& req) override {
+            if (req.url.find("/servers") == std::string::npos) {
+                return {200, R"({"access_token":"tok","expires_in":900})", ""};
+            }
+            if (req.method == "GET") {
+                return {200,
+                        R"({"service":"pocketlab.1","servers":[{"server_id":"s_1","display_name":"Host Pilot Room","address":"192.168.1.10","port":6869,"reach":"lan","players":1,"max_players":4}]})",
+                        ""};
+            }
+            if (req.method == "POST") {
+                return {200,
+                        R"({"server_id":"s_1","service":"pocketlab.1","reach":"lan","lan_address":"192.168.1.10","port":6869,"expires_at":"2026-12-16T18:00:00Z","refresh_after":60})",
+                        ""};
+            }
+            if (req.method == "DELETE") return {204, "", ""};
+            return {503, "", ""};
+        }
+    };
+
+    class VirtualConnectionFactory final : public ConnectionFactory {
+    public:
+        std::unique_ptr<ConnectionListener> listen(uint16_t port) override {
+            auto& slot = state_->listeners[port];
+            if (slot.open) return std::make_unique<Listener>(state_, port, false);
+            slot.open = true;
+            slot.pending.clear();
+            return std::make_unique<Listener>(state_, port, true);
+        }
+
+        std::unique_ptr<Connection> connect(std::string_view, uint16_t port) override {
+            auto it = state_->listeners.find(port);
+            if (it == state_->listeners.end() || !it->second.open) {
+                auto dead = create_virtual_connection_pair();
+                dead.a->close();
+                return std::move(dead.b);
+            }
+            ConnectionPair pair = create_virtual_connection_pair();
+            it->second.pending.push_back(std::move(pair.a));
+            return std::move(pair.b);
+        }
+
+    private:
+        struct State {
+            struct Slot {
+                bool open = false;
+                std::deque<std::unique_ptr<Connection>> pending;
+            };
+            std::map<uint16_t, Slot> listeners;
+        };
+
+        class Listener final : public ConnectionListener {
+        public:
+            Listener(std::shared_ptr<State> state, uint16_t port, bool open)
+                : state_(std::move(state)), port_(port), open_(open) {}
+            ~Listener() override { close(); }
+            bool is_open() const override { return open_; }
+            uint16_t get_port() const override { return port_; }
+            std::unique_ptr<Connection> accept() override {
+                if (!open_ || !state_) return nullptr;
+                auto it = state_->listeners.find(port_);
+                if (it == state_->listeners.end() || it->second.pending.empty()) return nullptr;
+                auto conn = std::move(it->second.pending.front());
+                it->second.pending.pop_front();
+                return conn;
+            }
+            void close() override {
+                if (open_ && state_) state_->listeners[port_].open = false;
+                open_ = false;
+            }
+
+        private:
+            std::shared_ptr<State> state_;
+            uint16_t port_ = 0;
+            bool open_ = false;
+        };
+
+        std::shared_ptr<State> state_ = std::make_shared<State>();
+    };
+
+    const NodeRegistry reg = make_registry();
+    const std::filesystem::path dir = std::filesystem::path("build/test-tmp/menu-room-pull-test");
+    std::error_code ec;
+    std::filesystem::remove_all(dir, ec);
+    std::filesystem::create_directories(dir, ec);
+    const std::string host_cred = (dir / "host-cred").string();
+    const std::string client_cred = (dir / "client-cred").string();
+    CHECK(write_credential(host_cred, Credential{"https://service.test", "p_host", "Host Pilot", "p_host.r.sec.tag"}));
+    CHECK(write_credential(client_cred, Credential{"https://service.test", "p_c1", "Wing One", "p_c1.r.sec.tag"}));
+
+    StubRoomHttp host_net, client_net;
+    OnlineAccount host_acc(&host_net, host_cred);
+    OnlineAccount client_acc(&client_net, client_cred);
+    host_acc.load();
+    client_acc.load();
+    FixedLocalIpProvider ip("192.168.1.10");
+    VirtualConnectionFactory conn_factory;
+
+    SceneTree host_tree;
+    host_tree.registry = &reg;
+    host_tree.res_root = ".";
+    host_tree.online = &host_acc;
+    ServerSession* host_session = host_tree.get_root()->add_child<ServerSession>(host_acc, &ip, &conn_factory);
+    host_tree.server_session = host_session;
+    add_back_navigator(host_tree.get_root(), true);
+
+    SceneTree client_tree;
+    client_tree.registry = &reg;
+    client_tree.res_root = ".";
+    client_tree.online = &client_acc;
+    ServerSession* client_session = client_tree.get_root()->add_child<ServerSession>(client_acc, &ip, &conn_factory);
+    client_tree.server_session = client_session;
+    add_back_navigator(client_tree.get_root(), true);
+
+    SceneError err;
+    CHECK(host_tree.change_scene_now("res://scenes/menu.scene", &err));
+    CHECK(client_tree.change_scene_now("res://scenes/servers.scene", &err));
+
+    // Host starts a 4-player room.
+    host_session->start_hosting(4);
+    host_tree.advance(host_tree.get_physics_delta());
+    host_acc.wait();
+    host_tree.advance(host_tree.get_physics_delta());
+    CHECK(host_session->is_in_room());
+
+    // Client searches and joins -> switches to Room with 2 members.
+    client_session->refresh_servers();
+    client_tree.advance(client_tree.get_physics_delta());
+    client_acc.wait();
+    client_tree.advance(client_tree.get_physics_delta());
+    for (int i = 0; i < 4; ++i) tap(client_tree, "move_down");
+    tap(client_tree, "fire");
+    CHECK(client_tree.get_current_scene_path() == "res://scenes/room.scene");
+
+    for (int i = 0; i < 4; ++i) {
+        host_tree.advance(host_tree.get_physics_delta());
+        client_tree.advance(client_tree.get_physics_delta());
+    }
+    CHECK(host_session->get_members().size() == 2);
+    CHECK(client_session->is_room_connected() && client_session->get_members().size() == 2);
+
+    // Host launches Side Yard -> Client is automatically pulled into res://scenes/side.scene.
+    tap(host_tree, "move_right");
+    tap(host_tree, "fire");
+    CHECK(host_tree.get_current_scene_path() == "res://scenes/side.scene");
+    host_tree.advance(host_tree.get_physics_delta());
+    client_tree.advance(client_tree.get_physics_delta());
+    CHECK(client_tree.get_current_scene_path() == "res://scenes/side.scene");
+
+    // Client backs out locally via PauseMenu -> MAIN MENU; remains connected and isn't yanked back.
+    tap(client_tree, "back");
+    CHECK(client_tree.paused);
+    tap(client_tree, "move_down");
+    tap(client_tree, "move_down");
+    tap(client_tree, "fire");
+    CHECK(client_tree.get_current_scene_path() == "res://scenes/menu.scene");
+    CHECK(client_session->is_in_room());
+    for (int i = 0; i < 4; ++i) {
+        host_tree.advance(host_tree.get_physics_delta());
+        client_tree.advance(client_tree.get_physics_delta());
+    }
+    CHECK(client_tree.get_current_scene_path() == "res://scenes/menu.scene");
+
+    // Client opens Room and sees IN GAME header status.
+    tap(client_tree, "servers");
+    CHECK(client_tree.get_current_scene_path() == "res://scenes/room.scene");
+    RecordingCanvas c_room;
+    client_tree.draw(c_room);
+    CHECK(c_room.has_substring("IN GAME"));
+
+    // Host returns to Menu -> active_room_scene clears; Client already on Room stays there.
+    tap(host_tree, "back");
+    tap(host_tree, "move_down");
+    tap(host_tree, "move_down");
+    tap(host_tree, "fire");
+    CHECK(host_tree.get_current_scene_path() == "res://scenes/menu.scene");
+    host_tree.advance(host_tree.get_physics_delta());
+    client_tree.advance(client_tree.get_physics_delta());
+    CHECK(host_session->get_active_room_scene().empty());
+    CHECK(client_session->get_active_room_scene().empty());
+    CHECK(client_tree.get_current_scene_path() == "res://scenes/room.scene");
+
+    // Host launches Input Test -> Client pulled in -> Host returns to Menu -> Client returns to Room.
+    tap(host_tree, "move_right");
+    tap(host_tree, "move_down");
+    tap(host_tree, "fire");
+    CHECK(host_tree.get_current_scene_path() == "res://scenes/input.scene");
+    host_tree.advance(host_tree.get_physics_delta());
+    client_tree.advance(client_tree.get_physics_delta());
+    CHECK(client_tree.get_current_scene_path() == "res://scenes/input.scene");
+
+    tap(host_tree, "back");
+    CHECK(host_tree.get_current_scene_path() == "res://scenes/menu.scene");
+    host_tree.advance(host_tree.get_physics_delta());
+    client_tree.advance(client_tree.get_physics_delta());
+    CHECK(client_tree.get_current_scene_path() == "res://scenes/room.scene");
+
+    host_session->shutdown();
+    client_session->shutdown();
+    host_acc.wait();
+    client_acc.wait();
+    std::filesystem::remove_all(dir, ec);
+}
+
 }  // namespace
 
 int main() {
@@ -658,6 +874,7 @@ int main() {
     test_menu_servers_button_requires_sign_in();
     test_local_service_badge();
     test_servers_and_room_navigation();
+    test_room_host_pulls_client_into_game();
     if (g_failures > 0) {
         std::printf("%d failures\n", g_failures);
         return 1;

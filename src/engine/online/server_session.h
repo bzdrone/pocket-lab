@@ -44,7 +44,11 @@ public:
     const std::vector<RoomMember>& get_members() const { return members_; }
     int get_room_max_players() const;
     std::string get_room_name() const;
+    const std::string& get_active_room_scene() const { return active_room_scene_; }
     const std::string& get_status_message() const { return status_message_; }
+
+    void set_host_scene(std::string_view scene_path);
+    std::string take_pending_scene_change();
 
     void set_default_service(std::string service);
     void set_default_port(int port);
@@ -89,6 +93,8 @@ private:
     void pump_room(double elapsed);
     void pump_host_room(double elapsed);
     void pump_client_room();
+    void apply_pending_scene_change();
+    void broadcast_room_scene();
     void rebuild_host_members_and_broadcast();
     void close_room_connections(const char* notify_type);
     void clear_session_state();
@@ -138,6 +144,11 @@ private:
     std::string room_name_;
     int room_max_players_ = 0;
     std::vector<RoomMember> members_;
+    std::string active_room_scene_;
+    uint64_t room_scene_seq_ = 0;
+    std::string last_observed_scene_;
+    std::string pulled_scene_;
+    std::string pending_scene_change_;
 };
 
 }  // namespace pocket
