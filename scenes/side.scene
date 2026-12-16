@@ -107,7 +107,5 @@ limit_bottom = 480
 [node name="HudLayer" type="CanvasLayer" parent="."]
 
 [node name="Hud" type="Hud" parent="HudLayer"]
-hint_action = "debug_collisions"
-hint = "SHAPES"
 
 [node name="PauseMenu" type="PauseMenu" parent="."]

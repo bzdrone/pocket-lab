@@ -2,10 +2,13 @@
 #include "game/scenes.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 
 #include "engine/input_prompts.h"
+#include "engine/online/game_services.h"
+#include "engine/online/online_account.h"
 #include "engine/scene_tree.h"
 #include "engine/scene_file.h"
 #include "engine/value.h"
@@ -396,6 +399,32 @@ void Hud::_draw(Canvas& canvas) {
         canvas.draw_text({width - 8 - 8 * static_cast<real_t>(hint_.size()), 8}, hint_,
                          Color{130, 140, 160, 255});
     }
+}
+
+std::string active_local_service_url(const SceneTree* tree) {
+    if (!tree) return {};
+    if (tree->online && tree->online->is_signed_in()) {
+        const std::string url = tree->online->get_service_url();
+        if (is_local_service_url(url)) return url;
+    }
+    if (is_local_service_url(tree->service_url_override)) return tree->service_url_override;
+    return {};
+}
+
+void draw_local_service_badge(Canvas& canvas, const SceneTree* tree) {
+    std::string url = active_local_service_url(tree);
+    if (url.empty()) return;
+    if (url.rfind("http://", 0) == 0) url.erase(0, 7);
+    for (char& ch : url) ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
+    const std::string label = "LOCAL GS  " + url;
+    const real_t x = 12.0f;
+    const real_t y = std::max(4.0f, tree->viewport_size.y - 22.0f);
+    const real_t w = 16.0f + 8.0f * static_cast<real_t>(label.size());
+    const real_t h = 18.0f;
+    canvas.set_transform({});
+    canvas.fill_rect({x, y}, {w, h}, Color{48, 34, 14, 230});
+    canvas.stroke_rect({x, y}, {w, h}, Color{235, 170, 64, 255});
+    canvas.draw_text({x + 8.0f, y + 5.0f}, label, Color{255, 210, 110, 255}, 1);
 }
 
 void DebugToggles::_physics_process(double delta) {

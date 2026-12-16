@@ -5,6 +5,7 @@
 #include <fstream>
 #include <string>
 
+#include "engine/canvas.h"
 #include "engine/node2d.h"
 #include "engine/online/credential.h"
 #include "engine/online/local_ip.h"
@@ -30,6 +31,32 @@ int g_failures = 0;
             ++g_failures;                                                    \
         }                                                                    \
     } while (0)
+
+struct RecordingCanvas : Canvas {
+    struct TextCall {
+        std::string text;
+        Color color;
+    };
+    std::vector<TextCall> calls;
+    void backend_fill_rect(Vec2, Vec2, Color) override {}
+    void backend_line(Vec2, Vec2, Color) override {}
+    void backend_fill_convex(const Vec2*, int, Color) override {}
+    void backend_text(Vec2, std::string_view text, Color color, int) override {
+        calls.push_back({std::string(text), color});
+    }
+    bool has_prefix(std::string_view prefix) const {
+        for (const auto& c : calls) {
+            if (c.text.rfind(prefix, 0) == 0) return true;
+        }
+        return false;
+    }
+    const Color* find_color(std::string_view exact) const {
+        for (const auto& c : calls) {
+            if (c.text == exact) return &c.color;
+        }
+        return nullptr;
+    }
+};
 
 NodeRegistry make_registry() {
     NodeRegistry registry;
@@ -445,7 +472,8 @@ void test_menu_servers_button_requires_sign_in() {
     std::filesystem::create_directories(dir, ec);
     const std::string cred_path = (dir / "online-credential").string();
 
-    // 1. Signed out: neither the "servers" shortcut nor clicking kServers leaves the menu.
+    // 1. Signed out: SERVERS button renders greyed out, and shortcut/click stays on Menu.
+    Color disabled_color{};
     {
         OnlineAccount account(nullptr, cred_path);
         account.load();
@@ -456,13 +484,18 @@ void test_menu_servers_button_requires_sign_in() {
         add_back_navigator(tree.get_root(), true);
         SceneError err;
         CHECK(tree.change_scene_now("res://scenes/menu.scene", &err));
+        RecordingCanvas c;
+        tree.draw(c);
+        const Color* servers_color = c.find_color(" SERVERS");
+        CHECK(servers_color != nullptr);
+        if (servers_color) disabled_color = *servers_color;
         tap(tree, "servers");
         CHECK(tree.get_current_scene()->get_name() == "Menu");
         click_at(tree, {350.0f, 370.0f});
         CHECK(tree.get_current_scene()->get_name() == "Menu");
     }
 
-    // 2. Signed in: both the "servers" shortcut and clicking kServers open Servers, and back returns.
+    // 2. Signed in: SERVERS button renders active, and shortcut/click opens Servers.
     {
         CHECK(write_credential(cred_path, Credential{"https://service.test", "p_abc", "Pilot 4821", "p_abc.r.sec.tag"}));
         OnlineAccount account(nullptr, cred_path);
@@ -476,6 +509,10 @@ void test_menu_servers_button_requires_sign_in() {
         add_back_navigator(tree.get_root(), true);
         SceneError err;
         CHECK(tree.change_scene_now("res://scenes/menu.scene", &err));
+        RecordingCanvas c;
+        tree.draw(c);
+        const Color* servers_color = c.find_color(" SERVERS");
+        CHECK(servers_color != nullptr && servers_color->g > disabled_color.g);
 
         tap(tree, "servers");
         CHECK(tree.get_current_scene()->get_name() == "Servers");
@@ -484,6 +521,63 @@ void test_menu_servers_button_requires_sign_in() {
 
         click_at(tree, {350.0f, 370.0f});
         CHECK(tree.get_current_scene()->get_name() == "Servers");
+    }
+
+    std::filesystem::remove_all(dir, ec);
+}
+
+void test_local_service_badge() {
+    const NodeRegistry reg = make_registry();
+    const std::filesystem::path dir = std::filesystem::path("build/test-tmp/menu-local-gs-test");
+    std::error_code ec;
+    std::filesystem::remove_all(dir, ec);
+    std::filesystem::create_directories(dir, ec);
+    const std::string cred_path = (dir / "online-credential").string();
+
+    // 1. Default / real service URL: no local indicator drawn.
+    {
+        SceneTree tree;
+        tree.registry = &reg;
+        tree.res_root = ".";
+        SceneError err;
+        CHECK(tree.change_scene_now("res://scenes/menu.scene", &err));
+        RecordingCanvas c1;
+        tree.draw(c1);
+        CHECK(!c1.has_prefix("LOCAL GS"));
+
+        tree.service_url_override = "https://api.example.net";
+        RecordingCanvas c2;
+        tree.draw(c2);
+        CHECK(!c2.has_prefix("LOCAL GS"));
+    }
+
+    // 2. Signed out with local --service-url override: shows LOCAL GS badge.
+    {
+        SceneTree tree;
+        tree.registry = &reg;
+        tree.res_root = ".";
+        tree.service_url_override = "http://127.0.0.1:8080";
+        SceneError err;
+        CHECK(tree.change_scene_now("res://scenes/menu.scene", &err));
+        RecordingCanvas c;
+        tree.draw(c);
+        CHECK(c.has_prefix("LOCAL GS  127.0.0.1:8080"));
+    }
+
+    // 3. Signed in against a local service (even without CLI override): shows LOCAL GS badge.
+    {
+        CHECK(write_credential(cred_path, Credential{"http://localhost:18082", "p_loc", "Pilot 1", "p_loc.r.s.t"}));
+        OnlineAccount account(nullptr, cred_path);
+        account.load();
+        SceneTree tree;
+        tree.registry = &reg;
+        tree.res_root = ".";
+        tree.online = &account;
+        SceneError err;
+        CHECK(tree.change_scene_now("res://scenes/menu.scene", &err));
+        RecordingCanvas c;
+        tree.draw(c);
+        CHECK(c.has_prefix("LOCAL GS  LOCALHOST:18082"));
     }
 
     std::filesystem::remove_all(dir, ec);
@@ -499,6 +593,7 @@ int main() {
     test_side_yard_win_condition();
     test_side_yard_pause_menu();
     test_menu_servers_button_requires_sign_in();
+    test_local_service_badge();
     if (g_failures > 0) {
         std::printf("%d failures\n", g_failures);
         return 1;

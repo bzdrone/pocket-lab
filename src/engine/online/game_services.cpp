@@ -41,9 +41,14 @@ bool solve_challenge(std::string_view challenge, int difficulty, uint64_t* nonce
     }
 }
 
+bool is_local_service_url(std::string_view url) {
+    return url == "http://127.0.0.1" || url == "http://localhost" ||
+           url.rfind("http://127.0.0.1:", 0) == 0 || url.rfind("http://localhost:", 0) == 0;
+}
+
 bool is_allowed_service_url(std::string_view url) {
     if (url.rfind("https://", 0) == 0) return url.size() > 8;
-    return url.rfind("http://127.0.0.1:", 0) == 0 || url.rfind("http://localhost:", 0) == 0;
+    return is_local_service_url(url);
 }
 
 GameServicesClient::GameServicesClient(HttpTransport& transport, std::string base_url)

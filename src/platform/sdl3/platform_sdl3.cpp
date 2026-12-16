@@ -268,7 +268,7 @@ constexpr ButtonAction kButtonActions[] = {
 constexpr const char* kPlatformActions[] = {
     "move_left",    "move_right", "move_up",    "move_down",  "jump",
     "fire",         "accelerate", "brake",      "handbrake",  "switch_tyres",
-    "next_stage",   "restart",    "pause",      "debug_collisions", "back", "interact",
+    "next_stage",   "restart",    "pause",      "debug_collisions", "back", "interact", "servers",
 };
 
 constexpr float kStickDeadzone = 0.35f;
@@ -463,14 +463,12 @@ void Sdl3Platform::handle_event(Input& input, SDL_Event& event) {
         }
 
         case SDL_EVENT_MOUSE_MOTION:
-            ++mouse_events_;
             if (p.kind == PointerKind::Pen || active_finger_ != 0) break;
             p.kind = PointerKind::Mouse;
             p.position = {event.motion.x, event.motion.y};
             break;
         case SDL_EVENT_MOUSE_BUTTON_DOWN:
         case SDL_EVENT_MOUSE_BUTTON_UP:
-            ++mouse_events_;
             if (event.button.down) {
                 input.set_active_device(InputDevice::KeyboardMouse);
             }
@@ -483,7 +481,6 @@ void Sdl3Platform::handle_event(Input& input, SDL_Event& event) {
             break;
 
         case SDL_EVENT_FINGER_DOWN:
-            ++touch_events_;
             input.set_active_device(InputDevice::Touch);
             if (active_finger_ != 0) break;  // only the first finger drives the pointer
             active_finger_ = event.tfinger.fingerID;
@@ -494,14 +491,12 @@ void Sdl3Platform::handle_event(Input& input, SDL_Event& event) {
             p.position = {event.tfinger.x, event.tfinger.y};
             break;
         case SDL_EVENT_FINGER_MOTION:
-            ++touch_events_;
             if (event.tfinger.fingerID == active_finger_) {
                 p.position = {event.tfinger.x, event.tfinger.y};
             }
             break;
         case SDL_EVENT_FINGER_UP:
         case SDL_EVENT_FINGER_CANCELED:
-            ++touch_events_;
             if (event.tfinger.fingerID == active_finger_) {
                 active_finger_ = 0;
                 p.down = false;
@@ -511,19 +506,16 @@ void Sdl3Platform::handle_event(Input& input, SDL_Event& event) {
             break;
 
         case SDL_EVENT_PEN_PROXIMITY_IN:
-            ++pen_events_;
             input.set_active_device(InputDevice::Pen);
             p = PointerState{};
             p.kind = PointerKind::Pen;
             break;
         case SDL_EVENT_PEN_PROXIMITY_OUT:
-            ++pen_events_;
             p.down = false;
             p.pressure = 0;
             break;
         case SDL_EVENT_PEN_DOWN:
         case SDL_EVENT_PEN_UP:
-            ++pen_events_;
             if (event.ptouch.down) {
                 input.set_active_device(InputDevice::Pen);
             }
@@ -534,13 +526,11 @@ void Sdl3Platform::handle_event(Input& input, SDL_Event& event) {
             if (!p.down) p.pressure = 0;
             break;
         case SDL_EVENT_PEN_MOTION:
-            ++pen_events_;
             p.kind = PointerKind::Pen;
             p.position = {event.pmotion.x, event.pmotion.y};
             p.eraser = (event.pmotion.pen_state & SDL_PEN_INPUT_ERASER_TIP) != 0;
             break;
         case SDL_EVENT_PEN_AXIS:
-            ++pen_events_;
             p.kind = PointerKind::Pen;
             if (event.paxis.axis == SDL_PEN_AXIS_PRESSURE) p.pressure = event.paxis.value;
             if (event.paxis.axis == SDL_PEN_AXIS_XTILT) p.tilt.x = event.paxis.value;
@@ -717,12 +707,7 @@ void Sdl3Platform::end_frame(SceneTree& tree) {
     tree.viewport_size = {static_cast<real_t>(kScreenWidth), static_cast<real_t>(kScreenHeight)};
     tree.draw(*canvas_);
 
-    // Platform diagnostics along the bottom edge, in screen space.
     canvas_->set_transform({});
-    char line[96];
-    std::snprintf(line, sizeof line, "%s  pen:%u touch:%u mouse:%u",
-                  SDL_GetCurrentVideoDriver(), pen_events_, touch_events_, mouse_events_);
-    canvas_->draw_text({8, kScreenHeight - 20}, line, Color{120, 130, 150, 255}, 2);
 
     if (viewing) {
         canvas_->fill_rect({0, 456}, {720, 24}, {16, 26, 40});

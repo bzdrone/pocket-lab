@@ -55,6 +55,8 @@ Verbs:
                          Add `local-gs [profile]` to use an isolated save
                          directory under build/local-saves/<profile> (default:
                          host) and point --service-url at PL_LOCAL_URL.
+                         Non-host profiles pick a distinct default
+                         --server-port (e.g. client -> 6870) unless set.
   package [retro | windows]
                          Package a build (default: retro; windows zips
                          windows-native with license notices into build/package/)
@@ -147,6 +149,16 @@ has_opt() {
   return 1
 }
 
+local_profile_port() {
+  case "$1" in
+    host) printf '%s\n' "" ;;
+    client|p2|2) printf '%s\n' "6870" ;;
+    p3|3) printf '%s\n' "6871" ;;
+    p4|4) printf '%s\n' "6872" ;;
+    *) printf '%s\n' "6870" ;;
+  esac
+}
+
 cmd_run() {
   local scene="$PL_SCENE"
   local local_gs=0
@@ -176,6 +188,11 @@ cmd_run() {
       extra+=("--save-dir" "$save")
     fi
     has_opt "--service-url" "$@" || extra+=("--service-url" "$PL_LOCAL_URL")
+    if ! has_opt "--server-port" "$@"; then
+      local port
+      port="$(local_profile_port "$profile")"
+      [ -n "$port" ] && extra+=("--server-port" "$port")
+    fi
   fi
   "$ROOT/build/$PL_PRESET/$BIN_NAME" "${extra[@]}" "$@"
 }

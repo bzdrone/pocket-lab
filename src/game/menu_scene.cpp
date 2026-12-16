@@ -49,6 +49,9 @@ constexpr Color kMuted{150, 168, 188, 255};
 constexpr Color kCardFill{22, 29, 41, 255};
 constexpr Color kCardSelectedFill{30, 41, 59, 255};
 constexpr Color kCardBorder{56, 70, 92, 255};
+constexpr Color kDisabledFill{18, 22, 31, 255};
+constexpr Color kDisabledBorder{38, 46, 60, 255};
+constexpr Color kDisabledText{78, 90, 108, 255};
 
 constexpr real_t kPausePanelW = 360.0f;
 constexpr real_t kPauseRowH = 44.0f;
@@ -172,17 +175,20 @@ protected:
         auto* session = session_state(tree);
         const bool library = session && session->screen == SessionState::Screen::Library;
         canvas.draw_text({kCardX, 24}, library ? "REPLAYS" : "POCKET LAB", kSand, session ? 2 : 3);
-        auto button = [&](MenuBox box, std::string_view action, std::string_view label, Color color) {
-            canvas.fill_rect(box.pos, box.size, kCardFill);
-            canvas.stroke_rect(box.pos, box.size, kCardBorder);
+        auto button = [&](MenuBox box, std::string_view action, std::string_view label, Color color,
+                          bool enabled = true) {
+            canvas.fill_rect(box.pos, box.size, enabled ? kCardFill : kDisabledFill);
+            canvas.stroke_rect(box.pos, box.size, enabled ? kCardBorder : kDisabledBorder);
             auto glyph = action.empty() || touch ? PromptGlyph{} : prompt_for_action(action, device);
             if (glyph.kind == PromptGlyphKind::Text) glyph.kind = PromptGlyphKind::Badge;
             const int scale = glyph.kind == PromptGlyphKind::FaceDiamond ? 2 : 1;
             const real_t key = measure_prompt_glyph(glyph, scale);
             const real_t width = key + 8 * static_cast<real_t>(label.size());
             const Vec2 origin = box.pos + Vec2{(box.size.x - width) / 2, 18};
-            draw_prompt_glyph(canvas, origin - Vec2{0, scale == 2 ? 4.0f : 0.0f}, glyph, scale, kSand, kSand);
-            canvas.draw_text(origin + Vec2{key, 0}, label, color, 1);
+            const Color glyph_color = enabled ? kSand : kDisabledText;
+            draw_prompt_glyph(canvas, origin - Vec2{0, scale == 2 ? 4.0f : 0.0f}, glyph, scale,
+                              glyph_color, glyph_color);
+            canvas.draw_text(origin + Vec2{key, 0}, label, enabled ? color : kDisabledText, 1);
         };
         if (library) {
             button(kQuit, "back", " BACK", kSand);
@@ -212,8 +218,9 @@ protected:
             canvas.draw_text(box.pos + Vec2{52, 44}, entry.subtitle, selected ? kAccent : kMuted, 1);
         }
 
-        const bool show_servers = servers_available(tree);
-        if (show_servers) button(kServers, "servers", " SERVERS", kGood);
+        const bool show_servers = !servers_scene_.empty();
+        const bool servers_enabled = servers_available(tree);
+        if (show_servers) button(kServers, "servers", " SERVERS", kGood, servers_enabled);
         if (pages > 1) {
             button(kPrevious, "", "< PREV", kSand);
             button(kNext, "", "NEXT >", kSand);
@@ -229,6 +236,7 @@ protected:
             draw_prompt_line_centered(canvas, screen.x, hint_y, hint, prompt_for_action("fire", device),
                                       " PLAY", 1, kMuted, kSand);
         }
+        draw_local_service_badge(canvas, tree);
     }
 
 private:

@@ -12,6 +12,7 @@
 #include "engine/scene_file.h"
 #include "engine/scene_tree.h"
 #include "engine/value.h"
+#include "game/common.h"
 #include "game/scenes.h"
 #include "game/session.h"
 
@@ -135,7 +136,15 @@ protected:
                 canvas.draw_text({kLeft + 16, y + 14}, "SIGNING OUT LOSES THIS GUEST FOR GOOD.", kMuted, 1);
             }
             y += 36;
-            canvas.draw_text({kLeft + 16, y}, "SERVICE: " + upper(service_name), kMuted, 1);
+            const std::string local_url = active_local_service_url(tree);
+            if (!local_url.empty()) {
+                std::string host = local_url;
+                if (host.rfind("http://", 0) == 0) host.erase(0, 7);
+                canvas.draw_text({kLeft + 16, y}, "SERVICE: LOCAL (" + upper(host) + ")",
+                                 Color{255, 210, 110, 255}, 1);
+            } else {
+                canvas.draw_text({kLeft + 16, y}, "SERVICE: " + upper(service_name), kMuted, 1);
+            }
             if (account ? !account->has_transport() : !(recorded & SessionState::Connected)) {
                 canvas.draw_text({kLeft + 16, y + 14}, "THIS BUILD CANNOT REACH THE SERVICE YET.", kWarn, 1);
             } else if (account ? account->is_posting_result() : (recorded & SessionState::Posting)) {
@@ -166,6 +175,7 @@ protected:
             draw_prompt_line_centered(canvas, screen.x, 440.0f, "", prompt_for_action("fire", device),
                                       " SELECT", 1, kMuted, kSand);
         }
+        draw_local_service_badge(canvas, tree);
     }
 
 private:

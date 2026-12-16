@@ -113,6 +113,9 @@ bool has_enough_work(std::string_view challenge, uint64_t nonce, int difficulty)
 bool solve_challenge(std::string_view challenge, int difficulty, uint64_t* nonce,
                      const std::atomic<bool>* cancel);
 
+// True for http:// on this machine (the service's local test server).
+bool is_local_service_url(std::string_view url);
+
 // True for https:// addresses, and http:// on this machine (the service's
 // local test server).
 bool is_allowed_service_url(std::string_view url);

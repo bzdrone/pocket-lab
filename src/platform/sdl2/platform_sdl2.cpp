@@ -325,7 +325,7 @@ constexpr ButtonAction kButtonActions[] = {
 constexpr const char* kPlatformActions[] = {
     "move_left",    "move_right", "move_up",    "move_down",  "jump",
     "fire",         "accelerate", "brake",      "handbrake",  "switch_tyres",
-    "next_stage",   "restart",    "pause",      "debug_collisions", "back", "interact",
+    "next_stage",   "restart",    "pause",      "debug_collisions", "back", "interact", "servers",
 };
 
 constexpr float kStickDeadzone = 0.35f;

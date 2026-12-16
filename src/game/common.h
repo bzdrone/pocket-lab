@@ -307,6 +307,13 @@ private:
     std::string hint_action_;
 };
 
+// Non-empty local service URL when signed into a local test service or
+// launched with a local --service-url override; empty for real services.
+std::string active_local_service_url(const SceneTree* tree);
+// Draws a subtle bottom-left badge when connected to a local game service;
+// draws nothing otherwise.
+void draw_local_service_badge(Canvas& canvas, const SceneTree* tree);
+
 // F1 toggles the collision-shape view in every scene.
 class DebugToggles : public Node {
 public:

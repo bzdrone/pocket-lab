@@ -13,6 +13,7 @@
 #include "engine/scene_file.h"
 #include "engine/scene_tree.h"
 #include "engine/value.h"
+#include "game/common.h"
 #include "game/scenes.h"
 
 namespace pocket {
@@ -176,6 +177,7 @@ protected:
             draw_prompt_line_centered(canvas, screen.x, 432.0f, "UP/DOWN MOVE    ",
                                       prompt_for_action("fire", device), " SELECT    ", 1, kMuted, kSand);
         }
+        draw_local_service_badge(canvas, tree);
     }
 
 private:

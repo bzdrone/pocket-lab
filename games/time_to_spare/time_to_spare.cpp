@@ -1893,7 +1893,7 @@ void RallyHud::_draw(Canvas& canvas) {
     draw_panel({screen.x * 0.5f - 62.0f, 10}, {124, 44});
     canvas.draw_text({screen.x * 0.5f - 48.0f, 20}, clock_buf, clock_col, 3);
 
-    // Top-right: Minimap + keyboard-only F1 hint.
+    // Top-right: Minimap.
     const Vec2 map_pos{screen.x - 154.0f, 10};
     const Vec2 map_size{144, 56};
     draw_panel(map_pos, map_size);
@@ -1922,13 +1922,6 @@ void RallyHud::_draw(Canvas& canvas) {
             const Vec2 car_p = off + car->position * uni;
             canvas.fill_circle(car_p, 3.0f, kAmber);
         }
-    }
-    const PromptGlyph f1_glyph = prompt_for_action("debug_collisions", device);
-    if (f1_glyph.kind != PromptGlyphKind::None) {
-        const real_t w = measure_prompt_line("", f1_glyph, " SHAPES", 1);
-        draw_panel({screen.x - 22.0f - w, 70}, {w + 12.0f, 16});
-        draw_prompt_line(canvas, {screen.x - 16.0f - w, 74}, "", f1_glyph, " SHAPES", 1,
-                         Color{170, 186, 204, 240}, kSand);
     }
 
     // Bottom-left: tyre and grip; swap and stage shortcuts belong to practice only.

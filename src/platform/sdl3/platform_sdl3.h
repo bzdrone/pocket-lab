@@ -76,11 +76,6 @@ private:
     // The finger currently driving the pointer, if any (0 = none).
     uint64_t active_finger_ = 0;
 
-    // Event counts, shown on screen while testing input.
-    uint32_t pen_events_ = 0;
-    uint32_t touch_events_ = 0;
-    uint32_t mouse_events_ = 0;
-
     std::vector<SDL_Gamepad*> gamepads_;
     uint32_t active_gamepad_id_ = 0;
     bool startup_events_processed_ = false;

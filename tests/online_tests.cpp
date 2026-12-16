@@ -461,6 +461,12 @@ void test_local_ip_target_and_server_client() {
     CHECK(target_host_for_local_ip("http://127.0.0.1:8080") == "192.0.2.1");
     CHECK(target_host_for_local_ip("http://localhost:8080") == "192.0.2.1");
     CHECK(target_host_for_local_ip("") == "192.0.2.1");
+    CHECK(is_local_service_url("http://127.0.0.1:8080"));
+    CHECK(is_local_service_url("http://localhost:8080"));
+    CHECK(is_local_service_url("http://127.0.0.1"));
+    CHECK(is_local_service_url("http://localhost"));
+    CHECK(!is_local_service_url("https://api.example.net"));
+    CHECK(!is_local_service_url(""));
     CHECK(url_encode("a b+c") == "a%20b%2Bc");
 
     FakeTransport net;
