@@ -1,9 +1,11 @@
 #pragma once
 
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
 
+#include "engine/net/connection.h"
 #include "engine/node.h"
 #include "engine/online/game_services.h"
 #include "engine/online/local_ip.h"
@@ -11,17 +13,26 @@
 
 namespace pocket {
 
+struct RoomMember {
+    std::string player_id;
+    std::string display_name;
+    bool is_host = false;
+};
+
 // Coordinates server hosting (registration, heartbeats, NAT WAN port
-// forwarding, clean shutdown), browsing, and joining on top of OnlineAccount
-// without exposing tokens to game or scene code.
+// forwarding, clean shutdown), browsing, joining, and live room membership
+// on top of OnlineAccount without exposing tokens to game or scene code.
 class ServerSession : public Node {
 public:
     enum class Mode { Idle, Hosting, Joined };
 
-    ServerSession(OnlineAccount& account, LocalIpProvider* local_ip);
+    ServerSession(OnlineAccount& account, LocalIpProvider* local_ip,
+                  ConnectionFactory* connections = nullptr);
 
     bool can_use() const;
     Mode get_mode() const { return mode_; }
+    bool is_in_room() const { return mode_ == Mode::Hosting || mode_ == Mode::Joined; }
+    bool is_room_connected() const;
     bool is_busy() const { return in_flight_; }
     bool is_registered() const { return registered_; }
     bool has_searched() const { return has_searched_; }
@@ -30,6 +41,9 @@ public:
     const ServerSearchQuery& get_filter() const { return filter_; }
     const std::vector<ServerListing>& get_listings() const { return listings_; }
     const ServerListing& get_joined() const { return joined_; }
+    const std::vector<RoomMember>& get_members() const { return members_; }
+    int get_room_max_players() const;
+    std::string get_room_name() const;
     const std::string& get_status_message() const { return status_message_; }
 
     void set_default_service(std::string service);
@@ -63,12 +77,26 @@ protected:
 private:
     enum class WanOp { None, Enable, Disable };
 
+    struct RoomPeer {
+        std::unique_ptr<Connection> conn;
+        bool admitted = false;
+        double unadmitted_seconds = 0;
+        std::string player_id;
+        std::string display_name;
+    };
+
     void sync_account();
+    void pump_room(double elapsed);
+    void pump_host_room(double elapsed);
+    void pump_client_room();
+    void rebuild_host_members_and_broadcast();
+    void close_room_connections(const char* notify_type);
     void clear_session_state();
     void handle_reply(ServerOpReply& reply);
 
     OnlineAccount& account_;
     LocalIpProvider* local_ip_;
+    ConnectionFactory* connections_;
     std::optional<OnlineIdentity> owner_;
 
     std::string default_service_ = "pocketlab.1";
@@ -100,6 +128,16 @@ private:
 
     // Joined state.
     ServerListing joined_;
+
+    // Live room connection and roster state.
+    std::unique_ptr<ConnectionListener> listener_;
+    std::vector<RoomPeer> peers_;
+    std::unique_ptr<Connection> client_conn_;
+    bool hello_sent_ = false;
+    bool room_connected_ = false;
+    std::string room_name_;
+    int room_max_players_ = 0;
+    std::vector<RoomMember> members_;
 };
 
 }  // namespace pocket

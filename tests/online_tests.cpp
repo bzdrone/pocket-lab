@@ -2,13 +2,17 @@
 // account and result outbox, with a fake transport. Nothing here touches the network or the
 // real save directory (docs/ONLINE.md, ON9).
 
+#include <chrono>
 #include <cstdio>
 #include <deque>
 #include <filesystem>
 #include <map>
+#include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 
+#include "engine/net/connection.h"
 #include "engine/online/credential.h"
 #include "engine/online/game_services.h"
 #include "engine/online/json.h"
@@ -18,6 +22,7 @@
 #include "engine/online/server_session.h"
 #include "engine/online/sha256.h"
 #include "engine/save_data.h"
+#include "platform/net/tcp_connection.h"
 
 using namespace pocket;
 
@@ -621,6 +626,283 @@ void test_server_session_lifecycle_and_errors() {
     CHECK(!session.can_use() && session.get_listings().empty());
 }
 
+void test_tcp_connection_loopback() {
+    auto factory = create_tcp_connection_factory();
+    auto listener = factory->listen(0);
+    CHECK(listener && listener->is_open() && listener->get_port() != 0);
+
+    auto client = factory->connect("127.0.0.1", listener->get_port());
+    CHECK(client && client->get_state() != Connection::State::Closed);
+
+    std::unique_ptr<Connection> server;
+    std::vector<std::string> server_in;
+    std::vector<std::string> client_in;
+    for (int i = 0; i < 200; ++i) {
+        if (!server) server = listener->accept();
+        client->poll(&client_in);
+        if (server) server->poll(&server_in);
+        if (client->is_connected() && server && server->is_connected()) break;
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    CHECK(client->is_connected() && server && server->is_connected());
+
+    CHECK(client->send("ping", Delivery::Reliable));
+    for (int i = 0; i < 200 && server_in.empty(); ++i) {
+        client->poll(&client_in);
+        server->poll(&server_in);
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    CHECK(server_in.size() == 1 && server_in[0] == "ping");
+
+    CHECK(server->send("pong", Delivery::Unreliable));
+    for (int i = 0; i < 200 && client_in.empty(); ++i) {
+        server->poll(&server_in);
+        client->poll(&client_in);
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    CHECK(client_in.size() == 1 && client_in[0] == "pong");
+
+    server->close();
+    for (int i = 0; i < 200 && client->get_state() != Connection::State::Closed; ++i) {
+        client->poll(&client_in);
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    CHECK(client->get_state() == Connection::State::Closed);
+}
+
+struct MemoryLink {
+    std::deque<std::string> c_to_s;
+    std::deque<std::string> s_to_c;
+    bool c_closed = false;
+    bool s_closed = false;
+    bool accepted = false;
+};
+
+class MemoryConnection final : public Connection {
+public:
+    MemoryConnection(std::shared_ptr<MemoryLink> link, bool is_server)
+        : link_(std::move(link)), server_(is_server) {}
+
+    State get_state() const override {
+        if (closed_ || !link_) return State::Closed;
+        if (!server_ && !link_->accepted) return State::Connecting;
+        return State::Connected;
+    }
+
+    bool send(std::string_view message, Delivery) override {
+        if (get_state() == State::Closed || !link_) return false;
+        auto& q = server_ ? link_->s_to_c : link_->c_to_s;
+        q.emplace_back(message);
+        return true;
+    }
+
+    void poll(std::vector<std::string>* incoming) override {
+        if (closed_ || !link_) return;
+        if (!server_ && !link_->accepted) return;
+        auto& in = server_ ? link_->c_to_s : link_->s_to_c;
+        while (!in.empty()) {
+            if (incoming) incoming->push_back(std::move(in.front()));
+            in.pop_front();
+        }
+        const bool peer_closed = server_ ? link_->c_closed : link_->s_closed;
+        if (peer_closed) closed_ = true;
+    }
+
+    void close() override {
+        if (link_) {
+            if (server_) link_->s_closed = true;
+            else link_->c_closed = true;
+        }
+        closed_ = true;
+    }
+
+private:
+    std::shared_ptr<MemoryLink> link_;
+    bool server_ = false;
+    bool closed_ = false;
+};
+
+struct MemoryFactoryState {
+    struct Slot {
+        bool open = false;
+        std::deque<std::shared_ptr<MemoryLink>> pending;
+    };
+    std::map<uint16_t, Slot> listeners;
+};
+
+class MemoryListener final : public ConnectionListener {
+public:
+    MemoryListener(std::shared_ptr<MemoryFactoryState> state, uint16_t port, bool open)
+        : state_(std::move(state)), port_(port), open_(open) {}
+
+    ~MemoryListener() override { close(); }
+
+    bool is_open() const override { return open_; }
+    uint16_t get_port() const override { return port_; }
+
+    std::unique_ptr<Connection> accept() override {
+        if (!open_ || !state_) return nullptr;
+        auto it = state_->listeners.find(port_);
+        if (it == state_->listeners.end() || it->second.pending.empty()) return nullptr;
+        auto link = std::move(it->second.pending.front());
+        it->second.pending.pop_front();
+        link->accepted = true;
+        return std::make_unique<MemoryConnection>(std::move(link), true);
+    }
+
+    void close() override {
+        if (open_ && state_) {
+            state_->listeners[port_].open = false;
+        }
+        open_ = false;
+    }
+
+private:
+    std::shared_ptr<MemoryFactoryState> state_;
+    uint16_t port_ = 0;
+    bool open_ = false;
+};
+
+class MemoryConnectionFactory final : public ConnectionFactory {
+public:
+    std::unique_ptr<ConnectionListener> listen(uint16_t port) override {
+        auto& slot = state_->listeners[port];
+        if (slot.open) return std::make_unique<MemoryListener>(state_, port, false);
+        slot.open = true;
+        slot.pending.clear();
+        return std::make_unique<MemoryListener>(state_, port, true);
+    }
+
+    std::unique_ptr<Connection> connect(std::string_view, uint16_t port) override {
+        auto it = state_->listeners.find(port);
+        if (it == state_->listeners.end() || !it->second.open) {
+            auto conn = std::make_unique<MemoryConnection>(nullptr, false);
+            conn->close();
+            return conn;
+        }
+        auto link = std::make_shared<MemoryLink>();
+        it->second.pending.push_back(link);
+        return std::make_unique<MemoryConnection>(std::move(link), false);
+    }
+
+private:
+    std::shared_ptr<MemoryFactoryState> state_ = std::make_shared<MemoryFactoryState>();
+};
+
+void test_room_membership_and_roster() {
+    const std::string dir = temp_dir("room_roster");
+    const std::string host_cred = dir + "/host-cred";
+    const std::string c1_cred = dir + "/c1-cred";
+    const std::string c2_cred = dir + "/c2-cred";
+    CHECK(write_credential(host_cred, Credential{kService, "p_host", "Pilot Host", kRefresh}));
+    CHECK(write_credential(c1_cred, Credential{kService, "p_c1", "Pilot One", kRefresh}));
+    CHECK(write_credential(c2_cred, Credential{kService, "p_c2", "Pilot Two", kRefresh}));
+
+    MemoryConnectionFactory conn_factory;
+    FixedLocalIpProvider ip("192.168.1.10");
+
+    FakeTransport host_net, c1_net, c2_net;
+    OnlineAccount host_acc(&host_net, host_cred);
+    OnlineAccount c1_acc(&c1_net, c1_cred);
+    OnlineAccount c2_acc(&c2_net, c2_cred);
+    host_acc.load();
+    c1_acc.load();
+    c2_acc.load();
+
+    ServerSession host(host_acc, &ip, &conn_factory);
+    ServerSession c1(c1_acc, &ip, &conn_factory);
+    ServerSession c2(c2_acc, &ip, &conn_factory);
+
+    // Host starts a 2-player room -> 1 member (host).
+    host_net.replies.push_back(HttpResponse{200, R"({"access_token":"th","expires_in":900})", ""});
+    host_net.replies.push_back(HttpResponse{200,
+        R"({"server_id":"s_1","service":"pocketlab.1","reach":"lan","lan_address":"192.168.1.10","port":6869,"expires_at":"2026-12-15T17:01:30Z","refresh_after":30})",
+        ""});
+    host.start_hosting(2);
+    host.pump(0);
+    host_acc.wait();
+    host.pump(0);
+    CHECK(host.is_in_room() && host.get_members().size() == 1);
+    CHECK(host.get_members()[0].player_id == "p_host" && host.get_members()[0].is_host);
+
+    // Client 1 searches and joins -> host admits, broadcasts 2-member roster, marks players=2.
+    c1_net.replies.push_back(HttpResponse{200, R"({"access_token":"t1","expires_in":900})", ""});
+    c1_net.replies.push_back(HttpResponse{200,
+        R"({"service":"pocketlab.1","servers":[{"server_id":"s_1","display_name":"Pilot Host Room","address":"192.168.1.10","port":6869,"reach":"lan","players":1,"max_players":2}]})",
+        ""});
+    c1.refresh_servers();
+    c1.pump(0);
+    c1_acc.wait();
+    c1.pump(0);
+    CHECK(c1.join_server(0));
+    host.pump(0);  // accepts c1
+    c1.pump(0);    // sends hello
+    host.pump(0);  // admits c1, broadcasts roster
+    c1.pump(0);    // receives roster
+    CHECK(host.get_members().size() == 2 && host.get_host_config().players == 2);
+    CHECK(c1.is_room_connected() && c1.get_members().size() == 2);
+    CHECK(c1.get_members()[0].is_host && c1.get_members()[1].player_id == "p_c1");
+
+    // Host dirty cooldown elapses -> re-registers with players=2.
+    host_net.replies.push_back(HttpResponse{200,
+        R"({"server_id":"s_1","service":"pocketlab.1","reach":"lan","lan_address":"192.168.1.10","port":6869,"expires_at":"2026-12-15T17:02:00Z","refresh_after":30})",
+        ""});
+    host.pump(3.1);
+    host_acc.wait();
+    host.pump(0);
+    CHECK(host_net.requests.back().body.find("\"players\":2") != std::string::npos);
+
+    // Client 2 tries to join full room -> rejected cleanly back to Idle.
+    c2_net.replies.push_back(HttpResponse{200, R"({"access_token":"t2","expires_in":900})", ""});
+    c2_net.replies.push_back(HttpResponse{200,
+        R"({"service":"pocketlab.1","servers":[{"server_id":"s_1","display_name":"Pilot Host Room","address":"192.168.1.10","port":6869,"reach":"lan","players":2,"max_players":2}]})",
+        ""});
+    c2.refresh_servers();
+    c2.pump(0);
+    c2_acc.wait();
+    c2.pump(0);
+    CHECK(c2.join_server(0));
+    host.pump(0);  // accepts c2
+    c2.pump(0);    // sends hello
+    host.pump(0);  // rejects room full
+    c2.pump(0);    // receives reject
+    CHECK(!c2.is_in_room() && c2.get_mode() == ServerSession::Mode::Idle);
+    CHECK(c2.get_status_message() == "room is full");
+
+    // Client 1 leaves -> host drops back to 1 member.
+    c1_net.replies.push_back(HttpResponse{200, R"({"service":"pocketlab.1","servers":[]})", ""});
+    c1.leave_server();
+    host.pump(0);
+    CHECK(host.get_members().size() == 1 && host.get_host_config().players == 1);
+
+    // Client 2 now fits and joins; host closing room returns Client 2 to Idle with "room closed".
+    c2_acc.wait();
+    c2.pump(0);
+    c2_net.replies.push_back(HttpResponse{200,
+        R"({"service":"pocketlab.1","servers":[{"server_id":"s_1","display_name":"Pilot Host Room","address":"192.168.1.10","port":6869,"reach":"lan","players":1,"max_players":2}]})",
+        ""});
+    c2.refresh_servers();
+    c2.pump(0);
+    c2_acc.wait();
+    c2.pump(0);
+    CHECK(c2.join_server(0));
+    host.pump(0);
+    c2.pump(0);
+    host.pump(0);
+    c2.pump(0);
+    CHECK(c2.is_room_connected() && c2.get_members().size() == 2);
+
+    host_net.replies.push_back(HttpResponse{204, "", ""});
+    c2_net.replies.push_back(HttpResponse{200, R"({"service":"pocketlab.1","servers":[]})", ""});
+    host.stop_hosting();
+    c2.pump(0);
+    CHECK(!c2.is_in_room() && c2.get_status_message() == "room closed");
+
+    c1_acc.wait();
+    c2_acc.wait();
+    host_acc.wait();
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -638,6 +920,8 @@ int main(int argc, char** argv) {
     test_offline_result_retries_on_its_own_account();
     test_local_ip_target_and_server_client();
     test_server_session_lifecycle_and_errors();
+    test_tcp_connection_loopback();
+    test_room_membership_and_roster();
     if (g_failures == 0) std::printf("online_tests: all passed\n");
     return g_failures == 0 ? 0 : 1;
 }

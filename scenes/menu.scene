@@ -4,6 +4,7 @@
 [node name="Menu" type="LabMenu"]
 online_scene = "res://scenes/online.scene"
 servers_scene = "res://scenes/servers.scene"
+room_scene = "res://scenes/room.scene"
 
 [node name="TimeToSpare" type="MenuEntry" parent="."]
 title = "TIME TO SPARE"

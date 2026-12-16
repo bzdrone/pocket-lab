@@ -67,6 +67,7 @@ NodeRegistry make_registry() {
     register_menu_types(registry);
     register_online_types(registry);
     register_servers_types(registry);
+    register_room_types(registry);
     register_wheels_up_types(registry);
     register_wheels_up_escape_types(registry);
     register_wheels_up_pursuit_types(registry);
@@ -583,6 +584,68 @@ void test_local_service_badge() {
     std::filesystem::remove_all(dir, ec);
 }
 
+void test_servers_and_room_navigation() {
+    struct NullHttpTransport final : HttpTransport {
+        HttpResponse send(const HttpRequest&) override { return {503, "", ""}; }
+    };
+
+    const NodeRegistry reg = make_registry();
+    const std::filesystem::path dir = std::filesystem::path("build/test-tmp/menu-room-flow-test");
+    std::error_code ec;
+    std::filesystem::remove_all(dir, ec);
+    std::filesystem::create_directories(dir, ec);
+    const std::string cred_path = (dir / "online-credential").string();
+    CHECK(write_credential(cred_path, Credential{"https://service.test", "p_abc", "Pilot 4821", "p_abc.r.sec.tag"}));
+
+    NullHttpTransport net;
+    OnlineAccount account(&net, cred_path);
+    account.load();
+    FixedLocalIpProvider ip("192.168.1.10");
+
+    SceneTree tree;
+    tree.registry = &reg;
+    tree.res_root = ".";
+    tree.online = &account;
+    ServerSession* session = tree.get_root()->add_child<ServerSession>(account, &ip);
+    tree.server_session = session;
+    add_back_navigator(tree.get_root(), true);
+    SceneError err;
+    CHECK(tree.change_scene_now("res://scenes/menu.scene", &err));
+
+    // Menu -> Servers -> HOST ROOM -> Room.
+    tap(tree, "servers");
+    CHECK(tree.get_current_scene()->get_name() == "Servers");
+    tap(tree, "fire");
+    CHECK(session->is_in_room());
+    CHECK(tree.get_current_scene()->get_name() == "Room");
+
+    RecordingCanvas c_room;
+    tree.draw(c_room);
+    CHECK(c_room.has_prefix("MEMBERS (1/4)"));
+    CHECK(c_room.find_color("PILOT 4821") != nullptr);
+
+    // Back to Menu keeps room active and shows ROOM 1/4 button.
+    tap(tree, "back");
+    CHECK(tree.get_current_scene()->get_name() == "Menu");
+    RecordingCanvas c_menu;
+    tree.draw(c_menu);
+    CHECK(c_menu.find_color(" ROOM 1/4") != nullptr);
+
+    // Pressing "servers" on Menu jumps straight back into Room.
+    tap(tree, "servers");
+    CHECK(tree.get_current_scene()->get_name() == "Room");
+
+    // Select CLOSE ROOM (row 2) -> stops hosting and returns to Servers.
+    tap(tree, "move_down");
+    tap(tree, "move_down");
+    tap(tree, "fire");
+    CHECK(!session->is_in_room());
+    CHECK(tree.get_current_scene()->get_name() == "Servers");
+
+    account.wait();
+    std::filesystem::remove_all(dir, ec);
+}
+
 }  // namespace
 
 int main() {
@@ -594,6 +657,7 @@ int main() {
     test_side_yard_pause_menu();
     test_menu_servers_button_requires_sign_in();
     test_local_service_badge();
+    test_servers_and_room_navigation();
     if (g_failures > 0) {
         std::printf("%d failures\n", g_failures);
         return 1;

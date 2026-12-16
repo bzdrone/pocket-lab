@@ -80,7 +80,9 @@ target_link_libraries(pocket_navigation PUBLIC pocket_engine)
 add_library(pocket_vehicle_combat STATIC src/features/vehicle_combat.cpp)
 target_link_libraries(pocket_vehicle_combat PUBLIC pocket_navigation PRIVATE pocket_game_common)
 
-add_library(pocket_platform_net STATIC src/platform/net/local_ip_system.cpp)
+add_library(pocket_platform_net STATIC
+    src/platform/net/local_ip_system.cpp
+    src/platform/net/tcp_connection.cpp)
 target_link_libraries(pocket_platform_net PUBLIC pocket_engine)
 if(WIN32)
     target_link_libraries(pocket_platform_net PRIVATE ws2_32)
@@ -90,6 +92,7 @@ add_executable(pocket_lab
     src/game/main.cpp
     src/game/input_scene.cpp
     src/game/online_scene.cpp
+    src/game/room_scene.cpp
     src/game/servers_scene.cpp
     src/game/side_scene.cpp
     games/town_sweep/town_sweep.cpp
@@ -274,7 +277,7 @@ target_link_libraries(trace_tests PRIVATE pocket_engine)
 add_test(NAME trace_tests COMMAND trace_tests "${CMAKE_CURRENT_BINARY_DIR}/trace-test")
 add_test(NAME trace_backtracking COMMAND trace_tests "${CMAKE_CURRENT_BINARY_DIR}/trace-test" --backtracking)
 add_executable(online_tests tests/online_tests.cpp)
-target_link_libraries(online_tests PRIVATE pocket_engine)
+target_link_libraries(online_tests PRIVATE pocket_engine pocket_platform_net)
 add_test(NAME online_tests COMMAND online_tests "${CMAKE_CURRENT_BINARY_DIR}/online-test-saves")
 add_executable(navigation_tests tests/navigation_tests.cpp)
 target_link_libraries(navigation_tests PRIVATE pocket_navigation)
@@ -309,6 +312,7 @@ add_test(NAME leaderboard_tests COMMAND leaderboard_tests "${CMAKE_CURRENT_BINAR
 add_executable(menu_tests
     tests/menu_tests.cpp
     src/game/online_scene.cpp
+    src/game/room_scene.cpp
     src/game/servers_scene.cpp
     games/wheels_up/flight.cpp games/wheels_up/escape.cpp games/wheels_up/pursuit.cpp
     src/game/input_scene.cpp
@@ -339,4 +343,5 @@ add_test(NAME headless_time_to_spare COMMAND pocket_lab --headless --scene time_
 add_test(NAME headless_wheels_up_flight COMMAND pocket_lab --headless --scene wheels_up_flight --frames 10)
 add_test(NAME headless_wheels_up COMMAND pocket_lab --headless --scene wheels_up --frames 10)
 add_test(NAME headless_servers COMMAND pocket_lab --headless --scene servers --frames 10)
+add_test(NAME headless_room COMMAND pocket_lab --headless --scene room --frames 10)
 add_test(NAME headless_menu COMMAND pocket_lab --headless --scene menu --frames 10)

@@ -3,13 +3,46 @@
 #include <algorithm>
 #include <utility>
 
+#include "engine/online/json.h"
+
 namespace pocket {
 namespace {
 
 constexpr double kMinDirtyInterval = 3.0;
 constexpr double kFirstRetrySeconds = 10.0;
 constexpr double kMaxRetrySeconds = 30.0;
+constexpr double kHelloTimeoutSeconds = 5.0;
 constexpr size_t kMaxDisplayName = 48;
+
+std::string make_hello_json(const std::string& player_id, const std::string& display_name) {
+    return "{\"type\":\"hello\",\"player_id\":" + quote_json(player_id) +
+           ",\"display_name\":" + quote_json(display_name) + "}";
+}
+
+std::string make_reject_json(const std::string& reason) {
+    return "{\"type\":\"reject\",\"reason\":" + quote_json(reason) + "}";
+}
+
+std::string encode_roster_json(const std::string& room_name, int max_players,
+                               const std::vector<RoomMember>& members) {
+    std::string out = "{\"type\":\"roster\",\"room_name\":";
+    out += quote_json(room_name);
+    out += ",\"max_players\":";
+    out += std::to_string(max_players);
+    out += ",\"members\":[";
+    for (size_t i = 0; i < members.size(); ++i) {
+        if (i > 0) out += ',';
+        out += "{\"player_id\":";
+        out += quote_json(members[i].player_id);
+        out += ",\"display_name\":";
+        out += quote_json(members[i].display_name);
+        out += ",\"host\":";
+        out += members[i].is_host ? "true" : "false";
+        out += '}';
+    }
+    out += "]}";
+    return out;
+}
 
 std::string make_room_name(std::string_view player_name) {
     std::string clean;
@@ -48,13 +81,31 @@ size_t find_region_index(std::string_view region) {
 
 }  // namespace
 
-ServerSession::ServerSession(OnlineAccount& account, LocalIpProvider* local_ip)
-    : Node("ServerSession"), account_(account), local_ip_(local_ip) {
+ServerSession::ServerSession(OnlineAccount& account, LocalIpProvider* local_ip, ConnectionFactory* connections)
+    : Node("ServerSession"), account_(account), local_ip_(local_ip), connections_(connections) {
     process_mode = ProcessMode::Always;
 }
 
 bool ServerSession::can_use() const {
     return account_.is_signed_in() && account_.has_transport();
+}
+
+bool ServerSession::is_room_connected() const {
+    if (mode_ == Mode::Hosting) return true;
+    if (mode_ == Mode::Joined) return room_connected_;
+    return false;
+}
+
+int ServerSession::get_room_max_players() const {
+    if (mode_ == Mode::Hosting) return config_.max_players;
+    if (mode_ == Mode::Joined) return room_max_players_;
+    return 0;
+}
+
+std::string ServerSession::get_room_name() const {
+    if (mode_ == Mode::Hosting) return config_.display_name;
+    if (mode_ == Mode::Joined) return room_name_;
+    return {};
 }
 
 void ServerSession::set_default_service(std::string service) {
@@ -113,6 +164,18 @@ void ServerSession::start_hosting(int max_players) {
         return;
     }
     if (mode_ == Mode::Hosting && registered_) return;
+    if (mode_ == Mode::Joined) leave_server();
+
+    std::unique_ptr<ConnectionListener> new_listener;
+    if (connections_) {
+        new_listener = connections_->listen(static_cast<uint16_t>(default_port_));
+        if (!new_listener || !new_listener->is_open()) {
+            status_message_ = "could not listen on port " + std::to_string(default_port_);
+            return;
+        }
+    }
+    close_room_connections(nullptr);
+    listener_ = std::move(new_listener);
 
     config_ = ServerRegistrationRequest{};
     config_.service = default_service_;
@@ -126,6 +189,13 @@ void ServerSession::start_hosting(int max_players) {
         config_.players = config_.max_players;
     }
     config_.region.clear();
+
+    members_.clear();
+    members_.push_back(RoomMember{owner_->player_id, account_.get_display_name(), true});
+    room_name_ = config_.display_name;
+    room_max_players_ = config_.max_players;
+    room_connected_ = true;
+    hello_sent_ = false;
 
     mode_ = Mode::Hosting;
     registered_ = false;
@@ -171,6 +241,7 @@ void ServerSession::adjust_hosted_players(int delta) {
 
 void ServerSession::stop_hosting() {
     if (mode_ != Mode::Hosting) return;
+    close_room_connections("closed");
     if (registered_ && !registration_.server_id.empty()) {
         pending_delete_ = true;
         pending_delete_id_ = registration_.server_id;
@@ -189,17 +260,37 @@ void ServerSession::stop_hosting() {
 bool ServerSession::join_server(size_t index) {
     if (index >= listings_.size()) return false;
     if (mode_ == Mode::Hosting) stop_hosting();
+    if (mode_ == Mode::Joined) leave_server();
     joined_ = listings_[index];
     mode_ = Mode::Joined;
-    status_message_ = "joined " + (joined_.display_name.empty() ? joined_.address : joined_.display_name);
+    room_name_ = joined_.display_name.empty() ? joined_.address : joined_.display_name;
+    room_max_players_ = joined_.max_players;
+    members_.clear();
+    hello_sent_ = false;
+    if (connections_) {
+        client_conn_ = connections_->connect(joined_.address, static_cast<uint16_t>(joined_.port));
+        if (!client_conn_ || client_conn_->get_state() == Connection::State::Closed) {
+            client_conn_.reset();
+            mode_ = Mode::Idle;
+            room_connected_ = false;
+            status_message_ = "could not connect to room";
+            return false;
+        }
+        room_connected_ = false;
+        status_message_ = "connecting to room...";
+    } else {
+        room_connected_ = true;
+        status_message_ = "joined " + room_name_;
+    }
     return true;
 }
 
 void ServerSession::leave_server() {
     if (mode_ != Mode::Joined) return;
+    close_room_connections("leave");
     joined_ = ServerListing{};
     mode_ = Mode::Idle;
-    status_message_ = "left session";
+    status_message_ = "left room";
     if (can_use()) refresh_requested_ = true;
 }
 
@@ -209,7 +300,9 @@ void ServerSession::pump(double elapsed) {
     retry_left_ = std::max(0.0, retry_left_ - elapsed);
 
     sync_account();
-    if (!owner_ || !account_.has_transport() || in_flight_) return;
+    if (!owner_) return;
+    pump_room(elapsed);
+    if (!account_.has_transport() || in_flight_) return;
 
     if (pending_delete_ && !pending_delete_id_.empty()) {
         if (account_.start_server_delete(*owner_, pending_delete_id_)) in_flight_ = true;
@@ -252,11 +345,15 @@ void ServerSession::pump(double elapsed) {
 }
 
 void ServerSession::shutdown() {
+    close_room_connections(mode_ == Mode::Hosting ? "closed" : "leave");
     if (in_flight_ || account_.is_server_op_in_flight()) {
         account_.wait();
         sync_account();
     }
-    if (!owner_ || !account_.has_transport()) return;
+    if (!owner_ || !account_.has_transport()) {
+        clear_session_state();
+        return;
+    }
     std::string id_to_delete;
     if (pending_delete_ && !pending_delete_id_.empty()) {
         id_to_delete = pending_delete_id_;
@@ -268,6 +365,215 @@ void ServerSession::shutdown() {
         (void)account_.take_server_op_reply();
     }
     clear_session_state();
+}
+
+void ServerSession::pump_room(double elapsed) {
+    if (mode_ == Mode::Hosting) {
+        pump_host_room(elapsed);
+    } else if (mode_ == Mode::Joined) {
+        pump_client_room();
+    }
+}
+
+void ServerSession::pump_host_room(double elapsed) {
+    if (listener_ && listener_->is_open()) {
+        while (auto incoming_conn = listener_->accept()) {
+            RoomPeer peer;
+            peer.conn = std::move(incoming_conn);
+            peers_.push_back(std::move(peer));
+        }
+    }
+
+    bool membership_changed = false;
+    std::vector<std::string> messages;
+    for (size_t i = 0; i < peers_.size(); ++i) {
+        RoomPeer& peer = peers_[i];
+        if (!peer.conn) continue;
+        if (!peer.admitted) peer.unadmitted_seconds += elapsed;
+
+        messages.clear();
+        peer.conn->poll(&messages);
+        for (const std::string& raw : messages) {
+            JsonValue msg;
+            if (!parse_json(raw, &msg) || !msg.is_object()) continue;
+            const std::string type = msg.get_string("type");
+            if (type == "hello" && !peer.admitted) {
+                const std::string pid = msg.get_string("player_id");
+                std::string pname = msg.get_string("display_name");
+                if (pname.empty()) pname = "Player";
+                if (pid.empty()) {
+                    peer.conn->send(make_reject_json("missing player id"), Delivery::Reliable);
+                    peer.conn->close();
+                    break;
+                }
+                if (owner_ && pid == owner_->player_id) {
+                    peer.conn->send(make_reject_json("already hosting this room"), Delivery::Reliable);
+                    peer.conn->close();
+                    break;
+                }
+                // Drop any older connection for the same player before checking room capacity.
+                for (size_t j = 0; j < peers_.size(); ++j) {
+                    if (j != i && peers_[j].admitted && peers_[j].player_id == pid) {
+                        if (peers_[j].conn) peers_[j].conn->close();
+                        peers_[j].admitted = false;
+                        membership_changed = true;
+                    }
+                }
+                size_t active_others = 0;
+                for (size_t j = 0; j < peers_.size(); ++j) {
+                    if (j != i && peers_[j].admitted && peers_[j].conn &&
+                        peers_[j].conn->get_state() != Connection::State::Closed) {
+                        ++active_others;
+                    }
+                }
+                if (config_.max_players > 0 && static_cast<int>(1 + active_others) >= config_.max_players) {
+                    peer.conn->send(make_reject_json("room is full"), Delivery::Reliable);
+                    peer.conn->close();
+                    break;
+                }
+                peer.admitted = true;
+                peer.player_id = pid;
+                peer.display_name = pname;
+                membership_changed = true;
+            } else if (type == "leave" && peer.admitted) {
+                peer.conn->close();
+                membership_changed = true;
+                break;
+            }
+        }
+
+        if (!peer.admitted && peer.unadmitted_seconds >= kHelloTimeoutSeconds && peer.conn) {
+            peer.conn->close();
+        }
+    }
+
+    for (size_t i = peers_.size(); i-- > 0;) {
+        const auto& peer = peers_[i];
+        if (!peer.conn || peer.conn->get_state() == Connection::State::Closed) {
+            if (peer.admitted) membership_changed = true;
+            peers_.erase(peers_.begin() + static_cast<std::ptrdiff_t>(i));
+        }
+    }
+
+    if (membership_changed) rebuild_host_members_and_broadcast();
+}
+
+void ServerSession::pump_client_room() {
+    if (!client_conn_) return;
+    std::vector<std::string> messages;
+    client_conn_->poll(&messages);
+
+    if (client_conn_->is_connected() && !hello_sent_ && owner_) {
+        client_conn_->send(make_hello_json(owner_->player_id, account_.get_display_name()),
+                           Delivery::Reliable);
+        hello_sent_ = true;
+        // Flush/check immediately in case the transport processes loopback synchronously.
+        client_conn_->poll(&messages);
+    }
+
+    for (const std::string& raw : messages) {
+        JsonValue msg;
+        if (!parse_json(raw, &msg) || !msg.is_object()) continue;
+        const std::string type = msg.get_string("type");
+        if (type == "roster") {
+            const std::string name = msg.get_string("room_name");
+            if (!name.empty()) room_name_ = name;
+            const double max_p = msg.get_number("max_players", -1);
+            if (max_p >= 0) room_max_players_ = static_cast<int>(max_p);
+            const JsonValue* arr = msg.get("members");
+            if (arr && arr->kind == JsonValue::Kind::Array) {
+                std::vector<RoomMember> updated;
+                updated.reserve(arr->items.size());
+                for (const JsonValue& item : arr->items) {
+                    if (!item.is_object()) continue;
+                    RoomMember m;
+                    m.player_id = item.get_string("player_id");
+                    m.display_name = item.get_string("display_name");
+                    const JsonValue* host_flag = item.get("host");
+                    m.is_host = host_flag && host_flag->kind == JsonValue::Kind::Bool && host_flag->boolean;
+                    if (!m.player_id.empty()) updated.push_back(std::move(m));
+                }
+                members_ = std::move(updated);
+            }
+            room_connected_ = true;
+            status_message_ = "connected";
+        } else if (type == "reject") {
+            const std::string reason = msg.get_string("reason");
+            close_room_connections(nullptr);
+            joined_ = ServerListing{};
+            mode_ = Mode::Idle;
+            status_message_ = reason.empty() ? "room rejected connection" : reason;
+            if (can_use()) refresh_requested_ = true;
+            return;
+        } else if (type == "closed") {
+            close_room_connections(nullptr);
+            joined_ = ServerListing{};
+            mode_ = Mode::Idle;
+            status_message_ = "room closed";
+            if (can_use()) refresh_requested_ = true;
+            return;
+        }
+    }
+
+    if (client_conn_ && client_conn_->get_state() == Connection::State::Closed) {
+        close_room_connections(nullptr);
+        joined_ = ServerListing{};
+        mode_ = Mode::Idle;
+        status_message_ = "disconnected from room";
+        if (can_use()) refresh_requested_ = true;
+    }
+}
+
+void ServerSession::rebuild_host_members_and_broadcast() {
+    members_.clear();
+    if (owner_) {
+        members_.push_back(RoomMember{owner_->player_id, account_.get_display_name(), true});
+    }
+    for (const auto& peer : peers_) {
+        if (peer.admitted && peer.conn && peer.conn->get_state() != Connection::State::Closed) {
+            members_.push_back(RoomMember{peer.player_id, peer.display_name, false});
+        }
+    }
+    const int new_players = static_cast<int>(members_.size());
+    if (new_players != config_.players) {
+        config_.players = new_players;
+        dirty_ = true;
+    }
+    const std::string payload = encode_roster_json(config_.display_name, config_.max_players, members_);
+    for (auto& peer : peers_) {
+        if (peer.admitted && peer.conn) peer.conn->send(payload, Delivery::Reliable);
+    }
+}
+
+void ServerSession::close_room_connections(const char* notify_type) {
+    if (notify_type && *notify_type) {
+        const std::string notice = "{\"type\":" + quote_json(notify_type) + "}";
+        for (auto& peer : peers_) {
+            if (peer.admitted && peer.conn && peer.conn->get_state() != Connection::State::Closed) {
+                peer.conn->send(notice, Delivery::Reliable);
+            }
+        }
+        if (client_conn_ && client_conn_->is_connected()) {
+            client_conn_->send(notice, Delivery::Reliable);
+        }
+    }
+    for (auto& peer : peers_) {
+        if (peer.conn) peer.conn->close();
+    }
+    peers_.clear();
+    if (listener_) {
+        listener_->close();
+        listener_.reset();
+    }
+    if (client_conn_) {
+        client_conn_->close();
+        client_conn_.reset();
+    }
+    hello_sent_ = false;
+    room_connected_ = false;
+    room_name_.clear();
+    room_max_players_ = 0;
+    members_.clear();
 }
 
 void ServerSession::sync_account() {
@@ -282,6 +588,7 @@ void ServerSession::sync_account() {
 }
 
 void ServerSession::clear_session_state() {
+    close_room_connections(nullptr);
     mode_ = Mode::Idle;
     in_flight_ = false;
     status_message_.clear();
@@ -318,6 +625,7 @@ void ServerSession::handle_reply(ServerOpReply& reply) {
             } else {
                 const std::string err = describe_server_error(reply.result);
                 if (!registered_ && is_permanent_host_error(reply.result)) {
+                    close_room_connections("closed");
                     mode_ = Mode::Idle;
                     status_message_ = err;
                 } else {

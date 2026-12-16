@@ -7,6 +7,7 @@
 #include "engine/canvas.h"
 #include "engine/input_prompts.h"
 #include "engine/online/online_account.h"
+#include "engine/online/server_session.h"
 #include "engine/scene_file.h"
 #include "engine/scene_tree.h"
 #include "engine/value.h"
@@ -89,6 +90,7 @@ protected:
     bool _set(std::string_view key, const Value& value) override {
         if (key == "online_scene") return value.get(&online_scene_);
         if (key == "servers_scene") return value.get(&servers_scene_);
+        if (key == "room_scene") return value.get(&room_scene_);
         return Node::_set(key, value);
     }
 
@@ -125,6 +127,11 @@ protected:
         if (!online_scene_.empty() && (input.is_action_just_pressed("interact") ||
                                       (tapped && kOnline.contains(pointer.position)))) {
             tree->change_scene_to_file(online_scene_);
+            return;
+        }
+        if (in_active_room(tree) && (input.is_action_just_pressed("servers") ||
+                                      (tapped && kServers.contains(pointer.position)))) {
+            tree->change_scene_to_file(room_scene_);
             return;
         }
         if (servers_available(tree) && (input.is_action_just_pressed("servers") ||
@@ -218,9 +225,23 @@ protected:
             canvas.draw_text(box.pos + Vec2{52, 44}, entry.subtitle, selected ? kAccent : kMuted, 1);
         }
 
-        const bool show_servers = !servers_scene_.empty();
-        const bool servers_enabled = servers_available(tree);
-        if (show_servers) button(kServers, "servers", " SERVERS", kGood, servers_enabled);
+        const bool active_room = in_active_room(tree);
+        const bool show_servers = !servers_scene_.empty() || active_room;
+        if (active_room) {
+            const ServerSession* session = tree->server_session;
+            const auto& members = session->get_members();
+            const int max_p = session->get_room_max_players();
+            std::string label = " ROOM ";
+            if (session->get_mode() == ServerSession::Mode::Hosting || !members.empty()) {
+                label += std::to_string(members.size());
+            } else {
+                label += "...";
+            }
+            if (max_p > 0) label += "/" + std::to_string(max_p);
+            button(kServers, "servers", label, kAccent, true);
+        } else if (show_servers) {
+            button(kServers, "servers", " SERVERS", kGood, servers_available(tree));
+        }
         if (pages > 1) {
             button(kPrevious, "", "< PREV", kSand);
             button(kNext, "", "NEXT >", kSand);
@@ -308,6 +329,10 @@ private:
         return out;
     }
 
+    bool in_active_room(const SceneTree* tree) const {
+        return tree && tree->server_session && tree->server_session->is_in_room() && !room_scene_.empty();
+    }
+
     bool servers_available(const SceneTree* tree) const {
         if (!tree || servers_scene_.empty()) return false;
         if (tree->online) return tree->online->is_signed_in();
@@ -319,6 +344,7 @@ private:
 
     std::string online_scene_;
     std::string servers_scene_;
+    std::string room_scene_;
     int selected_ = 0;
     bool pointer_was_down_ = true;
 };

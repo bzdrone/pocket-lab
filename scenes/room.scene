@@ -1,0 +1,5 @@
+; Active room roster and host/member controls.
+[scene format=1]
+
+[node name="Room" type="RoomScreen"]
+servers_scene = "res://scenes/servers.scene"

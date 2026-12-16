@@ -43,6 +43,7 @@
 #include "game/scenes.h"
 #include "game/town_session.h"
 #include "platform/net/local_ip_system.h"
+#include "platform/net/tcp_connection.h"
 
 #if POCKET_WITH_CURL
 #include "platform/curl/http_curl.h"
@@ -165,6 +166,7 @@ void register_game_types(NodeRegistry& registry) {
     register_menu_types(registry);
     register_online_types(registry);
     register_servers_types(registry);
+    register_room_types(registry);
 }
 
 }  // namespace pocket
@@ -347,6 +349,7 @@ int main(int argc, char** argv) {
     FileSaveData saves(save_dir);
     std::unique_ptr<HttpTransport> transport;
     std::unique_ptr<LocalIpProvider> local_ip;
+    std::unique_ptr<ConnectionFactory> connections;
     std::unique_ptr<OnlineAccount> account;
     SceneTree tree;
     tree.service_url_override = service_url_override;
@@ -409,9 +412,11 @@ int main(int argc, char** argv) {
         tree.online = account.get();
         if (!local_ip_override.empty()) local_ip = std::make_unique<FixedLocalIpProvider>(local_ip_override);
         else local_ip = std::make_unique<SystemLocalIpProvider>();
+        connections = create_tcp_connection_factory();
         if (screenshot.empty()) {
             tree.score_reports = tree.get_root()->add_child<ScoreReporter>(*account, saves);
-            ServerSession* servers = tree.get_root()->add_child<ServerSession>(*account, local_ip.get());
+            ServerSession* servers =
+                tree.get_root()->add_child<ServerSession>(*account, local_ip.get(), connections.get());
             servers->set_default_port(server_port);
             servers->set_default_wan_port(wan_port);
             tree.server_session = servers;
