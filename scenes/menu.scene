@@ -18,7 +18,7 @@ scene = "res://scenes/townsweep.scene"
 
 [node name="WheelsUp" type="MenuEntry" parent="."]
 title = "WHEELS UP"
-subtitle = "OUTRUN THE CRUISER AND TAKE OFF IN THE STRIX"
+subtitle = "STEAL THE BRUISER AND ESCAPE IN THE STRIX"
 scene = "res://scenes/wheels_up.scene"
 
 [node name="Side" type="MenuEntry" parent="."]

@@ -71,7 +71,7 @@ private:
         else set_track(Score, "chase", 0.55f);
 
         if (alert == Alert::City && pursuit_->audible()) set_track(Siren, "police-siren", 0.054f);
-        else if (alert == Alert::Base) set_track(Siren, "mp-siren", 0.04f);
+        else if (pursuit_ && pursuit_->is_jeep_active()) set_track(Siren, "mp-siren", 0.04f);
         else set_track(Siren);
         if (pursuit_ && pursuit_->shows_base_alarm()) set_track(Alarm, "base-alarm", 0.055f);
         else set_track(Alarm);

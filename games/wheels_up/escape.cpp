@@ -18,7 +18,8 @@ namespace {
 constexpr uint32_t kGroundMask = kLayerWorld | kLayerPlayer | kLayerEnemy;
 constexpr real_t kExitSpeed = 32;
 constexpr real_t kDoorOffset = 29;
-constexpr real_t kCarBoardRange = 27;
+// A driver who walks straight into the rear bumper can still reach a door.
+constexpr real_t kCarBoardRange = 40;
 constexpr real_t kJetBoardRange = 45;
 constexpr Color kInk{237, 234, 211};
 constexpr Color kAmber{255, 206, 86};
@@ -227,7 +228,7 @@ private:
 
 class WheelsUpEscape : public Node {
 public:
-    enum class Mode { Car, Foot, Jet };
+    using Mode = WheelsUpMode;
     enum class Interaction { None, GetOut, SlowDown, ExitBlocked, BoardCar, BoardJet };
 
     WheelsUpEscape() : Node("WheelsUpEscape") { add_to_group("wheels_up_escape"); }
@@ -239,15 +240,18 @@ public:
     bool needs_neutral_input() const { return wait_for_neutral_; }
 
     bool at_base() const { return pursuit_ && pursuit_->get_alert() == WheelsUpPursuit::Alert::Base; }
+    bool is_near_jet() const { return (get_cockpit_position() - body_->get_global_position()).length() < 240; }
 
     Vec2 get_guidance() const {
         const Vec2 player = body_->get_global_position();
+        if (is_ready_to_start()) return get_car_position() - player;
         if (!at_base() && interaction_ != Interaction::BoardJet) return gate_ - player;
         if (player.x < apron_turn_.x - 48 && player.y > apron_turn_.y - 80) return apron_turn_ - player;
         return get_cockpit_position() - player;
     }
 
     const char* get_objective() const {
+        if (is_ready_to_start()) return "STEAL THE BRUISER";
         if (interaction_ == Interaction::BoardJet) return "BOARD THE STRIX";
         const Vec2 p = body_->get_global_position();
         if (!at_base()) {
@@ -257,11 +261,16 @@ public:
         }
         if (mode_ == Mode::Foot) return "REACH THE STRIX COCKPIT";
         if (p.y > apron_turn_.y - 80) return "TURN NORTH ONTO THE APRON";
-        return get_guidance().length() < 240 ? "PARK NEAR THE STRIX" : "FIND THE STRIX ON THE APRON";
+        return is_near_jet() ? "PARK NEAR THE STRIX" : "FIND THE STRIX ON THE APRON";
     }
 
     Interaction get_interaction() const { return interaction_; }
+    Vec2 get_car_position() const { return car_->get_global_position(); }
     Vec2 get_cockpit_position() const { return jet_->get_cockpit_position(); }
+    bool is_parked_jet() const {
+        return mode_ == Mode::Jet && jet_->get_phase() == WheelsUpJet::Phase::Taxi &&
+               jet_->get_speed() == 0 && (!pursuit_ || !pursuit_->is_caught());
+    }
 
 private:
     Interaction select_interaction(Vec2* exit = nullptr) const {
@@ -277,7 +286,7 @@ private:
             return Interaction::ExitBlocked;
         }
         if (mode_ == Mode::Jet) return Interaction::None;
-        if (can_reach(get_cockpit_position(), kJetBoardRange)) return Interaction::BoardJet;
+        if (!is_ready_to_start() && can_reach(get_cockpit_position(), kJetBoardRange)) return Interaction::BoardJet;
         if (can_reach(car_->get_door_position(-1), kCarBoardRange) ||
             can_reach(car_->get_door_position(1), kCarBoardRange)) {
             return Interaction::BoardCar;
@@ -303,7 +312,8 @@ protected:
         pursuit_ = static_cast<WheelsUpPursuit*>(find("wheels_up_pursuit"));
         if (!car_ || !driver_ || !jet_) return;
         if (pursuit_) pursuit_->set_gate(gate_);
-        body_ = car_;
+        driver_->set_on_foot(true);
+        body_ = driver_;
         body_->add_to_group("players");
         follow_wheels_up_camera(*body_, {}, 0, true);
         interaction_ = select_interaction();
@@ -332,7 +342,7 @@ protected:
         if (mode_ != Mode::Jet || !apply_controls) follow_wheels_up_camera(*body_, body_->velocity, dt);
         if (pursuit_ && jet_->get_phase() != WheelsUpJet::Phase::Failed) {
             pursuit_->step_pursuit(body_->get_global_position(), body_->velocity.length(),
-                                   mode_ == Mode::Foot, jet_->has_ground_clearance(), dt);
+                                   mode_, jet_->has_ground_clearance(), dt);
             if (pursuit_->is_caught()) {
                 body_->velocity = {};
                 wait_for_neutral_ = false;
@@ -404,7 +414,7 @@ private:
     WheelsUpJet* jet_ = nullptr;
     WheelsUpPursuit* pursuit_ = nullptr;
     CharacterBody2D* body_ = nullptr;
-    Mode mode_ = Mode::Car;
+    Mode mode_ = Mode::Foot;
     Vec2 gate_{};
     Vec2 apron_turn_{};
     Interaction interaction_ = Interaction::None;
@@ -425,25 +435,50 @@ protected:
     void _draw(Canvas& canvas) override {
         if (!run_) return;
         constexpr Color panel{23, 28, 32, 225};
+        const InputDevice device = get_tree()->input().active_device();
         if (!run_->is_before_flight()) {
             // The flight HUD takes over immediately, even when walking input is still held.
             if (run_->needs_neutral_input()) {
                 canvas.fill_rect({12, 70}, {420, 32}, panel);
                 canvas.draw_text({22, 78}, "RELEASE MOVEMENT TO TAXI", kAmber, 2);
+            } else if (run_->is_parked_jet()) {
+                canvas.fill_rect({12, 70}, {300, 32}, panel);
+                draw_prompt_line(canvas, {22, 78}, "HOLD ", prompt_for_action("accelerate", device),
+                                 " TO TAXI", 2, kInk, kAmber);
             }
             return;
         }
         using Interaction = WheelsUpEscape::Interaction;
         const Vec2 view = get_tree()->viewport_size;
-        const InputDevice device = get_tree()->input().active_device();
-
-        if (run_->get_interaction() == Interaction::BoardJet) {
-            const Vec2 cockpit = run_->get_cockpit_position() + get_tree()->get_canvas_transform().origin;
+        const auto action = run_->get_interaction();
+        const auto interact = prompt_for_action("interact", device);
+        const Vec2 origin = get_tree()->get_canvas_transform().origin;
+        const Vec2 car = run_->get_car_position() + origin;
+        const Vec2 cockpit = run_->get_cockpit_position() + origin;
+        if (run_->is_walking() && run_->at_base()) {
             constexpr Color outline{23, 28, 32};
             canvas.stroke_circle(cockpit, 13, outline);
             canvas.stroke_circle(cockpit, 14, kAmber);
-            canvas.stroke_circle(cockpit, 15, kAmber);
-            canvas.stroke_circle(cockpit, 16, outline);
+            if (action == Interaction::BoardJet) canvas.stroke_circle(cockpit, 15, kAmber);
+        }
+        // Keep the target in sight on approach. Only show a live button
+        // when the same reach check that handles the press has succeeded.
+        const bool jet = action == Interaction::BoardJet || (run_->is_walking() && run_->at_base());
+        const bool exit = action == Interaction::GetOut && run_->at_base() && run_->is_near_jet();
+        if (run_->is_ready_to_start() || jet || exit) {
+            const bool available = exit || action == (jet ? Interaction::BoardJet : Interaction::BoardCar);
+            const Vec2 target = jet ? cockpit : car;
+            const auto glyph = available ? interact : PromptGlyph{};
+            const char* label = available ? (exit ? " GET OUT" : " GET IN") : (jet ? "COCKPIT" : "BRUISER");
+            const real_t width = measure_prompt_line("", glyph, label, 2) + 20;
+            const Vec2 pos = target - Vec2{width / 2, 76};
+            if (pos.x >= 12 && pos.x + width <= view.x - 12 && pos.y >= 64 && pos.y < view.y - 110) {
+                canvas.fill_rect(pos, {width, 32}, panel);
+                canvas.stroke_rect(pos, {width, 32}, available ? kAmber : kInk);
+                draw_prompt_line(canvas, pos + Vec2{10, 8}, "", glyph, label, 2, kInk, kAmber);
+                const Vec2 pointer[] = {target + Vec2{-6, -44}, target + Vec2{6, -44}, target + Vec2{0, -36}};
+                canvas.fill_polygon(pointer, 3, kAmber);
+            }
         }
 
         canvas.fill_rect({12, 12}, {view.x - 24, 50}, panel);
@@ -460,12 +495,16 @@ protected:
 
         const real_t y = view.y - 75;
         canvas.fill_rect({12, y}, {view.x - 24, 50}, panel);
-        const auto interact = prompt_for_action("interact", device);
-        if (run_->is_ready_to_start()) {
+        if (run_->is_ready_to_start() && action == Interaction::None) {
+            draw_prompt_line(canvas, {22, y + 10}, "HOLD ", prompt_for_action("accelerate", device),
+                             " TO WALK", 2, kInk, kAmber);
+        } else if (run_->needs_neutral_input() && !run_->is_walking()) {
+            canvas.draw_text({22, y + 10}, "RELEASE MOVEMENT TO DRIVE", kAmber, 2);
+        } else if (!run_->at_base() && action == Interaction::GetOut && run_->speed() == 0) {
             draw_prompt_line(canvas, {22, y + 10}, "HOLD ", prompt_for_action("accelerate", device),
                              " TO DRIVE", 2, kInk, kAmber);
         } else {
-            switch (run_->get_interaction()) {
+            switch (action) {
                 case Interaction::GetOut: draw_prompt_line(canvas, {22, y + 10}, "GET OUT ", interact, "", 2, kInk, kAmber); break;
                 case Interaction::BoardCar: draw_prompt_line(canvas, {22, y + 10}, "GET IN BRUISER ", interact, "", 2, kInk, kAmber); break;
                 case Interaction::BoardJet: draw_prompt_line(canvas, {22, y + 10}, "GET IN STRIX ", interact, "", 2, kInk, kAmber); break;
@@ -474,7 +513,7 @@ protected:
                 case Interaction::None: break;
             }
         }
-        if (run_->needs_neutral_input()) {
+        if (run_->needs_neutral_input() && run_->is_walking()) {
             canvas.draw_text({22, y + 34}, "RELEASE MOVEMENT TO TAKE CONTROL", kAmber);
         } else {
             const bool walking = run_->is_walking();

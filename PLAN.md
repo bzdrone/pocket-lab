@@ -1178,7 +1178,8 @@ online reporting path.
 ## Wheels Up 2D — proposed first playable
 
 One solo, replayable escape from Port Calloway to Halberd Field and back
-**over** the city. Start in the Bruiser with a cruiser already behind it.
+**over** the city. Start on foot across the intersection from the Bruiser.
+Steal it to start the chase.
 Drive six blocks east, one north and then east again toward the gate.
 The city cruiser stops outside; the base alarm and an MP jeep take over.
 Stop on the apron, get out, run to the Strix, board, taxi and take off.
@@ -1210,7 +1211,15 @@ keeps the standalone apron-to-overflight test without pursuers.
 Wheels Up uses separate tracks for the score, motor, siren and base
 alarm. They change on game events, with 180 ms music fades and 90 ms
 effect fades. Brief impacts and footsteps use the one-shot pool.
-The opening waits for the first movement or exit before pursuit starts.
+The opening teaches steering and boarding without a timer. Show the same
+`GET IN` prompt above the car and the cockpit. The theft starts pursuit.
+The gate alarm starts a three-second dispatch delay once per run. The MP
+jeep drives from its post toward the current target, so the player's route
+and parking choice determine contact time. Keep capture durations in the
+escape scene. Allow 1.6 seconds in the car, 4 on foot and 5 in the jet.
+Clear the meter on the first exit inside the base and on jet boarding to
+give the player time to use the new controls. Preserve the filled fraction
+on repeat door use during continuous contact.
 The driver uses car-relative steering and can pivot in place at 300
 degrees per second. Forward and reverse follow the driver’s heading.
 Held movement at boarding keeps the jet parked with a release prompt.
@@ -1230,7 +1239,7 @@ margin by hand before adding more traffic or routes.
    doesn't give enough lookahead and sense of height. Keep the jet image,
    shadow and burner separate; their visual scale and offsets don't affect
    collision. Reset quickly when testing a missed approach or failed roll.
-2. **Connect car → foot → jet.** Add the city blocks, gate and compact
+2. **Connect foot → car → foot → jet.** Add the city blocks, gate and compact
    apron, with one full run in `games/wheels_up/scenes/wheels_up.scene`.
    Use Time to Spare as the handling reference for steering, braking and
    drift, without coupling to rally stages, tyres or combat. Use one

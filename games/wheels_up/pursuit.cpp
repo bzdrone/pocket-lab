@@ -18,7 +18,6 @@
 namespace pocket {
 namespace {
 
-constexpr real_t kCaptureSeconds = 1.6f;
 constexpr real_t kCaptureRadius = 54;
 constexpr real_t kSlowTarget = 76;
 constexpr real_t kGateBuffer = 28;
@@ -255,6 +254,14 @@ WheelsUpPursuit::WheelsUpPursuit() : Node("WheelsUpPursuit") {
     add_to_group("wheels_up_pursuit");
 }
 
+bool WheelsUpPursuit::_set(std::string_view key, const Value& value) {
+    if (key == "mp_delay") return value.get(&mp_delay_) && mp_delay_ >= 0;
+    if (key == "car_capture_seconds") return value.get(&car_seconds_) && car_seconds_ > 0;
+    if (key == "foot_capture_seconds") return value.get(&foot_seconds_) && foot_seconds_ > 0;
+    if (key == "jet_capture_seconds") return value.get(&jet_seconds_) && jet_seconds_ > 0;
+    return Node::_set(key, value);
+}
+
 void WheelsUpPursuit::_ready() {
     Node* scene = get_parent();
     police_ = {static_cast<WheelsUpPursuer*>(scene->get_node("Cruiser")),
@@ -333,20 +340,22 @@ void WheelsUpPursuit::draw_map(Canvas& canvas) const {
     mark(player_, kInk, 4);
 }
 
-real_t WheelsUpPursuit::get_capture_fraction() const {
-    return std::min(1.0f, capture_time_ / kCaptureSeconds);
-}
-
-void WheelsUpPursuit::step_pursuit(Vec2 target, real_t speed, bool on_foot,
+void WheelsUpPursuit::step_pursuit(Vec2 target, real_t speed, WheelsUpMode mode,
                                  bool clear_of_ground, real_t dt) {
     if (!police_[0] || !jeep_ || is_caught() || dt <= 0) return;
     const Vec2 change = target - player_;
     const Vec2 motion = alert_ == Alert::Ready ? Vec2{} : change.normalized() * speed;
     player_ = target;
+    const bool on_foot = mode == WheelsUpMode::Foot;
+    if (alert_ == Alert::Ready && on_foot) return;
+    const bool exited_car = previous_mode_ == WheelsUpMode::Car && on_foot;
+    const bool boarded_jet = previous_mode_ != WheelsUpMode::Jet && mode == WheelsUpMode::Jet;
+    previous_mode_ = mode;
     alarm_time_ = std::max(0.0f, alarm_time_ - dt);
+    dispatch_left_ = std::max(0.0, dispatch_left_ - dt);
     if (clear_of_ground) {
         alert_ = Alert::Clear;
-        capture_time_ = 0;
+        capture_fraction_ = 0;
         alarm_time_ = 0;
         stop_units();
         return;
@@ -355,17 +364,21 @@ void WheelsUpPursuit::step_pursuit(Vec2 target, real_t speed, bool on_foot,
     // Break on bumper contact, before the centre of the car reaches the boom.
     const real_t reach = on_foot ? 7.0f : 20.0f;
     const bool inside = target.x + reach >= gate_.x;
-    // Give the player time to read the controls. Stopping later never pauses pursuit.
-    if (alert_ == Alert::Ready && !inside && !on_foot && speed == 0) return;
     if (inside && !base_started_ && std::abs(target.y - gate_.y) <= kGateHalfGap) {
         base_started_ = true;
         impact_y_ = target.y - gate_.y;
+        // One alarm starts both clocks. The jeep still has to drive from its post.
         alarm_time_ = 2.0f;
+        dispatch_left_ = mp_delay_;
         get_tree()->audio().play("res://assets/sfx/wheels-up/gate-crash.wav", 0.62f);
     }
     const bool base_active = inside && base_started_;
     const Alert next_alert = base_active ? Alert::Base : Alert::City;
-    if (next_alert != alert_) capture_time_ = 0;
+    // Give each mission handoff a fresh window once. Repeated door use
+    // preserves the filled fraction while a pursuer stays in reach.
+    const bool first_exit = base_active && exited_car && !used_base_exit_;
+    if (first_exit) used_base_exit_ = true;
+    if (next_alert != alert_ || first_exit || boarded_jet) capture_fraction_ = 0;
     alert_ = next_alert;
     active_ = 0;
     warning_ = nullptr;
@@ -382,7 +395,7 @@ void WheelsUpPursuit::step_pursuit(Vec2 target, real_t speed, bool on_foot,
         if (!inside && gap <= kCaptureRadius) in_reach = true;
     }
     audible_ = nearby;
-    if (base_active) {
+    if (is_jeep_active()) {
         const Vec2 goal{std::max(target.x, gate_.x + kGateBuffer), target.y};
         jeep_->drive_toward(goal, gate_.x, dt, 242, 7);
         in_reach = (target - jeep_->get_global_position()).length() <= kCaptureRadius;
@@ -391,13 +404,16 @@ void WheelsUpPursuit::step_pursuit(Vec2 target, real_t speed, bool on_foot,
     }
 
     if (in_reach && (on_foot || speed < kSlowTarget)) {
-        capture_time_ += dt;
-        if (get_capture_fraction() >= 1) {
+        const double seconds = on_foot ? foot_seconds_ :
+                               mode == WheelsUpMode::Jet ? jet_seconds_ : car_seconds_;
+        capture_fraction_ += dt / seconds;
+        if (capture_fraction_ >= 1) {
+            capture_fraction_ = 1;
             alert_ = Alert::Caught;
             stop_units();
         }
     } else {
-        capture_time_ = 0;
+        capture_fraction_ = 0;
     }
 }
 
@@ -482,8 +498,8 @@ protected:
         if (!pursuit_) return;
         using Alert = WheelsUpPursuit::Alert;
         const Alert alert = pursuit_->get_alert();
-        if (alert == Alert::Ready || alert == Alert::City) pursuit_->draw_map(canvas);
         if (alert == Alert::Ready) return;
+        if (alert == Alert::City) pursuit_->draw_map(canvas);
         const Vec2 screen = get_tree()->viewport_size;
         const Color panel{23, 28, 32, 230};
         if (alert == Alert::Caught) {
@@ -501,10 +517,15 @@ protected:
         const bool intercept = city && pursuit_->warning();
         if (city && !pursuit_->audible()) title = "PULLING AWAY";
         if (intercept) title = pursuit_->warning();
-        if (alarm) title = "BASE ALERT";
+        const bool waiting = alert == Alert::Base && !pursuit_->is_jeep_active();
+        if (waiting) title = "BASE ALERT";
         if (alert == Alert::Clear) title = "CLEAR OF PURSUIT";
         canvas.fill_rect(origin, {230, capture > 0 ? 50.0f : 29.0f}, panel);
         canvas.draw_text(origin + Vec2{10, 8}, title, alarm || intercept ? kRed : kAmber, 1);
+        if (waiting) {
+            const int seconds = static_cast<int>(std::ceil(pursuit_->get_dispatch_seconds()));
+            canvas.draw_text(origin + Vec2{146, 8}, "MP IN " + std::to_string(seconds) + "S", kInk);
+        }
         if (city) {
             for (int i = 0; i < 3; ++i) {
                 const bool lit = i < pursuit_->cruiser_count();

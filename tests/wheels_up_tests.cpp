@@ -235,6 +235,12 @@ struct EscapeTest {
         step();
     }
 
+    void steal_car() {
+        driver->position = car->position + Vec2{0, 29};
+        interact();
+        CHECK(get_controlled_body() == car);
+    }
+
     Block* add_wall(Vec2 at) {
         auto* wall = tree.get_current_scene()->add_child<Block>();
         wall->position = at;
@@ -246,6 +252,7 @@ struct EscapeTest {
 void test_exit_rules(const char* path) {
     EscapeTest run;
     if (!run.load(path)) return;
+    run.steal_car();
     Input& input = run.tree.input();
     CHECK(run.get_controlled_body() == run.car);
     CHECK(!run.driver->visible && run.driver->collision_layer == 0);
@@ -327,6 +334,7 @@ void test_driver_controls(const char* path) {
     EscapeTest run;
     if (!run.load(path)) return;
     CHECK(run.cruiser->set("top_speed", Value::of(0)));
+    run.steal_car();
     Input& input = run.tree.input();
     input.press("move_left");
     run.interact();
@@ -370,6 +378,10 @@ void test_driver_controls(const char* path) {
 void test_jet_boarding_range(const char* path) {
     EscapeTest run;
     if (!run.load(path)) return;
+    run.driver->position = run.jet->get_cockpit_position() + Vec2{-35, 0};
+    run.interact();
+    CHECK(run.get_controlled_body() == run.driver);
+    run.steal_car();
     run.interact();
     CHECK(run.get_controlled_body() == run.driver);
     const Vec2 cockpit = run.jet->get_cockpit_position();
@@ -384,8 +396,14 @@ void test_jet_boarding_range(const char* path) {
 void test_full_escape(const char* path) {
     EscapeTest run;
     if (!run.load(path)) return;
-    const Vec2 spawn = run.car->position;
+    const Vec2 spawn = run.driver->position;
     Input& input = run.tree.input();
+    walk_to(run, {300, 1707});
+    walk_to(run, run.car->position + Vec2{0, -29});
+    set_stick_axes(input, {});
+    run.interact();
+    CHECK(run.get_controlled_body() == run.car);
+    if (run.get_controlled_body() != run.car) return;
     for (const Vec2 waypoint : {Vec2{3335, 1710}, Vec2{3420, 1620}, Vec2{3420, 1270},
                                Vec2{3524, 1190}, Vec2{6015, 1190}, Vec2{6100, 1100},
                                Vec2{6150, 890}, Vec2{6270, 823}}) {
@@ -433,7 +451,7 @@ void test_full_escape(const char* path) {
                             "mp-siren.wav", "base-alarm.wav", "canopy.wav", "spool.wav", "flight.wav", "escaped.wav"}) {
         CHECK(cue_count(run.tree, cue) == 1);
     }
-    CHECK(cue_count(run.tree, "door.wav") == 3);
+    CHECK(cue_count(run.tree, "door.wav") == 4);
     CHECK(cue_count(run.tree, "step-a.wav") > 0);
     CHECK(cue_count(run.tree, "step-b.wav") > 0);
     CHECK(cue_count(run.tree, "burner.wav") > 0);
@@ -442,9 +460,9 @@ void test_full_escape(const char* path) {
 
     input.press("restart");
     run.tree.advance(run.tree.get_physics_delta());
-    Node* new_car = run.tree.get_current_scene()->get_node("Car");
-    CHECK(run.get_controlled_body() == new_car);
-    CHECK(new_car && new_car->as_node2d()->position == spawn);
+    Node* driver = run.tree.get_current_scene()->get_node("Driver");
+    CHECK(run.get_controlled_body() == driver);
+    CHECK(driver && driver->as_node2d()->position == spawn);
 }
 
 void test_city_routes(const char* path) {
@@ -453,6 +471,7 @@ void test_city_routes(const char* path) {
     for (bool south : {false, true}) {
         EscapeTest run;
         if (!run.load(path)) return;
+        run.steal_car();
         if (south) {
             for (Vec2 p : {Vec2{1255, 1710}, Vec2{1340, 1800}, Vec2{1340, 2145},
                            Vec2{1250, 2230}, Vec2{905, 2230}, Vec2{820, 2140},
@@ -477,7 +496,7 @@ void test_reinforcements(const char* path) {
     const Vec2 standby = backup->position;
     const auto dt = static_cast<real_t>(run.tree.get_physics_delta());
     auto chase = [&](Vec2 target) {
-        run.pursuit->step_pursuit(target, 160, false, false, dt);
+        run.pursuit->step_pursuit(target, 160, WheelsUpMode::Car, false, dt);
     };
     chase({900, 1710});
     CHECK(run.pursuit->cruiser_count() == 1);
@@ -499,15 +518,15 @@ void test_reinforcements(const char* path) {
     CHECK(interceptor->position == parked);
     for (int i = 0; i < 95; ++i) chase({3500, 1190});
     CHECK(interceptor->position.y < parked.y - 100);
-    // A moving car should bring the jeep within reach within two seconds.
-    real_t closest = 1000;
+    // The city reserves stay outside while the base responds to the alarm.
+    const Vec2 standby_jeep = run.jeep->position;
     for (int i = 0; i < 120; ++i) {
         const Vec2 car{5680 + 160 * dt * i, 1190};
         chase(car);
-        closest = std::min(closest, (run.jeep->position - car).length());
+        CHECK(run.jeep->position == standby_jeep);
         CHECK(backup->position.x < 5700 && interceptor->position.x < 5700);
     }
-    CHECK(closest < 54);
+    CHECK(run.pursuit->has_base_response());
     CHECK(!run.pursuit->is_caught());
 }
 
@@ -521,6 +540,7 @@ void test_pursuit_zones(const char* path) {
     CHECK(run.pursuit->get_alert() == Alert::Ready);
     CHECK(run.pursuit->get_capture_fraction() == 0);
     CHECK(run.cruiser->position == start_cruiser);
+    run.steal_car();
     run.tree.input().press("move_up");
     run.step(20);
     run.tree.input().release("move_up");
@@ -532,9 +552,9 @@ void test_pursuit_zones(const char* path) {
     CHECK(!run.pursuit->has_base_response());
 
     const auto tick = static_cast<real_t>(run.tree.get_physics_delta());
-    run.pursuit->step_pursuit({5679, 1190}, 110, false, false, tick);
+    run.pursuit->step_pursuit({5679, 1190}, 110, WheelsUpMode::Car, false, tick);
     CHECK(!run.pursuit->has_base_response());
-    run.pursuit->step_pursuit({5680, 1203}, 110, false, false, tick);
+    run.pursuit->step_pursuit({5680, 1203}, 110, WheelsUpMode::Car, false, tick);
     CHECK(run.pursuit->has_base_response());
     CHECK(run.pursuit->impact_y() == 13);
     CHECK(cue_count(run.tree, "gate-crash.wav") == 1);
@@ -542,27 +562,28 @@ void test_pursuit_zones(const char* path) {
     // Put the car just across the gate and exercise NPC movement against a
     // fast target, so the test can wait at the jurisdiction line safely.
     run.car->position = {5710, 1190};
-    run.pursuit->step_pursuit(run.car->position, 110, false, false, tick);
+    run.pursuit->step_pursuit(run.car->position, 110, WheelsUpMode::Car, false, tick);
     CHECK(run.pursuit->get_alert() == Alert::Base);
     CHECK(run.pursuit->shows_base_alarm());
-    CHECK(run.tree.audio().pending().size() == 1);
+    CHECK(cue_count(run.tree, "gate-crash.wav") == 1);
     for (int i = 0; i < 2300; ++i) {
-        run.pursuit->step_pursuit(run.car->position, 110, false, false, tick);
+        run.pursuit->step_pursuit(run.car->position, 110, WheelsUpMode::Car, false, tick);
         CHECK(run.cruiser->position.x < 5700);
         CHECK(run.jeep->position.x > 5700);
     }
     CHECK(run.cruiser->position.x > 5630);
     CHECK(run.jeep->position.y < parked_jeep.y - 80);
     CHECK(!run.pursuit->shows_base_alarm());
-    CHECK(run.tree.audio().pending().size() == 1);
+    CHECK(cue_count(run.tree, "gate-crash.wav") == 1);
 
     const Vec2 jeep_at_gate = run.jeep->position;
-    run.pursuit->step_pursuit({5660, 1190}, 110, false, false, tick);
+    run.pursuit->step_pursuit({5660, 1190}, 110, WheelsUpMode::Car, false, tick);
     CHECK(run.pursuit->get_alert() == Alert::City);
     CHECK(run.jeep->position == jeep_at_gate && run.jeep->velocity == Vec2{});
-    run.pursuit->step_pursuit(run.car->position, 110, false, false, tick);
-    CHECK(run.tree.audio().pending().size() == 1);
-    run.pursuit->step_pursuit(run.car->position, 110, false, true, tick);
+    run.pursuit->step_pursuit(run.car->position, 110, WheelsUpMode::Car, false, tick);
+    CHECK(run.pursuit->is_jeep_active());
+    CHECK(cue_count(run.tree, "gate-crash.wav") == 1);
+    run.pursuit->step_pursuit(run.car->position, 110, WheelsUpMode::Jet, true, tick);
     CHECK(run.pursuit->get_alert() == Alert::Clear);
     CHECK(run.cruiser->velocity == Vec2{} && run.jeep->velocity == Vec2{});
 }
@@ -570,9 +591,12 @@ void test_pursuit_zones(const char* path) {
 void test_jeep_follows_driver(const char* path) {
     EscapeTest run;
     if (!run.load(path)) return;
+    run.steal_car();
+    const Vec2 post = run.jeep->position;
     run.car->position = {5720, 1190};
     run.step();
     CHECK(run.pursuit->has_base_response());
+    CHECK(cue_count(run.tree, "base-alarm.wav") == 1);
     run.interact();
     CHECK(run.get_controlled_body() == run.driver);
     if (run.get_controlled_body() != run.driver) return;
@@ -580,27 +604,112 @@ void test_jeep_follows_driver(const char* path) {
     // Away from the parked Bruiser and on the other side of the MP jeep.
     const Vec2 abandoned_car = run.car->position;
     run.driver->position = run.jeep->position + Vec2{88, 0};
-    for (int i = 0; i < 250 && !run.pursuit->is_caught(); ++i) run.step();
+    run.step(177);  // 179 ticks since the breach, including interact()
+    CHECK(!run.pursuit->is_jeep_active());
+    CHECK(run.jeep->position == post);
+    CHECK(cue_count(run.tree, "mp-siren.wav") == 0);
+    run.step();
+    CHECK(run.pursuit->is_jeep_active());
+    CHECK(cue_count(run.tree, "mp-siren.wav") == 1);
+    for (int i = 0; i < 120 && run.pursuit->get_capture_fraction() == 0; ++i) run.step();
+    CHECK(run.jeep->position.x > post.x);
+    CHECK(run.pursuit->get_capture_fraction() > 0);
+    run.step(238);
+    CHECK(!run.pursuit->is_caught());
+    run.step();
     CHECK(run.pursuit->is_caught());
     CHECK(run.car->position == abandoned_car);
 }
 
-void test_exit_starts_pursuit(const char* path) {
+void test_theft_starts_pursuit(const char* path) {
     EscapeTest run;
     if (!run.load(path)) return;
+    const Vec2 cruiser = run.cruiser->position;
+    const Vec2 car = run.car->position;
+    CHECK(run.get_controlled_body() == run.driver && run.driver->visible);
     run.interact();
     CHECK(run.get_controlled_body() == run.driver);
+    // Walk north, turn right and keep walking into the rear bumper.
+    run.tree.input().press("move_up");
+    run.step(42);
+    run.tree.input().release("move_up");
+    run.tree.input().press("move_right");
+    run.step(18);
+    run.tree.input().release("move_right");
+    run.tree.input().press("move_up");
+    run.step(70);
+    CHECK(std::abs(run.driver->position.y - car.y) < 1);
+    CHECK(run.cruiser->position == cruiser && run.car->position == car);
+    CHECK(run.pursuit->get_alert() == WheelsUpPursuit::Alert::Ready);
+    CHECK(cue_count(run.tree, "chase.wav") == 0);
+    run.interact();
+    CHECK(run.get_controlled_body() == run.car);
     CHECK(run.pursuit->get_alert() == WheelsUpPursuit::Alert::City);
+    CHECK(cue_count(run.tree, "chase.wav") == 1);
+    run.step(35);
+    CHECK(run.car->position == car && run.cruiser->position != cruiser);
+    run.tree.input().release("move_up");
+    run.step();
+    run.tree.input().press("move_up");
+    run.step(6);
+    CHECK(run.car->position.x > car.x);
+}
+
+void test_jeep_arrival(const char* path) {
+    // The same alarm gives a player who drove farther more time to park.
+    auto arrival = [path](Vec2 parked) {
+        EscapeTest run;
+        if (!run.load(path)) return 0;
+        run.steal_car();
+        run.car->position = {5720, 1190};
+        run.step();
+        run.car->position = parked;
+        for (int tick = 1; tick <= 540; ++tick) {
+            run.step();
+            if (run.pursuit->get_capture_fraction() > 0) return tick;
+        }
+        CHECK(false);
+        return 0;
+    };
+    const int gate = arrival({5720, 1190});
+    const int apron = arrival({6280, 820});
+    CHECK(gate > 180);
+    CHECK(apron > gate + 60);
+}
+
+void test_capture_handoffs(const char* path) {
+    EscapeTest run;
+    if (!run.load(path)) return;
+    // Maintain uninterrupted contact through each handoff to isolate
+    // the meter from changes in distance to the jeep.
+    const auto dt = static_cast<real_t>(run.tree.get_physics_delta());
+    const Vec2 target = run.jeep->position;
+    auto hold = [&](WheelsUpMode mode, int ticks) {
+        for (int i = 0; i < ticks; ++i) run.pursuit->step_pursuit(target, 0, mode, false, dt);
+    };
+    run.pursuit->step_pursuit({5680, 1190}, 110, WheelsUpMode::Car, false, dt);
+    hold(WheelsUpMode::Car, 179);
+    CHECK(run.pursuit->get_capture_fraction() == 0);
+    hold(WheelsUpMode::Car, 48);
+    CHECK(std::abs(run.pursuit->get_capture_fraction() - 0.5f) < 0.001f);
+    hold(WheelsUpMode::Foot, 60);
+    CHECK(std::abs(run.pursuit->get_capture_fraction() - 0.25f) < 0.001f);
+    hold(WheelsUpMode::Car, 24);
+    hold(WheelsUpMode::Foot, 60);
+    CHECK(std::abs(run.pursuit->get_capture_fraction() - 0.75f) < 0.001f);
+    hold(WheelsUpMode::Jet, 60);
+    CHECK(std::abs(run.pursuit->get_capture_fraction() - 0.2f) < 0.001f);
+    hold(WheelsUpMode::Jet, 239);
+    CHECK(!run.pursuit->is_caught());
+    hold(WheelsUpMode::Jet, 1);
+    CHECK(run.pursuit->is_caught());
 }
 
 void test_capture_retry(const char* path) {
     EscapeTest run;
     if (!run.load(path)) return;
-    const Vec2 spawn = run.car->position;
-    // A brief throttle tap starts pursuit even when the car then stops.
-    run.tree.input().press("accelerate");
-    run.step();
-    run.tree.input().release("accelerate");
+    const Vec2 spawn = run.driver->position;
+    run.steal_car();
     for (int i = 0; i < 180 && run.pursuit->get_capture_fraction() == 0; ++i) run.step();
     CHECK(run.pursuit->get_capture_fraction() > 0);
     CHECK(!run.pursuit->is_caught());
@@ -642,7 +751,9 @@ int main(int argc, char** argv) {
     test_reinforcements(argv[2]);
     test_pursuit_zones(argv[2]);
     test_jeep_follows_driver(argv[2]);
-    test_exit_starts_pursuit(argv[2]);
+    test_theft_starts_pursuit(argv[2]);
+    test_jeep_arrival(argv[2]);
+    test_capture_handoffs(argv[2]);
     test_capture_retry(argv[2]);
     if (failures == 0) std::puts("Wheels Up tests passed");
     return failures == 0 ? 0 : 1;

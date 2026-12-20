@@ -91,6 +91,10 @@ limit_right = 10000
 limit_bottom = 2700
 
 [node name="Pursuit" type="WheelsUpPursuit" parent="."]
+mp_delay = 3
+car_capture_seconds = 1.6
+foot_capture_seconds = 4
+jet_capture_seconds = 5
 
 [node name="Cruiser" type="WheelsUpPursuer" parent="."]
 texture = "res://assets/sprites/wheels-up-ground-40.png"
@@ -135,7 +139,7 @@ shape = Circle(17)
 top_speed = 320
 acceleration = 300
 texture = "res://assets/sprites/wheels-up-ground-40.png"
-position = Vector2(300, 1710)
+position = Vector2(430, 1736)
 
 [node name="Shape" type="CollisionShape2D" parent="Car"]
 shape = Circle(18)
@@ -153,6 +157,8 @@ shape = Circle(28)
 
 [node name="Driver" type="WheelsUpDriver" parent="."]
 texture = "res://assets/sprites/wheels-up-ground-40.png"
+position = Vector2(300, 1820)
+rotation_degrees = -90
 
 [node name="Shape" type="CollisionShape2D" parent="Driver"]
 shape = Circle(7)

@@ -1,8 +1,10 @@
 # Wheels Up 2D
 
-Take as long as you need to read the controls at the start or after a
-retry. The cruiser starts chasing when the Bruiser moves or you get out.
-Stopping later keeps the chase active.
+Start on foot in Port Calloway. Walk up to the orange Bruiser and press
+**E** or the **top face button** when `GET IN` appears above it. Take
+as long as you like to practice walking and turning. Stealing the car
+starts the chase, even if you stay parked. Release any held movement,
+then accelerate. Use that same button to get out and board the Strix.
 
 Port Calloway has eight north–south streets and four east–west streets
 spaced 520 pixels apart. Choose any route. The map shows you in white,
@@ -32,15 +34,30 @@ away to make it miss.
 Reserves wait on north–south streets. They estimate when you will cross
 their street, commit to the crossing, then pursue. They can also join
 directly if you pass their post. City police stop at the gate. Breaking
-the barrier alerts the MP jeep near the entrance. It pursues your active
-body until the jet clears ground obstacles.
+the barrier sounds the alarm immediately. The MP jeep waits three seconds
+before leaving its post, then pursues you inside the base at up to 200 px/s.
+The HUD counts down to dispatch. How soon the jeep reaches you depends on
+where you drive and park. Crossing the gate again cannot restart the delay.
 
-If a pursuer stays near you for 1.6 seconds while you're slow or on foot,
-you're caught. The `BREAK CONTACT` bar shows that countdown. Move away
-or pick up speed to clear it; a single bump isn't an automatic loss.
+### Capture
+
+The `BREAK CONTACT` bar fills while a pursuer is within 54 pixels and
+you're on foot or travelling below 76 px/s. Get clear or pick up speed
+in a vehicle to empty it. A full bar means you're caught.
+
+| Controlled body | Time to fill an empty bar |
+|---|---:|
+| Bruiser | 1.6 seconds |
+| Driver on foot | 4 seconds |
+| Strix | 5 seconds |
+
+The bar resets when you cross between city and base, the first time you
+get out inside the base, and when you board the Strix. Otherwise, getting
+in or out of the car during close pursuit keeps the bar at the same
+percentage and changes how fast it fills. Pursuit ends at ground clearance.
 
 ```sh
-pl run wheels_up          # the complete car → foot → jet run
+pl run wheels_up          # the complete foot → car → foot → jet run
 pl run wheels_up_flight   # practice from the apron in the jet
 ```
 
@@ -96,22 +113,23 @@ based on distance traveled. The city reuses Pocket Lab block sprites.
 ## Sound
 
 The [score](../../assets/music/wheels-up/) plays the title once while
-you wait. Moving or exiting starts the city loop. The gate brings in the
+you approach the car. Stealing it starts the city loop. The gate brings in the
 base loop, and liftoff switches to the flight theme. Escape and failure
 each have a one-shot ending. Practice starts with the base loop and taxi
 engine, without sirens.
 
 The [effects](../../assets/sfx/wheels-up/) follow speed, tyre slip,
 door and canopy changes, walking distance and jet power. The gate impact
-starts a two-second alarm. The MP siren ends at ground clearance.
+starts a two-second alarm. The MP siren starts at dispatch and plays
+during the pursuit inside the base.
 The Audio node runs after the simulation and only changes tracks when
 the selected clip changes. Scene exit fades the active tracks.
 
 ## Tests
 
-`wheels_up_tests` drives the scene from the starting car through boarding
-and flight to finish. It also checks handoff and takeoff rules, pursuit
-at the gate, capture and retry. First-run guidance, chase balance,
+`wheels_up_tests` walks to the car, steals it and completes the escape
+through boarding and flight. It also checks handoffs, takeoff, dispatch,
+jeep travel time, capture and retry. First-run guidance, chase balance,
 handling and handheld controls still need a hand playtest. See the
 [first playable plan](../../PLAN.md#wheels-up-2d--proposed-first-playable)
 for the scope and open work.
