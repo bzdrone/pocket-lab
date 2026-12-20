@@ -341,9 +341,16 @@ with T, Tab, the left shoulder button or a click to finish the recording.
 - Playback and browsing are outside capture. The library also opens older
   automatic Wheels Up recordings. Use `--no-auto-record` to browse without
   recording. Headless runs, screenshots and SDL2 builds skip capture.
-- Online playback shows recorded account state with a generic guest label.
-  It never connects, submits scores or changes credentials. Saved rankings,
-  display names and live service replies are outside the recording.
+- Sessions record what the outside world answered, at the call that
+  asked: each socket call's result and received bytes, the local address
+  lookup, the account's view of each finished online request, saves and
+  the local clock. Playback answers from the recording and never opens a
+  socket, sends a request or touches a file, so a hosted or joined room
+  plays back as it ran. Access and refresh tokens are never recorded;
+  player IDs, display names, addresses and service replies are, so check
+  a recording before you share it.
+- Opening **Replays** leaves any room, settles any request in progress and
+  holds score reporting until you return to the menu.
 
 Look in `replays/auto/` under the save directory (on Windows,
 `%APPDATA%\PocketLab\replays\auto`, or under `--save-dir DIR`).
@@ -379,8 +386,10 @@ Version 2 captures frame timing, bound keyboard input and the active
 gamepad's logical buttons, sticks, triggers and connection changes.
 Playback works without a controller. The reader also accepts version 1
 keyboard recordings. Automatic version 3 sessions add the start scene,
-visited screens, duration, online state and mouse, touch and pen input. Use the same executable, scene content and machine. Playback
-and explicit recording run in a window with saves and online services
+visited screens, duration, online state and mouse, touch and pen input.
+Version 4 adds the outside answers above; version 3 sessions still play
+back offline. Use the same executable, scene content and machine.
+Explicit recording runs in a window with saves and online services
 disabled. Compare `replay probe:` lines every 60 frames and at exit.
 Wheels Up reports the controlled body's position and heading. The
 simulation trace examples below use Old Town's instrumentation.

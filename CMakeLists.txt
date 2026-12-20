@@ -30,6 +30,7 @@ add_library(pocket_engine STATIC
     src/engine/net/virtual_connection.cpp
     src/engine/platform.cpp
     src/engine/platform_headless.cpp
+    src/engine/recording.cpp
     src/engine/save_data.cpp
     src/engine/scene_file.cpp
     src/engine/scene_tree.cpp
@@ -94,6 +95,7 @@ endif()
 
 add_executable(pocket_lab
     src/game/main.cpp
+    src/game/online_stack.cpp
     src/game/input_scene.cpp
     src/game/online_scene.cpp
     src/game/room_scene.cpp
@@ -321,6 +323,9 @@ add_test(NAME trace_backtracking COMMAND trace_tests "${CMAKE_CURRENT_BINARY_DIR
 add_executable(online_tests tests/online_tests.cpp)
 target_link_libraries(online_tests PRIVATE pocket_engine pocket_platform_net)
 add_test(NAME online_tests COMMAND online_tests "${CMAKE_CURRENT_BINARY_DIR}/online-test-saves")
+add_executable(recording_tests tests/recording_tests.cpp)
+target_link_libraries(recording_tests PRIVATE pocket_engine pocket_platform_net)
+add_test(NAME recording_tests COMMAND recording_tests "${CMAKE_CURRENT_BINARY_DIR}/recording-test")
 add_executable(navigation_tests tests/navigation_tests.cpp)
 target_link_libraries(navigation_tests PRIVATE pocket_navigation)
 add_test(NAME navigation_tests COMMAND navigation_tests)

@@ -22,6 +22,8 @@
 #include <cstring>
 #include <mutex>
 
+#include "engine/recording.h"
+
 namespace pocket {
 namespace {
 
@@ -50,7 +52,7 @@ bool last_error_in_progress() {
     return err == WSAEWOULDBLOCK || err == WSAEINPROGRESS;
 }
 
-bool set_nonblocking(SocketHandle s) {
+bool make_nonblocking(SocketHandle s) {
     u_long mode = 1;
     return ioctlsocket(s, FIONBIO, &mode) == 0;
 }
@@ -73,7 +75,7 @@ bool last_error_would_block() { return errno == EAGAIN || errno == EWOULDBLOCK; 
 
 bool last_error_in_progress() { return errno == EINPROGRESS; }
 
-bool set_nonblocking(SocketHandle s) {
+bool make_nonblocking(SocketHandle s) {
     const int flags = fcntl(s, F_GETFL, 0);
     if (flags < 0) return false;
     return fcntl(s, F_SETFL, flags | O_NONBLOCK) == 0;
@@ -93,9 +95,207 @@ int send_flags() {
 #endif
 }
 
+uint32_t fnv1a(const char* data, size_t size) {
+    uint32_t hash = 2166136261u;
+    for (size_t i = 0; i < size; ++i) hash = (hash ^ static_cast<uint8_t>(data[i])) * 16777619u;
+    return hash;
+}
+
+// Every OS socket call goes through here. Recording, each call's result,
+// its "would block" outcome and any received bytes go into the session
+// recording right after the call returns. In playback the same values come
+// back from the recording and the OS is never called: handles are the
+// recorded numbers, and an object made in playback never closes a real
+// socket. Sends are checked against a hash of what was sent.
+class Sys {
+public:
+    explicit Sys(const RecordingSlot* slot)
+        : slot_(slot), generation_(slot ? slot->get_generation() : 0), replay_(slot && slot->is_replaying()) {}
+
+    bool is_replay() const { return replay_; }
+
+    SocketHandle socket() {
+        int64_t handle = static_cast<int64_t>(kInvalidSocket);
+        if (live()) {
+            ensure_sockets_init();
+            handle = static_cast<int64_t>(::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP));
+        }
+        if (!record(handle)) return kInvalidSocket;
+        return static_cast<SocketHandle>(handle);
+    }
+
+    bool set_nonblocking(SocketHandle s) {
+        uint8_t ok = live() && make_nonblocking(s);
+        return record(ok) && ok;
+    }
+
+    // Options only tune the socket; their outcome is never read.
+    void set_option(SocketHandle s, int level, int optname) {
+        if (live()) set_sock_bool(s, level, optname);
+    }
+
+    bool bind_and_listen(SocketHandle s, uint16_t port) {
+        uint8_t ok = 0;
+        if (live()) {
+            sockaddr_in addr{};
+            addr.sin_family = AF_INET;
+            addr.sin_addr.s_addr = htonl(INADDR_ANY);
+            addr.sin_port = htons(port);
+            ok = ::bind(s, reinterpret_cast<const sockaddr*>(&addr), sizeof(addr)) == 0 && ::listen(s, 16) == 0;
+        }
+        return record(ok) && ok;
+    }
+
+    uint16_t bound_port(SocketHandle s, uint16_t fallback) {
+        uint16_t port = fallback;
+        if (live()) {
+            sockaddr_in bound{};
+            socklen_t bound_len = sizeof(bound);
+            if (getsockname(s, reinterpret_cast<sockaddr*>(&bound), &bound_len) == 0) port = ntohs(bound.sin_port);
+        }
+        return record(port) ? port : fallback;
+    }
+
+    // A name lookup; numeric addresses need no system call.
+    bool resolve(const std::string& host, in_addr* out) {
+        if (inet_pton(AF_INET, host.c_str(), out) == 1) return true;
+        uint8_t ok = 0;
+        uint32_t address = 0;
+        if (live()) {
+            ensure_sockets_init();
+            addrinfo hints{};
+            hints.ai_family = AF_INET;
+            hints.ai_socktype = SOCK_STREAM;
+            addrinfo* res = nullptr;
+            if (getaddrinfo(host.c_str(), nullptr, &hints, &res) == 0 && res) {
+                std::memcpy(&address, &reinterpret_cast<const sockaddr_in*>(res->ai_addr)->sin_addr, sizeof(address));
+                ok = 1;
+            }
+            if (res) freeaddrinfo(res);
+        }
+        if (!record(ok) || !record(address) || !ok) return false;
+        std::memcpy(out, &address, sizeof(address));
+        return true;
+    }
+
+    // 1 connected, 0 in progress, -1 failed.
+    int connect(SocketHandle s, const sockaddr_in& addr) {
+        int8_t outcome = -1;
+        if (live()) {
+            const int rc = ::connect(s, reinterpret_cast<const sockaddr*>(&addr), sizeof(addr));
+            outcome = rc == 0 ? 1 : (last_error_in_progress() ? 0 : -1);
+        }
+        return record(outcome) ? outcome : -1;
+    }
+
+    // 1 connected, 0 not yet, -1 failed.
+    int poll_connect(SocketHandle s) {
+        int8_t outcome = -1;
+        if (live()) {
+            fd_set wfds;
+            fd_set efds;
+            FD_ZERO(&wfds);
+            FD_ZERO(&efds);
+            FD_SET(s, &wfds);
+            FD_SET(s, &efds);
+            timeval tv{0, 0};
+#ifdef _WIN32
+            const int nfds = 0;
+#else
+            const int nfds = s + 1;
+#endif
+            const int ready = ::select(nfds, nullptr, &wfds, &efds, &tv);
+            if (ready == 0) {
+                outcome = 0;
+            } else if (ready > 0) {
+                int so_err = 0;
+                socklen_t err_len = sizeof(so_err);
+                const bool failed = getsockopt(s, SOL_SOCKET, SO_ERROR, reinterpret_cast<char*>(&so_err), &err_len) != 0 ||
+                                    so_err != 0 || FD_ISSET(s, &efds);
+                outcome = failed ? -1 : (FD_ISSET(s, &wfds) ? 1 : 0);
+            }
+        }
+        return record(outcome) ? outcome : -1;
+    }
+
+    // Bytes sent, 0 if it would block, -1 failed.
+    int send(SocketHandle s, const char* data, int size) {
+        int32_t n = -1;
+        if (live()) {
+            n = static_cast<int32_t>(::send(s, data, size, send_flags()));
+            if (n < 0 && last_error_would_block()) n = 0;
+            else if (n == 0) n = -1;
+        }
+        uint32_t hash = fnv1a(data, static_cast<size_t>(size));
+        const uint32_t sent = hash;
+        if (!record(n) || !record(hash)) return -1;
+        if (hash != sent) {
+            if (Recording* r = recording()) r->fail("socket send differs from the recording");
+            return -1;
+        }
+        return n;
+    }
+
+    // Bytes received, 0 at the peer's end, -2 if it would block, -1 failed.
+    int recv(SocketHandle s, char* buf, int size) {
+        int32_t n = -1;
+        if (live()) {
+            n = static_cast<int32_t>(::recv(s, buf, size, 0));
+            if (n < 0) n = last_error_would_block() ? -2 : -1;
+        }
+        if (!record(n)) return -1;
+        if (n > size) {
+            if (Recording* r = recording()) r->fail("recorded socket read too long");
+            return -1;
+        }
+        if (n > 0 && !exchange(buf, static_cast<size_t>(n))) return -1;
+        return n;
+    }
+
+    // The new socket, or kInvalidSocket with *would_block set.
+    SocketHandle accept(SocketHandle s, bool* would_block) {
+        int64_t handle = static_cast<int64_t>(kInvalidSocket);
+        uint8_t blocked = 0;
+        if (live()) {
+            handle = static_cast<int64_t>(::accept(s, nullptr, nullptr));
+            if (static_cast<SocketHandle>(handle) == kInvalidSocket) blocked = last_error_would_block();
+        }
+        if (!record(handle) || !record(blocked)) {
+            *would_block = false;
+            return kInvalidSocket;
+        }
+        *would_block = blocked != 0;
+        return static_cast<SocketHandle>(handle);
+    }
+
+    void close(SocketHandle s) {
+        if (!replay_) close_raw_socket(s);
+    }
+
+private:
+    Recording* recording() const { return recording_for(slot_, generation_); }
+    // Playback never asks the OS, even after its recording has ended.
+    bool live() const { return !replay_; }
+
+    bool exchange(void* data, size_t size) {
+        Recording* r = recording();
+        if (!r) return !replay_;
+        return r->exchange(data, size);
+    }
+
+    template <class T>
+    bool record(T& value) {
+        return exchange(&value, sizeof(T));
+    }
+
+    const RecordingSlot* slot_;
+    uint32_t generation_;
+    bool replay_;
+};
+
 class TcpConnection final : public Connection {
 public:
-    TcpConnection(SocketHandle sock, State initial_state) : sock_(sock), state_(initial_state) {}
+    TcpConnection(Sys sys, SocketHandle sock, State initial_state) : sys_(sys), sock_(sock), state_(initial_state) {}
 
     ~TcpConnection() override { close(); }
 
@@ -130,7 +330,7 @@ public:
 
     void close() override {
         if (sock_ != kInvalidSocket) {
-            close_raw_socket(sock_);
+            sys_.close(sock_);
             sock_ = kInvalidSocket;
         }
         state_ = State::Closed;
@@ -145,42 +345,19 @@ private:
             state_ = State::Closed;
             return;
         }
-        fd_set wfds;
-        fd_set efds;
-        FD_ZERO(&wfds);
-        FD_ZERO(&efds);
-        FD_SET(sock_, &wfds);
-        FD_SET(sock_, &efds);
-        timeval tv{0, 0};
-#ifdef _WIN32
-        const int nfds = 0;
-#else
-        const int nfds = sock_ + 1;
-#endif
-        const int ready = ::select(nfds, nullptr, &wfds, &efds, &tv);
-        if (ready <= 0) {
-            if (ready < 0) close();
-            return;
-        }
-        int so_err = 0;
-        socklen_t err_len = sizeof(so_err);
-        if (getsockopt(sock_, SOL_SOCKET, SO_ERROR, reinterpret_cast<char*>(&so_err), &err_len) != 0 ||
-            so_err != 0 || FD_ISSET(sock_, &efds)) {
-            close();
-            return;
-        }
-        if (FD_ISSET(sock_, &wfds)) state_ = State::Connected;
+        const int outcome = sys_.poll_connect(sock_);
+        if (outcome < 0) close();
+        else if (outcome > 0) state_ = State::Connected;
     }
 
     void flush_send() {
         while (send_offset_ < send_buf_.size()) {
             const int chunk = static_cast<int>(
                 std::min<size_t>(send_buf_.size() - send_offset_, 32u * 1024u));
-            const int n = static_cast<int>(
-                ::send(sock_, send_buf_.data() + send_offset_, chunk, send_flags()));
+            const int n = sys_.send(sock_, send_buf_.data() + send_offset_, chunk);
             if (n > 0) {
                 send_offset_ += static_cast<size_t>(n);
-            } else if (n < 0 && last_error_would_block()) {
+            } else if (n == 0) {
                 break;
             } else {
                 close();
@@ -200,13 +377,13 @@ private:
         char buf[4096];
         bool peer_eof = false;
         for (;;) {
-            const int n = static_cast<int>(::recv(sock_, buf, sizeof(buf), 0));
+            const int n = sys_.recv(sock_, buf, static_cast<int>(sizeof(buf)));
             if (n > 0) {
                 recv_buf_.append(buf, static_cast<size_t>(n));
             } else if (n == 0) {
                 peer_eof = true;
                 break;
-            } else if (last_error_would_block()) {
+            } else if (n == -2) {
                 break;
             } else {
                 close();
@@ -233,6 +410,7 @@ private:
         if (peer_eof) close();
     }
 
+    Sys sys_;
     SocketHandle sock_ = kInvalidSocket;
     State state_ = State::Closed;
     std::string send_buf_;
@@ -242,7 +420,7 @@ private:
 
 class TcpConnectionListener final : public ConnectionListener {
 public:
-    TcpConnectionListener(SocketHandle sock, uint16_t port) : sock_(sock), port_(port) {}
+    TcpConnectionListener(Sys sys, SocketHandle sock, uint16_t port) : sys_(sys), sock_(sock), port_(port) {}
 
     ~TcpConnectionListener() override { close(); }
 
@@ -251,114 +429,89 @@ public:
 
     std::unique_ptr<Connection> accept() override {
         if (sock_ == kInvalidSocket) return nullptr;
-        const SocketHandle client = ::accept(sock_, nullptr, nullptr);
+        bool would_block = false;
+        const SocketHandle client = sys_.accept(sock_, &would_block);
         if (client == kInvalidSocket) {
-            if (!last_error_would_block()) close();
+            if (!would_block) close();
             return nullptr;
         }
-        if (!set_nonblocking(client)) {
-            close_raw_socket(client);
+        if (!sys_.set_nonblocking(client)) {
+            sys_.close(client);
             return nullptr;
         }
-        set_sock_bool(client, IPPROTO_TCP, TCP_NODELAY);
-        return std::make_unique<TcpConnection>(client, Connection::State::Connected);
+        sys_.set_option(client, IPPROTO_TCP, TCP_NODELAY);
+        return std::make_unique<TcpConnection>(sys_, client, Connection::State::Connected);
     }
 
     void close() override {
         if (sock_ != kInvalidSocket) {
-            close_raw_socket(sock_);
+            sys_.close(sock_);
             sock_ = kInvalidSocket;
         }
         port_ = 0;
     }
 
 private:
+    Sys sys_;
     SocketHandle sock_ = kInvalidSocket;
     uint16_t port_ = 0;
 };
 
 class TcpConnectionFactory final : public ConnectionFactory {
 public:
+    explicit TcpConnectionFactory(const RecordingSlot* slot) : slot_(slot) {}
+
     std::unique_ptr<ConnectionListener> listen(uint16_t port) override {
-        ensure_sockets_init();
-        const SocketHandle sock = ::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-        if (sock == kInvalidSocket) return std::make_unique<TcpConnectionListener>(kInvalidSocket, 0);
+        Sys sys(slot_);
+        const SocketHandle sock = sys.socket();
+        if (sock == kInvalidSocket) return std::make_unique<TcpConnectionListener>(sys, kInvalidSocket, 0);
 
-        set_sock_bool(sock, SOL_SOCKET, SO_REUSEADDR);
-        if (!set_nonblocking(sock)) {
-            close_raw_socket(sock);
-            return std::make_unique<TcpConnectionListener>(kInvalidSocket, 0);
+        sys.set_option(sock, SOL_SOCKET, SO_REUSEADDR);
+        if (!sys.set_nonblocking(sock) || !sys.bind_and_listen(sock, port)) {
+            sys.close(sock);
+            return std::make_unique<TcpConnectionListener>(sys, kInvalidSocket, 0);
         }
-
-        sockaddr_in addr{};
-        addr.sin_family = AF_INET;
-        addr.sin_addr.s_addr = htonl(INADDR_ANY);
-        addr.sin_port = htons(port);
-        if (::bind(sock, reinterpret_cast<const sockaddr*>(&addr), sizeof(addr)) != 0 ||
-            ::listen(sock, 16) != 0) {
-            close_raw_socket(sock);
-            return std::make_unique<TcpConnectionListener>(kInvalidSocket, 0);
-        }
-
-        sockaddr_in bound{};
-        socklen_t bound_len = sizeof(bound);
-        uint16_t bound_port = port;
-        if (getsockname(sock, reinterpret_cast<sockaddr*>(&bound), &bound_len) == 0) {
-            bound_port = ntohs(bound.sin_port);
-        }
-        return std::make_unique<TcpConnectionListener>(sock, bound_port);
+        return std::make_unique<TcpConnectionListener>(sys, sock, sys.bound_port(sock, port));
     }
 
     std::unique_ptr<Connection> connect(std::string_view address, uint16_t port) override {
-        ensure_sockets_init();
+        Sys sys(slot_);
         if (address.empty() || port == 0) {
-            return std::make_unique<TcpConnection>(kInvalidSocket, Connection::State::Closed);
+            return std::make_unique<TcpConnection>(sys, kInvalidSocket, Connection::State::Closed);
         }
 
-        const std::string host(address);
         sockaddr_in addr{};
         addr.sin_family = AF_INET;
         addr.sin_port = htons(port);
-        if (inet_pton(AF_INET, host.c_str(), &addr.sin_addr) != 1) {
-            addrinfo hints{};
-            hints.ai_family = AF_INET;
-            hints.ai_socktype = SOCK_STREAM;
-            addrinfo* res = nullptr;
-            if (getaddrinfo(host.c_str(), nullptr, &hints, &res) != 0 || !res) {
-                if (res) freeaddrinfo(res);
-                return std::make_unique<TcpConnection>(kInvalidSocket, Connection::State::Closed);
-            }
-            const auto* resolved = reinterpret_cast<const sockaddr_in*>(res->ai_addr);
-            addr.sin_addr = resolved->sin_addr;
-            freeaddrinfo(res);
+        if (!sys.resolve(std::string(address), &addr.sin_addr)) {
+            return std::make_unique<TcpConnection>(sys, kInvalidSocket, Connection::State::Closed);
         }
 
-        const SocketHandle sock = ::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+        const SocketHandle sock = sys.socket();
         if (sock == kInvalidSocket) {
-            return std::make_unique<TcpConnection>(kInvalidSocket, Connection::State::Closed);
+            return std::make_unique<TcpConnection>(sys, kInvalidSocket, Connection::State::Closed);
         }
-        if (!set_nonblocking(sock)) {
-            close_raw_socket(sock);
-            return std::make_unique<TcpConnection>(kInvalidSocket, Connection::State::Closed);
+        if (!sys.set_nonblocking(sock)) {
+            sys.close(sock);
+            return std::make_unique<TcpConnection>(sys, kInvalidSocket, Connection::State::Closed);
         }
-        set_sock_bool(sock, IPPROTO_TCP, TCP_NODELAY);
+        sys.set_option(sock, IPPROTO_TCP, TCP_NODELAY);
 
-        const int rc = ::connect(sock, reinterpret_cast<const sockaddr*>(&addr), sizeof(addr));
-        if (rc == 0) {
-            return std::make_unique<TcpConnection>(sock, Connection::State::Connected);
-        }
-        if (last_error_in_progress()) {
-            return std::make_unique<TcpConnection>(sock, Connection::State::Connecting);
-        }
-        close_raw_socket(sock);
-        return std::make_unique<TcpConnection>(kInvalidSocket, Connection::State::Closed);
+        const int outcome = sys.connect(sock, addr);
+        if (outcome > 0) return std::make_unique<TcpConnection>(sys, sock, Connection::State::Connected);
+        if (outcome == 0) return std::make_unique<TcpConnection>(sys, sock, Connection::State::Connecting);
+        sys.close(sock);
+        return std::make_unique<TcpConnection>(sys, kInvalidSocket, Connection::State::Closed);
     }
+
+private:
+    const RecordingSlot* slot_;
 };
 
 }  // namespace
 
-std::unique_ptr<ConnectionFactory> create_tcp_connection_factory() {
-    return std::make_unique<TcpConnectionFactory>();
+std::unique_ptr<ConnectionFactory> create_tcp_connection_factory(const RecordingSlot* slot) {
+    return std::make_unique<TcpConnectionFactory>(slot);
 }
 
 }  // namespace pocket

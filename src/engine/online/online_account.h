@@ -12,6 +12,9 @@
 
 namespace pocket {
 
+class Recording;
+class RecordingSlot;
+
 // The installation's one account, shared by every game (docs/ONLINE.md).
 // The Online screen signs in and out; authenticated features can use the
 // account without seeing its tokens. Requests share one worker and never
@@ -20,6 +23,11 @@ namespace pocket {
 // Signed out, it makes no requests at all (ON1). Loading a saved
 // credential makes none either: "signed in" means a credential is saved,
 // whether or not the service is reachable right now.
+//
+// The main thread sees a view of the account that changes only in sync(),
+// once a frame, and in its own calls. A session recording records the view
+// as sync() takes it up; playback reads it back and starts no requests, so
+// what the game sees is the same. Tokens are never part of the view.
 struct OnlineIdentity {
     std::string service_url;
     std::string player_id;
@@ -49,7 +57,8 @@ public:
 
     // `transport` may be null in builds that cannot reach the service yet
     // (the handheld); a saved credential still counts as signed in.
-    OnlineAccount(HttpTransport* transport, std::string credential_path);
+    OnlineAccount(HttpTransport* transport, std::string credential_path,
+                  const RecordingSlot* recording = nullptr);
     ~OnlineAccount();
     OnlineAccount(const OnlineAccount&) = delete;
     OnlineAccount& operator=(const OnlineAccount&) = delete;
@@ -60,7 +69,7 @@ public:
     State get_state() const;
     bool is_signed_in() const { return get_state() == State::SignedIn; }
     bool is_busy() const { return get_state() == State::Working; }
-    bool has_transport() const { return transport_ != nullptr; }
+    bool has_transport() const { return view_.has_transport; }
     std::optional<OnlineIdentity> get_identity() const;
     bool is_posting_result() const;
     std::string get_display_name() const;
@@ -94,10 +103,28 @@ public:
     bool start_server_delete(const OnlineIdentity& owner, const std::string& server_id);
     std::optional<ServerOpReply> take_server_op_reply();
 
-    // Waits for any request in progress (tests).
+    // Takes up what the worker has finished. Call once a frame.
+    void sync();
+    // Waits for any request in progress, then syncs.
     void wait();
+    // Cancels and waits for any request in progress and drops replies no one
+    // has taken, for when the game's online nodes are about to go away.
+    void settle();
 
 private:
+    struct View {
+        State state = State::SignedOut;
+        std::string status;
+        std::string service_url;
+        std::string player_id;
+        std::string display_name;
+        bool has_transport = false;
+        bool posting_result = false;
+        bool server_op_in_flight = false;
+        std::optional<ResultPostReply> result_post_reply;
+        std::optional<ServerOpReply> server_op_reply;
+    };
+
     struct PendingServerOp {
         ServerOpReply::Kind kind = ServerOpReply::Kind::Search;
         ServerSearchQuery search;
@@ -113,10 +140,17 @@ private:
     void run_result_post(Credential credential, std::string access_token, RankedRun run);
     void run_server_op(Credential credential, std::string access_token, PendingServerOp op);
     void finish(State state, const std::string& message);
+    bool replaying() const;
+    Recording* recording() const;
+    static bool record_view(Recording& recording, View& view);
 
     HttpTransport* transport_;
     std::string credential_path_;
+    const RecordingSlot* slot_;
+    uint32_t recorded_generation_ = 0;
+    View view_;  // the main thread's view
 
+    // Shared with the worker.
     mutable std::mutex mutex_;
     State state_ = State::SignedOut;
     Credential credential_;

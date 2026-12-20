@@ -1,0 +1,88 @@
+#include "game/online_stack.h"
+
+#include <utility>
+
+#include "engine/online/score_reporter.h"
+#include "engine/online/server_session.h"
+#include "engine/scene_tree.h"
+#include "game/rally_net.h"
+#include "game/town_net.h"
+#include "platform/net/tcp_connection.h"
+
+namespace pocket {
+namespace {
+
+// Takes up the account's finished requests once a frame, before the nodes
+// that use them.
+class AccountSync : public Node {
+public:
+    explicit AccountSync(OnlineAccount& account) : Node("AccountSync"), account_(account) {
+        process_mode = ProcessMode::Always;
+    }
+
+protected:
+    void _process(double /*delta*/) override { account_.sync(); }
+
+private:
+    OnlineAccount& account_;
+};
+
+}  // namespace
+
+bool OnlineStack::Settings::record(Recording& recording) {
+    int32_t port = server_port;
+    int32_t wan = wan_port;
+    const bool ok = record_value(recording, port) && record_value(recording, wan) &&
+                    record_string(recording, service_url_override, 4096);
+    server_port = port;
+    wan_port = wan;
+    return ok;
+}
+
+OnlineStack::OnlineStack(const RecordingSlot& slot, HttpTransport* transport,
+                         std::unique_ptr<LocalIpProvider> system_ip, std::string credential_path, Settings settings)
+    : playback_(false), system_ip_(std::move(system_ip)), local_ip_(system_ip_.get(), &slot),
+      connections_(create_tcp_connection_factory(&slot)),
+      account_(std::make_unique<OnlineAccount>(transport, std::move(credential_path), &slot)),
+      settings_(std::move(settings)) {}
+
+OnlineStack::OnlineStack(const RecordingSlot& slot)
+    : playback_(true), local_ip_(nullptr, &slot), connections_(create_tcp_connection_factory(&slot)),
+      account_(std::make_unique<OnlineAccount>(nullptr, std::string(), &slot)) {}
+
+OnlineStack::~OnlineStack() = default;
+
+void OnlineStack::add_nodes(SceneTree& tree, SaveData& saves, bool services) {
+    Node* root = tree.get_root();
+    tree.online = account_.get();
+    tree.service_url_override = settings_.service_url_override;
+    nodes_.push_back(root->add_child<AccountSync>(*account_));
+    services_ = services;
+    if (!services) return;
+    tree.score_reports = root->add_child<ScoreReporter>(*account_, saves);
+    nodes_.push_back(tree.score_reports);
+    ServerSession* servers = root->add_child<ServerSession>(*account_, &local_ip_, connections_.get());
+    servers->set_default_port(settings_.server_port);
+    servers->set_default_wan_port(settings_.wan_port);
+    tree.server_session = servers;
+    nodes_.push_back(servers);
+    nodes_.push_back(root->add_child<TownNetSession>());
+    nodes_.push_back(root->add_child<RallyNetSession>());
+}
+
+void OnlineStack::remove_nodes(SceneTree& tree) {
+    // Playback has nothing real to end.
+    if (!playback_) {
+        if (tree.server_session) tree.server_session->shutdown();
+        account_->settle();
+    }
+    tree.score_reports = nullptr;
+    tree.server_session = nullptr;
+    if (playback_) tree.online = nullptr;
+    for (auto it = nodes_.rbegin(); it != nodes_.rend(); ++it) {
+        if (Node* parent = (*it)->get_parent()) parent->remove_child(*it);
+    }
+    nodes_.clear();
+}
+
+}  // namespace pocket

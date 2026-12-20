@@ -8,7 +8,9 @@ namespace {
 
 constexpr char kHeader[] = "PLSDL3\x02";
 constexpr char kAuto[] = "PLAUTO\x02";
-constexpr char kSession[] = "PLAUTO\x03";
+constexpr char kSession3[] = "PLAUTO\x03";
+// Version 4 adds the answers of sockets, files and the online service.
+constexpr char kSession[] = "PLAUTO\x04";
 constexpr Uint8 kEnd = 0xfe;
 
 }  // namespace
@@ -38,7 +40,8 @@ bool Sdl3Replay::write_bytes(const void* data, size_t size) {
 
 bool Sdl3Replay::open_recording(const std::string& path) {
     if (is_active()) return fail("replay stream already opened");
-    mode_ = Mode::Record;
+    mode_ = Stream::Record;
+    if (scene_) version_ = 4;
     stream_.open(path, std::ios::out | std::ios::binary | std::ios::trunc);
     if (!stream_) return fail("could not open recording for writing");
     return write_bytes(scene_ ? kSession : (automatic_ ? kAuto : kHeader), sizeof(kHeader) - 1);
@@ -56,19 +59,21 @@ bool Sdl3Replay::managed_file(const std::string& path) {
     std::ifstream file(path, std::ios::binary);
     char header[sizeof(kAuto) - 1];
     return file.read(header, sizeof(header)) &&
-           (!std::memcmp(header, kAuto, sizeof(header)) || !std::memcmp(header, kSession, sizeof(header)));
+           (!std::memcmp(header, kAuto, sizeof(header)) || !std::memcmp(header, kSession, sizeof(header)) ||
+            !std::memcmp(header, kSession3, sizeof(header)));
 }
 
 bool Sdl3Replay::open_replay(const std::string& path) {
     if (is_active()) return fail("replay stream already opened");
-    mode_ = Mode::Replay;
+    mode_ = Stream::Replay;
     stream_.open(path, std::ios::in | std::ios::binary);
     if (!stream_) return fail("could not open recording for reading");
     char header[sizeof(kHeader) - 1];
     if (!read_bytes(header, sizeof(header))) return false;
     if (std::memcmp(header, kAuto, sizeof(header)) == 0) return true;
-    if (std::memcmp(header, kSession, sizeof(header)) == 0) {
-        version_ = 3;
+    const bool v4 = std::memcmp(header, kSession, sizeof(header)) == 0;
+    if (v4 || std::memcmp(header, kSession3, sizeof(header)) == 0) {
+        version_ = v4 ? 4 : 3;
         return read_bytes(&scene_, 1) && read_bytes(&seconds, sizeof(seconds)) && read_bytes(&visited, 1) &&
                (scene_ != 0 || fail("missing starting scene"));
     }
@@ -126,7 +131,9 @@ bool Sdl3Replay::sync_start(Input& input, std::vector<uint8_t>& keys, double& re
 }
 
 // V3 records logical pointer coordinates after SDL conversion. No raw
-// device identifiers, text events, credentials or network payloads.
+// device identifiers or text events. The online flags serve version 3
+// playback; version 4 also carries every outside source's answers
+// (engine/recording.h).
 bool Sdl3Replay::sync_view(Input& input, uint8_t& online) {
     if (!scene_) return true;
     auto& p = input.pointer();
@@ -155,7 +162,7 @@ bool Sdl3Replay::sync_view(Input& input, uint8_t& online) {
 
 bool Sdl3Replay::finish() {
     if (error_) return false;
-    if (mode_ == Mode::Record) {
+    if (mode_ == Stream::Record) {
         if (!write_bytes(&kEnd, sizeof(kEnd))) return false;
         if (scene_) {
             stream_.seekp(sizeof(kSession));  // seven header bytes and the starting scene
@@ -163,7 +170,7 @@ bool Sdl3Replay::finish() {
         }
         stream_.close();
         if (!stream_) return fail("could not finish writing the replay file");
-    } else if (mode_ == Mode::Replay) {
+    } else if (mode_ == Stream::Replay) {
         Uint8 end = 0;
         if (!read_bytes(&end, sizeof(end))) return false;
         if (end != kEnd || stream_.peek() != std::char_traits<char>::eof() || stream_.bad()) {
@@ -176,24 +183,24 @@ bool Sdl3Replay::finish() {
 Uint64 Sdl3Replay::SDL_GetTicksNS() {
     if (error_) return automatic_ ? clock_() : 0;
     Uint64 now = 0;
-    if (mode_ == Mode::Replay) {
+    if (mode_ == Stream::Replay) {
         read_bytes(&now, sizeof(now));
     } else {
         now = clock_();
-        if (mode_ == Mode::Record) write_bytes(&now, sizeof(now));
+        if (mode_ == Stream::Record) write_bytes(&now, sizeof(now));
     }
     return now;
 }
 
 bool Sdl3Replay::SDL_PollEvent(SDL_Event* event, bool (*bound)(SDL_Scancode)) {
-    if (mode_ == Mode::Live || (automatic_ && error_)) return poll_(event);
+    if (mode_ == Stream::Live || (automatic_ && error_)) return poll_(event);
     if (error_) return false;
     if (!event) return fail("SDL replay requires an event output buffer");
 
     // Type zero represents an empty poll. The type is part of the outcome,
     // not a call tag. Never dump SDL_Event itself (it may contain pointers).
     Uint32 type = 0;
-    if (mode_ == Mode::Record) {
+    if (mode_ == Stream::Record) {
         if (poll_(event)) type = event->type;
         if (!write_bytes(&type, sizeof(type))) return automatic_ && type != 0;
         if (type == SDL_EVENT_KEY_DOWN || type == SDL_EVENT_KEY_UP) {

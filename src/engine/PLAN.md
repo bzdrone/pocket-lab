@@ -360,8 +360,11 @@ The SDL3 session manager starts at application launch and closes the
 recording at shutdown or when the player opens Replays. Returning from
 the library starts a fresh recording at the menu. A separate scene tree
 consumes recorded input and timing, sharing the live window and mixer.
-Only the live session has access to saves, online services and score
-reporting. The recorded Online view contains only state flags. Old Town
+Sessions record the answer of every outside source at the call that asked
+(sockets, the address lookup, the account's finished requests, saves and
+the clock; see `engine/recording.h`). Playback reads them back and never
+reaches the device, so an online session plays back as it ran. Opening
+Replays first leaves any room and settles requests. Old Town
 and Wheels Up also support explicit recordings. See the [replay instructions](../../README.md#local-replay-experiment-sdl3).
 
 #### 1. Capture a run without preparation
@@ -370,7 +373,10 @@ and Wheels Up also support explicit recordings. See the [replay instructions](..
 - [ ] Mark retries, scene changes and the end of each attempt within a visit.
 - [x] Include keyboard and gamepad input, analog steering and triggers,
   device changes, timing and the initial state needed to replay the run.
-  Include pointer input. Exclude credentials, text and unbound key identities.
+  Include pointer input and outside answers. Exclude tokens, text and
+  unbound key identities.
+- [ ] Before recordings can be shared or uploaded, review the display
+  names, player IDs and addresses they carry.
 - [x] Keep up to 20 complete automatic sessions under a 100 MiB budget.
 - [ ] Let the player pin a run, discard it or bookmark a moment with one button.
   Preserve the start of each retained attempt until checkpoint restore

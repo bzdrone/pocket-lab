@@ -1,6 +1,8 @@
 #include <cstdio>
 #include <ctime>
 #include "engine/online/online_account.h"
+#include "engine/recording.h"
+#include "game/online_stack.h"
 #include "game/session.h"
 #include "game/scenes.h"
 #include "engine/scene_file.h"
@@ -99,10 +101,44 @@ uint8_t online_view(const OnlineAccount* account) {
 using Screen = SessionState::Screen;
 namespace fs = std::filesystem;
 
+// The online services of a playback tree, answering from the recording.
+// Older recordings carry no answers and play back offline, as recorded.
+class PlaybackOnline {
+public:
+    explicit PlaybackOnline(SceneTree& tree) : tree_(tree) {}
+    ~PlaybackOnline() {
+        slot_.end();
+        if (stack_) stack_->remove_nodes(tree_);
+        if (saves_) tree_.saves = nullptr;
+    }
+
+    // Call where the live run started its recording.
+    bool open(Sdl3Replay& replay) {
+        if (!replay.records_sources()) return true;
+        slot_.begin(&replay);
+        stack_ = std::make_unique<OnlineStack>(slot_);
+        if (!stack_->settings().record(replay)) return false;
+        saves_ = std::make_unique<RecordedSaveData>(nullptr, &slot_);
+        tree_.saves = saves_.get();
+        return true;
+    }
+
+    // Call after loading the starting scene, as the live run did.
+    void add_nodes() {
+        if (stack_) stack_->add_nodes(tree_, *saves_);
+    }
+
+private:
+    SceneTree& tree_;
+    RecordingSlot slot_;
+    std::unique_ptr<RecordedSaveData> saves_;
+    std::unique_ptr<OnlineStack> stack_;
+};
+
 class Playback {
 public:
     bool open(const fs::path& path, const SceneTree& live) {
-        if (!reader_.open_playback(path.string())) return false;
+        if (!reader_.open_playback(path.string()) || !online_.open(reader_.replay())) return false;
         const auto id = reader_.replay().scene();
         if (id > std::size(scenes)) return false;
         // Legacy automatic recordings always start in Wheels Up.
@@ -114,7 +150,9 @@ public:
         state_ = tree.get_root()->add_child<SessionState>();
         state_->playback = true;
         SceneError error;
-        return tree.change_scene_now(std::string("res://scenes/") + first.file + ".scene", &error);
+        if (!tree.change_scene_now(std::string("res://scenes/") + first.file + ".scene", &error)) return false;
+        online_.add_nodes();
+        return true;
     }
 
     bool advance(double elapsed) {
@@ -138,13 +176,16 @@ private:
     Sdl3Platform reader_;
     SessionState* state_ = nullptr;
     double budget_ = 0;
+    PlaybackOnline online_{tree};  // last, so it goes first
 };
 
 class SessionManager {
 public:
-    SessionManager(Sdl3Platform& platform, SceneTree& tree, const std::string& save_dir, bool record)
+    SessionManager(Sdl3Platform& platform, SceneTree& tree, const std::string& save_dir, bool record,
+                   RecordingSlot& slot, OnlineStack* online, SaveData* saves)
         : platform_(platform), tree_(tree), folder_(fs::path(save_dir) / "replays" / "auto"),
-          state_(*tree.get_root()->add_child<SessionState>()), record_(record) {}
+          state_(*tree.get_root()->add_child<SessionState>()), slot_(slot), online_(online), saves_(saves),
+          record_(record) {}
 
     void run(uint8_t start_id) {
         start(start_id);
@@ -183,13 +224,18 @@ public:
             switch (state_.screen) {
                 case Screen::Open:
                     close();
+                    // Nothing online runs while recordings are browsed and
+                    // played: leave any room, settle requests, hold reports.
+                    if (online_) online_->remove_nodes(tree_);
                     list();
                     state_.screen = Screen::Library;
                     break;
                 case Screen::Return: {
                     state_.screen = Screen::Live;
                     SceneError error;
-                    if (tree_.change_scene_now("res://scenes/menu.scene", &error)) start(1);
+                    const bool menu = tree_.change_scene_now("res://scenes/menu.scene", &error);
+                    if (online_ && saves_) online_->add_nodes(tree_, *saves_, online_->has_services());
+                    if (menu) start(1);
                     break;
                 }
                 case Screen::Play:
@@ -265,10 +311,15 @@ private:
             return;
         }
         pending_ = path;
+        auto& replay = platform_.replay();
+        slot_.begin(&replay);
+        OnlineStack::Settings settings = online_ ? online_->settings() : OnlineStack::Settings{};
+        settings.record(replay);
     }
 
     void close() {
         if (pending_.empty()) return;
+        slot_.end();
         std::error_code ec;
         auto final = pending_;
         final.replace_extension(".replay");
@@ -290,6 +341,9 @@ private:
     SceneTree& tree_;
     std::filesystem::path folder_, pending_;
     SessionState& state_;
+    RecordingSlot& slot_;
+    OnlineStack* online_;
+    SaveData* saves_;
     std::vector<fs::path> files_;
     std::unique_ptr<Playback> viewer_;
     double duration_ = 0;
@@ -306,8 +360,9 @@ std::string session_start(const std::string& path) {
 }
 
 void run_with_history(Sdl3Platform& platform, SceneTree& tree, const std::string& save_dir,
-                      const std::string& scene, bool record) {
-    SessionManager manager(platform, tree, save_dir, record);
+                      const std::string& scene, bool record, RecordingSlot& slot, OnlineStack* online,
+                      SaveData* saves) {
+    SessionManager manager(platform, tree, save_dir, record, slot, online, saves);
     manager.run(scene_id(scene));
 }
 
@@ -346,7 +401,13 @@ int run_sdl3_replay(SceneTree& tree, const std::string& path, bool recording,
     }
     tree.sim_trace = sim.get();
     tree.local_trace = local.get();
+    PlaybackOnline online(tree);
     if (replay.scene()) {
+        if (!online.open(replay)) {
+            std::fprintf(stderr, "%s: %s\n", path.c_str(), replay.get_error());
+            return 1;
+        }
+        online.add_nodes();
         auto* state = tree.get_root()->add_child<SessionState>();
         state->playback = true;
         double dt = 0;

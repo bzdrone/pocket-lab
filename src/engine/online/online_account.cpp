@@ -3,6 +3,7 @@
 #include <utility>
 
 #include "engine/online/game_services.h"
+#include "engine/recording.h"
 
 namespace pocket {
 
@@ -19,114 +20,131 @@ std::string describe_failure(const ServiceResult& result) {
 
 }  // namespace
 
-OnlineAccount::OnlineAccount(HttpTransport* transport, std::string credential_path)
-    : transport_(transport), credential_path_(std::move(credential_path)) {}
+OnlineAccount::OnlineAccount(HttpTransport* transport, std::string credential_path,
+                             const RecordingSlot* recording)
+    : transport_(transport), credential_path_(std::move(credential_path)), slot_(recording) {
+    view_.has_transport = transport_ != nullptr;
+}
 
 OnlineAccount::~OnlineAccount() {
     cancel_ = true;
     if (worker_.joinable()) worker_.join();
 }
 
+bool OnlineAccount::replaying() const { return slot_ && slot_->is_replaying(); }
+
+Recording* OnlineAccount::recording() const { return slot_ ? slot_->get() : nullptr; }
+
 void OnlineAccount::load() {
+    if (view_.state == State::Working || view_.posting_result || view_.server_op_in_flight) return;
     Credential saved;
-    const bool found = read_credential(credential_path_, &saved);
-    std::lock_guard<std::mutex> lock(mutex_);
-    if (state_ == State::Working || posting_result_ || server_op_in_flight_) return;
-    access_token_.clear();
-    if (found) {
-        credential_ = saved;
-        state_ = State::SignedIn;
-    } else {
-        credential_ = Credential{};
-        state_ = State::SignedOut;
+    uint8_t found = 0;
+    if (!replaying()) found = read_credential(credential_path_, &saved);
+    if (Recording* r = recording()) {
+        // The saved sign-in without its refresh token, which only the worker uses.
+        const bool ok = record_value(*r, found) && record_string(*r, saved.service_url, 4096) &&
+                        record_string(*r, saved.player_id, 4096) && record_string(*r, saved.display_name, 4096);
+        if (!ok && r->is_replaying()) found = 0;
     }
+    if (!found) saved = Credential{};
+    const State state = found ? State::SignedIn : State::SignedOut;
+    if (!replaying()) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        access_token_.clear();
+        credential_ = saved;
+        state_ = state;
+    }
+    view_.state = state;
+    view_.service_url = saved.service_url;
+    view_.player_id = saved.player_id;
+    view_.display_name = saved.display_name;
 }
 
-OnlineAccount::State OnlineAccount::get_state() const {
-    std::lock_guard<std::mutex> lock(mutex_);
-    return state_;
-}
+OnlineAccount::State OnlineAccount::get_state() const { return view_.state; }
 
 std::optional<OnlineIdentity> OnlineAccount::get_identity() const {
-    std::lock_guard<std::mutex> lock(mutex_);
-    if (credential_.player_id.empty()) return std::nullopt;
-    return OnlineIdentity{credential_.service_url, credential_.player_id};
+    if (view_.player_id.empty()) return std::nullopt;
+    return OnlineIdentity{view_.service_url, view_.player_id};
 }
 
-bool OnlineAccount::is_posting_result() const {
-    std::lock_guard<std::mutex> lock(mutex_);
-    return posting_result_;
-}
+bool OnlineAccount::is_posting_result() const { return view_.posting_result; }
 
 std::string OnlineAccount::get_display_name() const {
-    std::lock_guard<std::mutex> lock(mutex_);
-    return state_ == State::SignedOut ? std::string() : credential_.display_name;
+    return view_.state == State::SignedOut ? std::string() : view_.display_name;
 }
 
-std::string OnlineAccount::get_service_url() const {
-    std::lock_guard<std::mutex> lock(mutex_);
-    return credential_.service_url;
-}
+std::string OnlineAccount::get_service_url() const { return view_.service_url; }
 
-std::string OnlineAccount::get_status_message() const {
-    std::lock_guard<std::mutex> lock(mutex_);
-    return status_;
-}
+std::string OnlineAccount::get_status_message() const { return view_.status; }
 
 void OnlineAccount::start(void (OnlineAccount::*job)(std::string), std::string arg) {
+    if (replaying()) return;
     if (worker_.joinable()) worker_.join();
     worker_ = std::thread(job, this, std::move(arg));
 }
 
 void OnlineAccount::sign_in_as_guest(const std::string& service_url) {
-    if (!transport_) return;
-    {
+    if (!view_.has_transport || view_.state != State::SignedOut) return;
+    const bool allowed = is_allowed_service_url(service_url);
+    view_.status = allowed ? "signing in" : "the service address is not HTTPS";
+    if (allowed) view_.state = State::Working;
+    if (!replaying()) {
         std::lock_guard<std::mutex> lock(mutex_);
-        if (state_ != State::SignedOut) return;
-        if (!is_allowed_service_url(service_url)) {
-            status_ = "the service address is not HTTPS";
-            return;
-        }
-        state_ = State::Working;
-        status_ = "signing in";
+        status_ = view_.status;
+        state_ = view_.state;
     }
-    start(&OnlineAccount::run_sign_in, service_url);
+    if (allowed) start(&OnlineAccount::run_sign_in, service_url);
 }
 
 void OnlineAccount::check_sign_in() {
-    if (!transport_) return;
-    {
+    if (!view_.has_transport || view_.state != State::SignedIn || view_.posting_result ||
+        view_.server_op_in_flight) {
+        return;
+    }
+    view_.state = State::Working;
+    view_.status = "checking sign-in";
+    if (!replaying()) {
         std::lock_guard<std::mutex> lock(mutex_);
-        if (state_ != State::SignedIn || posting_result_ || server_op_in_flight_) return;
-        state_ = State::Working;
-        status_ = "checking sign-in";
+        state_ = view_.state;
+        status_ = view_.status;
     }
     start(&OnlineAccount::run_check, std::string());
 }
 
 void OnlineAccount::sign_out() {
-    std::lock_guard<std::mutex> lock(mutex_);
-    if (state_ != State::SignedIn || posting_result_ || server_op_in_flight_) return;
-    if (!delete_credential(credential_path_)) {
-        status_ = "could not delete the saved sign-in";
-        return;
+    if (view_.state != State::SignedIn || view_.posting_result || view_.server_op_in_flight) return;
+    uint8_t deleted = !replaying() && delete_credential(credential_path_);
+    if (Recording* r = recording()) {
+        if (!record_value(*r, deleted) && r->is_replaying()) deleted = 0;
     }
+    if (deleted) {
+        view_.state = State::SignedOut;
+        view_.service_url.clear();
+        view_.player_id.clear();
+        view_.display_name.clear();
+    }
+    view_.status = deleted ? "signed out on this device" : "could not delete the saved sign-in";
+    if (replaying()) return;
+    std::lock_guard<std::mutex> lock(mutex_);
+    status_ = view_.status;
+    if (!deleted) return;
     credential_ = Credential{};
     access_token_.clear();
     state_ = State::SignedOut;
-    status_ = "signed out on this device";
 }
 
 bool OnlineAccount::start_result_post(const OnlineIdentity& owner, const RankedRun& run) {
-    if (!transport_) return false;
+    if (!view_.has_transport || view_.state != State::SignedIn || view_.posting_result ||
+        view_.server_op_in_flight || view_.result_post_reply || owner.service_url != view_.service_url ||
+        owner.player_id != view_.player_id) {
+        return false;
+    }
+    view_.posting_result = true;
+    if (replaying()) return true;
     Credential credential;
     std::string access_token;
     {
         std::lock_guard<std::mutex> lock(mutex_);
-        if (state_ != State::SignedIn || posting_result_ || server_op_in_flight_ || result_post_reply_ ||
-            owner.service_url != credential_.service_url || owner.player_id != credential_.player_id) {
-            return false;
-        }
         credential = credential_;
         access_token = access_token_;
         posting_result_ = true;
@@ -138,25 +156,23 @@ bool OnlineAccount::start_result_post(const OnlineIdentity& owner, const RankedR
 }
 
 std::optional<ResultPostReply> OnlineAccount::take_result_post_reply() {
-    std::lock_guard<std::mutex> lock(mutex_);
-    return std::exchange(result_post_reply_, std::nullopt);
+    return std::exchange(view_.result_post_reply, std::nullopt);
 }
 
-bool OnlineAccount::is_server_op_in_flight() const {
-    std::lock_guard<std::mutex> lock(mutex_);
-    return server_op_in_flight_;
-}
+bool OnlineAccount::is_server_op_in_flight() const { return view_.server_op_in_flight; }
 
 bool OnlineAccount::start_server_op(const OnlineIdentity& owner, PendingServerOp op) {
-    if (!transport_) return false;
+    if (!view_.has_transport || view_.state != State::SignedIn || view_.posting_result ||
+        view_.server_op_in_flight || view_.server_op_reply || owner.service_url != view_.service_url ||
+        owner.player_id != view_.player_id) {
+        return false;
+    }
+    view_.server_op_in_flight = true;
+    if (replaying()) return true;
     Credential credential;
     std::string access_token;
     {
         std::lock_guard<std::mutex> lock(mutex_);
-        if (state_ != State::SignedIn || posting_result_ || server_op_in_flight_ || server_op_reply_ ||
-            owner.service_url != credential_.service_url || owner.player_id != credential_.player_id) {
-            return false;
-        }
         credential = credential_;
         access_token = access_token_;
         server_op_in_flight_ = true;
@@ -207,12 +223,152 @@ bool OnlineAccount::start_server_delete(const OnlineIdentity& owner, const std::
 }
 
 std::optional<ServerOpReply> OnlineAccount::take_server_op_reply() {
-    std::lock_guard<std::mutex> lock(mutex_);
-    return std::exchange(server_op_reply_, std::nullopt);
+    return std::exchange(view_.server_op_reply, std::nullopt);
+}
+
+void OnlineAccount::sync() {
+    Recording* r = recording();
+    const bool fresh = slot_ && slot_->get_generation() != recorded_generation_;
+    if (slot_) recorded_generation_ = slot_->get_generation();
+    if (r && r->is_replaying()) {
+        uint8_t changed = 0;
+        if (record_value(*r, changed) && changed) record_view(*r, view_);
+        return;
+    }
+    View next;
+    bool took = false;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        next.state = state_;
+        next.status = status_;
+        next.service_url = credential_.service_url;
+        next.player_id = credential_.player_id;
+        next.display_name = credential_.display_name;
+        next.posting_result = posting_result_;
+        next.server_op_in_flight = server_op_in_flight_;
+        if (result_post_reply_) {
+            view_.result_post_reply = std::exchange(result_post_reply_, std::nullopt);
+            took = true;
+        }
+        if (server_op_reply_) {
+            view_.server_op_reply = std::exchange(server_op_reply_, std::nullopt);
+            took = true;
+        }
+    }
+    next.has_transport = transport_ != nullptr;
+    next.result_post_reply = std::move(view_.result_post_reply);
+    next.server_op_reply = std::move(view_.server_op_reply);
+    uint8_t changed = took || fresh || next.state != view_.state || next.status != view_.status ||
+                      next.service_url != view_.service_url || next.player_id != view_.player_id ||
+                      next.display_name != view_.display_name || next.has_transport != view_.has_transport ||
+                      next.posting_result != view_.posting_result ||
+                      next.server_op_in_flight != view_.server_op_in_flight;
+    view_ = std::move(next);
+    if (r && record_value(*r, changed) && changed) record_view(*r, view_);
+}
+
+bool OnlineAccount::record_view(Recording& r, View& view) {
+    constexpr size_t kText = 64u * 1024u;
+    bool ok = true;
+    auto text = [&](std::string& v) { ok = ok && record_string(r, v, kText); };
+    auto flag = [&](bool& v) {
+        uint8_t x = v;
+        ok = ok && record_value(r, x);
+        v = x != 0;
+    };
+    auto number = [&](int& v) {
+        int32_t x = v;
+        ok = ok && record_value(r, x);
+        v = x;
+    };
+    auto result = [&](ServiceResult& v) {
+        flag(v.ok);
+        number(v.status);
+        text(v.code);
+        text(v.message);
+    };
+    uint8_t state = static_cast<uint8_t>(view.state);
+    ok = record_value(r, state);
+    if (state > static_cast<uint8_t>(State::SignedIn)) return r.fail("invalid recorded sign-in state");
+    view.state = static_cast<State>(state);
+    text(view.status);
+    text(view.service_url);
+    text(view.player_id);
+    text(view.display_name);
+    flag(view.has_transport);
+    flag(view.posting_result);
+    flag(view.server_op_in_flight);
+
+    bool post = view.result_post_reply.has_value();
+    flag(post);
+    if (post) {
+        if (!view.result_post_reply) view.result_post_reply.emplace();
+        auto& reply = *view.result_post_reply;
+        result(reply.result);
+        flag(reply.best.improved);
+        ok = ok && record_value(r, reply.best.score);
+        number(reply.best.rank);
+    } else {
+        view.result_post_reply.reset();
+    }
+
+    bool server = view.server_op_reply.has_value();
+    flag(server);
+    if (!server) {
+        view.server_op_reply.reset();
+        return ok;
+    }
+    if (!view.server_op_reply) view.server_op_reply.emplace();
+    auto& reply = *view.server_op_reply;
+    uint8_t kind = static_cast<uint8_t>(reply.kind);
+    ok = ok && record_value(r, kind);
+    if (kind > static_cast<uint8_t>(ServerOpReply::Kind::Delete)) return r.fail("invalid recorded server reply");
+    reply.kind = static_cast<ServerOpReply::Kind>(kind);
+    result(reply.result);
+    auto& reg = reply.registration;
+    text(reg.server_id);
+    text(reg.service);
+    text(reg.reach);
+    text(reg.lan_address);
+    number(reg.port);
+    text(reg.wan_address);
+    number(reg.wan_port);
+    text(reg.expires_at);
+    number(reg.refresh_after);
+    uint32_t count = static_cast<uint32_t>(reply.listings.size());
+    ok = ok && record_value(r, count);
+    if (count > 1000) return r.fail("invalid recorded server list");
+    reply.listings.resize(count);
+    for (auto& listing : reply.listings) {
+        text(listing.server_id);
+        text(listing.display_name);
+        text(listing.address);
+        number(listing.port);
+        text(listing.reach);
+        number(listing.players);
+        number(listing.max_players);
+        text(listing.region);
+    }
+    return ok;
 }
 
 void OnlineAccount::wait() {
     if (worker_.joinable()) worker_.join();
+    sync();
+}
+
+void OnlineAccount::settle() {
+    cancel_ = true;
+    if (worker_.joinable()) worker_.join();
+    cancel_ = false;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        result_post_reply_.reset();
+        server_op_reply_.reset();
+    }
+    sync();
+    view_.result_post_reply.reset();
+    view_.server_op_reply.reset();
 }
 
 void OnlineAccount::finish(State state, const std::string& message) {

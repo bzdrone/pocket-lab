@@ -39,13 +39,12 @@
 #include "engine/scene_file.h"
 #include "engine/scene_tree.h"
 #include "features/vehicle_combat.h"
+#include "engine/recording.h"
 #include "game/common.h"
-#include "game/rally_net.h"
+#include "game/online_stack.h"
 #include "game/scenes.h"
-#include "game/town_net.h"
 #include "game/town_session.h"
 #include "platform/net/local_ip_system.h"
-#include "platform/net/tcp_connection.h"
 
 #if POCKET_WITH_CURL
 #include "platform/curl/http_curl.h"
@@ -54,7 +53,8 @@
 #include "platform/sdl3/platform_sdl3.h"
 namespace pocket {
 std::string session_start(const std::string& path);
-void run_with_history(Sdl3Platform&, SceneTree&, const std::string&, const std::string&, bool);
+void run_with_history(Sdl3Platform&, SceneTree&, const std::string&, const std::string&, bool, RecordingSlot&,
+                      OnlineStack*, SaveData*);
 int run_sdl3_replay(SceneTree& tree, const std::string& path, bool recording,
                     const std::string& trace_prefix, bool validate_trace);
 }
@@ -337,6 +337,10 @@ int main(int argc, char** argv) {
         return 2;
     }
 
+    // Replay probes are progress: show each line as it is written, even
+    // when output goes to a file.
+    if (replay_experiment) std::setvbuf(stdout, nullptr, _IONBF, 0);
+
     const bool validate_trace = !validate_trace_prefix.empty();
     if ((validate_trace && (replay_file.empty() || !record_trace_prefix.empty())) ||
         (!record_trace_prefix.empty() && !replay_experiment)) {
@@ -349,13 +353,14 @@ int main(int argc, char** argv) {
     register_game_types(registry);
     if (!headless && !replay_experiment && !town_experiment && save_dir.empty()) save_dir = default_save_dir();
     FileSaveData saves(save_dir);
+    // Session recordings record every outside answer through this slot.
+    RecordingSlot recording_slot;
+    RecordedSaveData recorded_saves(&saves, &recording_slot);
     std::unique_ptr<HttpTransport> transport;
-    std::unique_ptr<LocalIpProvider> local_ip;
-    std::unique_ptr<ConnectionFactory> connections;
-    std::unique_ptr<OnlineAccount> account;
+    std::unique_ptr<OnlineStack> online;
     SceneTree tree;
     tree.service_url_override = service_url_override;
-    if (!headless && !replay_experiment && !town_experiment) tree.saves = &saves;
+    if (!headless && !replay_experiment && !town_experiment) tree.saves = &recorded_saves;
     TownSession* experiment = nullptr;
     if (replicate) experiment = tree.get_root()->add_child<TownSession>(wingman, agreed, options);
     else if (town_experiment) tree.get_root()->add_child<TownSession>(wingman, agreed, predict);
@@ -409,22 +414,14 @@ int main(int argc, char** argv) {
         auto curl = std::make_unique<CurlTransport>();
         if (curl->is_ready()) transport = std::move(curl);
 #endif
-        account = std::make_unique<OnlineAccount>(transport.get(), save_dir + "/online-credential");
-        account->load();
-        tree.online = account.get();
+        std::unique_ptr<LocalIpProvider> local_ip;
         if (!local_ip_override.empty()) local_ip = std::make_unique<FixedLocalIpProvider>(local_ip_override);
         else local_ip = std::make_unique<SystemLocalIpProvider>();
-        connections = create_tcp_connection_factory();
-        if (screenshot.empty()) {
-            tree.score_reports = tree.get_root()->add_child<ScoreReporter>(*account, saves);
-            ServerSession* servers =
-                tree.get_root()->add_child<ServerSession>(*account, local_ip.get(), connections.get());
-            servers->set_default_port(server_port);
-            servers->set_default_wan_port(wan_port);
-            tree.server_session = servers;
-            tree.get_root()->add_child<TownNetSession>();
-            tree.get_root()->add_child<RallyNetSession>();
-        }
+        online = std::make_unique<OnlineStack>(recording_slot, transport.get(), std::move(local_ip),
+                                               save_dir + "/online-credential",
+                                               OnlineStack::Settings{server_port, wan_port, service_url_override});
+        online->account().load();
+        online->add_nodes(tree, recorded_saves, screenshot.empty());
     }
 
 #if POCKET_WITH_SDL3 || POCKET_WITH_SDL2
@@ -440,7 +437,8 @@ int main(int argc, char** argv) {
 #if POCKET_WITH_SDL3
     if (!fire && !town_experiment) {
         run_with_history(platform, tree, save_dir, launched_from_menu ? "menu" : scene_name,
-                         auto_record && screenshot.empty() && !frames_given);
+                         auto_record && screenshot.empty() && !frames_given, recording_slot, online.get(),
+                         &recorded_saves);
     } else {
         run(platform, tree);
     }
