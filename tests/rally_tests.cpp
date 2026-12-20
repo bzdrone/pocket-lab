@@ -512,7 +512,7 @@ void wait_for_overlay(SceneTree& tree) {
 void choose_item(SceneTree& tree, RallyStage& stage, int item) {
     for (int i = 0; i < 6 && stage.get_shop_selection() != item; ++i) tap_action(tree, "move_down");
     CHECK(stage.get_shop_selection() == item);
-    tap_action(tree, "fire");
+    tap_action(tree, "ui_accept");
 }
 
 void test_campaign(const std::string& credential_path) {
@@ -599,6 +599,9 @@ void test_campaign(const std::string& credential_path) {
             CHECK(stage->get_shop_selection() == 5);
             tree.input().set_active_device(InputDevice::Gamepad);
             tap_action(tree, "accelerate");
+            tap_action(tree, "restart");
+            CHECK(stage->get_phase() == Phase::ServicePark);
+            tap_action(tree, "ui_accept");
             tree.input().set_active_device(InputDevice::KeyboardMouse);
         } else {
             choose_item(tree, *stage, 5);

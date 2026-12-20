@@ -153,7 +153,7 @@ public:
             if (viewer_) {
                 auto& input = tree_.input();
                 const auto& p = input.pointer();
-                const bool stop = input.is_action_just_pressed("back") ||
+                const bool stop = input.is_action_just_pressed("ui_cancel") ||
                                   (p.down && !held_ && p.position.y >= 450 && p.position.x >= 570);
                 held_ = p.down;
                 input.end_physics_tick();

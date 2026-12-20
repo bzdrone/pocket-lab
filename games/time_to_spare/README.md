@@ -107,7 +107,7 @@ ranking, and recovery from bad saves.
 | Handbrake | Space or Shift | West button (X) or R bumper |
 | Restart / retry the stage, or start fresh from the results | R or Enter | Start |
 | Move in Service Park | Up / Down | D-Pad Up / Down |
-| Select in Service Park | Space or Enter | South button (A) or Start |
+| Select in Service Park | Space or Enter | South button (A) |
 
 You can also click or tap Service Park rows. For playtesting, copy the scene
 and set `practice = true` on its `RallyStage` node. Practice restores live

@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <string>
 #include <vector>
 
@@ -25,6 +26,14 @@ constexpr real_t kBrowseRowY0 = 138.0f;
 constexpr real_t kRowH = 38.0f;
 constexpr real_t kRowGap = 6.0f;
 constexpr int kVisibleBrowseRows = 6;
+constexpr real_t kRowStep = kRowH + kRowGap;
+constexpr real_t kListHeight = kVisibleBrowseRows * kRowStep - kRowGap;
+constexpr real_t kScrollX = kLeft + kWidth + 12;
+constexpr real_t kDragThreshold = 8;
+
+real_t thumb_height(int count) {
+    return std::max(24.0f, kListHeight * kVisibleBrowseRows / count);
+}
 
 constexpr Color kBg{18, 23, 32, 255};
 constexpr Color kAccent{120, 235, 255, 255};
@@ -58,7 +67,7 @@ std::string format_players(int players, int max_players) {
 
 class ServersScreen : public Node {
 public:
-    ServersScreen() : Node("ServersScreen") {}
+    ServersScreen() : Node("ServersScreen") { add_to_group("submenu"); }
 
     std::string room_scene;
     std::string service = "pocketlab.1";
@@ -90,6 +99,14 @@ protected:
         (void)delta;
         SceneTree* tree = get_tree();
         if (!tree) return;
+        const Input& input = tree->input();
+        const bool tapped = input.pointer().down && !pointer_was_down_;
+        pointer_was_down_ = input.pointer().down;
+        if (menu_back_requested(input, tapped)) {
+            trigger_back(tree);
+            return;
+        }
+
         ServerSession* session = tree->server_session;
         if (session && !auto_refreshed_) {
             auto_refreshed_ = true;
@@ -107,48 +124,38 @@ protected:
             return;
         }
 
-        const View view = current_view(tree, session);
-        const int count = row_count(view, session);
-        if (count <= 0) return;
-
-        selected_ = ((selected_ % count) + count) % count;
-        if (view == View::Browse) {
-            if (selected_ < scroll_) scroll_ = selected_;
-            if (selected_ >= scroll_ + kVisibleBrowseRows) scroll_ = selected_ - kVisibleBrowseRows + 1;
-        } else {
-            scroll_ = 0;
+        if (!session || !session->can_use()) {
+            gesture_ = Gesture::None;
+            selected_ = scroll_ = 0;
+            return;
         }
 
-        const Input& input = tree->input();
+        const int count = row_count(*session);
+        selected_ = std::min(selected_, count - 1);
         if (input.is_action_just_pressed("move_up")) selected_ = (selected_ + count - 1) % count;
         if (input.is_action_just_pressed("move_down")) selected_ = (selected_ + 1) % count;
-        if (view == View::Browse) {
-            if (selected_ < scroll_) scroll_ = selected_;
-            if (selected_ >= scroll_ + kVisibleBrowseRows) scroll_ = selected_ - kVisibleBrowseRows + 1;
-        }
+        // Keep the selection visible, including when a refresh shortens the list.
+        scroll_ = std::clamp(scroll_, std::max(0, selected_ - kVisibleBrowseRows + 1),
+                            std::min(selected_, std::max(0, count - kVisibleBrowseRows)));
 
-        if (input.is_action_just_pressed("move_left")) adjust_row(view, session, selected_, -1);
-        if (input.is_action_just_pressed("move_right")) adjust_row(view, session, selected_, 1);
-
-        const bool pointer_down = input.pointer().down;
-        const bool tapped = pointer_down && !pointer_was_down_;
-        pointer_was_down_ = pointer_down;
-        if (tapped) {
-            const Vec2 pos = input.pointer().position;
-            const real_t y0 = row_y0(view);
-            const int visible = view == View::Browse ? std::min(kVisibleBrowseRows, count - scroll_) : count;
-            for (int v = 0; v < visible; ++v) {
-                const int idx = (view == View::Browse ? scroll_ : 0) + v;
-                const real_t y = y0 + static_cast<real_t>(v) * (kRowH + kRowGap);
-                if (pos.x >= kLeft && pos.x <= kLeft + kWidth && pos.y >= y && pos.y <= y + kRowH) {
-                    selected_ = idx;
-                    activate_row(tree, view, session, idx);
-                    return;
-                }
-            }
+        if (input.get_scroll() != 0) {
+            gesture_ = Gesture::None;
+            wheel_remainder_ += input.get_scroll();
+            const int rows = static_cast<int>(wheel_remainder_);
+            wheel_remainder_ -= rows;
+            scroll_to(scroll_ + rows, count);
         }
-        if (input.is_action_just_pressed("fire") || input.is_action_just_pressed("restart")) {
-            activate_row(tree, view, session, selected_);
+        const int clicked = process_pointer(input.pointer(), tapped, *session);
+        if (clicked >= 0) {
+            selected_ = clicked;
+            activate_row(tree, session, selected_);
+        } else if (input.is_action_just_pressed("ui_accept")) {
+            gesture_ = Gesture::None;
+            activate_row(tree, session, selected_);
+        } else if (input.is_action_just_pressed("move_left")) {
+            adjust_row(session, selected_, -1);
+        } else if (input.is_action_just_pressed("move_right")) {
+            adjust_row(session, selected_, 1);
         }
     }
 
@@ -157,59 +164,96 @@ protected:
         if (!tree) return;
         const ServerSession* session = tree->server_session;
         const OnlineAccount* account = tree->online;
-        const View view = current_view(tree, session);
         const Vec2 screen = tree->viewport_size;
 
         canvas.fill_rect({0, 0}, screen, kBg);
         canvas.fill_rect({0, 0}, {screen.x, 4}, kAccent);
         canvas.draw_text({kLeft, 14}, "SERVERS", kSand, 4);
+        draw_menu_back(canvas, tree->input());
 
         const std::string player = account && account->is_signed_in() ? upper(account->get_display_name()) : "SIGNED OUT";
         canvas.draw_text({kLeft, 52}, "SERVICE: " + upper(service) + "   PLAYER: " + player, kMuted, 1);
 
-        if (view == View::Unavailable) {
+        if (!session || !session->can_use()) {
             draw_unavailable(canvas, account, session);
         } else {
             draw_browse(canvas, session);
-        }
-
-        const InputDevice device = tree->input().active_device();
-        if (device != InputDevice::Touch && device != InputDevice::Pen) {
-            draw_prompt_line_centered(canvas, screen.x, 432.0f, "UP/DOWN MOVE    ",
-                                      prompt_for_action("fire", device), " SELECT    ", 1, kMuted, kSand);
+            const InputDevice device = tree->input().active_device();
+            const bool scrollable = row_count(*session) > kVisibleBrowseRows;
+            if (device == InputDevice::Touch || device == InputDevice::Pen) {
+                canvas.draw_text({kLeft, 432}, scrollable ? "SWIPE TO SCROLL    TAP TO SELECT" : "TAP TO SELECT",
+                                 kMuted);
+            } else {
+                const auto hint = scrollable && device == InputDevice::KeyboardMouse
+                                      ? "UP/DOWN MOVE    WHEEL SCROLL    " : "UP/DOWN MOVE    ";
+                draw_prompt_line_centered(canvas, screen.x, 432, hint, prompt_for_action("ui_accept", device),
+                                          " SELECT", 1, kMuted, kSand);
+            }
         }
         draw_local_service_badge(canvas, tree);
     }
 
 private:
-    enum class View { Unavailable, Browse };
+    enum class Gesture { None, Tap, Drag, Scrollbar };
 
-    View current_view(const SceneTree* tree, const ServerSession* session) const {
-        if (!tree || !session || !session->can_use()) return View::Unavailable;
-        return View::Browse;
+    static int row_count(const ServerSession& session) {
+        return 4 + static_cast<int>(session.get_listings().size());
     }
 
-    int row_count(View view, const ServerSession* session) const {
-        if (view == View::Unavailable) return 1;
-        return 4 + static_cast<int>(session ? session->get_listings().size() : 0);
+    void scroll_to(int first, int count) {
+        scroll_ = std::clamp(first, 0, std::max(0, count - kVisibleBrowseRows));
+        selected_ = std::clamp(selected_, scroll_, scroll_ + kVisibleBrowseRows - 1);
     }
 
-    real_t row_y0(View view) const {
-        return view == View::Unavailable ? 186.0f : kBrowseRowY0;
+    int row_at(Vec2 pos, int count) const {
+        const real_t y = pos.y - kBrowseRowY0;
+        if (pos.x < kLeft || pos.x >= kLeft + kWidth || y < 0 || y >= kListHeight) return -1;
+        const int row = static_cast<int>(y / kRowStep);
+        if (y - row * kRowStep >= kRowH || scroll_ + row >= count) return -1;
+        return scroll_ + row;
     }
 
-    void adjust_row(View view, ServerSession* session, int idx, int delta) {
-        if (!session || view != View::Browse) return;
+    // Only a release on the original row can activate it. A swipe may start
+    // over Host or Join, and the service can replace listings during a press.
+    int process_pointer(const PointerState& pointer, bool tapped, const ServerSession& session) {
+        const int count = row_count(session);
+        const Vec2 pos = pointer.position;
+        if (tapped && pos.y >= kBrowseRowY0 && pos.y < kBrowseRowY0 + kListHeight) {
+            if (pos.x >= kScrollX - 8 && pos.x < kScrollX + 18 && count > kVisibleBrowseRows) {
+                gesture_ = Gesture::Scrollbar;
+                const real_t height = thumb_height(count);
+                const real_t top = kBrowseRowY0 + (kListHeight - height) * scroll_ / (count - kVisibleBrowseRows);
+                thumb_offset_ = pos.y >= top && pos.y <= top + height ? pos.y - top : height / 2;
+            } else if (pos.x >= kLeft && pos.x < kLeft + kWidth) {
+                gesture_ = Gesture::Tap;
+                press_pos_ = pos;
+                press_scroll_ = scroll_;
+                press_row_ = row_at(pos, count);
+                if (press_row_ >= 4) press_id_ = session.get_listings()[press_row_ - 4].server_id;
+            }
+        }
+        if (gesture_ == Gesture::None) return -1;
+        const Vec2 delta = pos - press_pos_;
+        if (gesture_ == Gesture::Tap && delta.length() >= kDragThreshold) gesture_ = Gesture::Drag;
+        if (gesture_ == Gesture::Drag) {
+            scroll_to(press_scroll_ - static_cast<int>(std::round(delta.y / kRowStep)), count);
+        } else if (gesture_ == Gesture::Scrollbar && count > kVisibleBrowseRows) {
+            const real_t fraction = (pos.y - kBrowseRowY0 - thumb_offset_) / (kListHeight - thumb_height(count));
+            scroll_to(static_cast<int>(std::round(fraction * (count - kVisibleBrowseRows))), count);
+        }
+        if (pointer.down) return -1;
+        const bool click = gesture_ == Gesture::Tap && !pointer.cancelled && press_row_ == row_at(pos, count);
+        gesture_ = Gesture::None;
+        if (!click || (press_row_ >= 4 && press_id_ != session.get_listings()[press_row_ - 4].server_id)) return -1;
+        return press_row_;
+    }
+
+    void adjust_row(ServerSession* session, int idx, int delta) {
         if (idx == 2) session->cycle_filter_region(delta);
         if (idx == 3) session->toggle_filter_has_space();
     }
 
-    void activate_row(SceneTree* tree, View view, ServerSession* session, int idx) {
-        if (view == View::Unavailable) {
-            trigger_back(tree);
-            return;
-        }
-        if (!session) return;
+    void activate_row(SceneTree* tree, ServerSession* session, int idx) {
         switch (idx) {
             case 0:
                 session->start_hosting(default_max_players);
@@ -255,9 +299,6 @@ private:
             reason = "THIS RUN HAS NO SERVER SESSION.";
         }
         canvas.draw_text({kLeft + 16, 120}, reason, kMuted, 1);
-
-        draw_row_box(canvas, 186.0f, true, kAccent);
-        canvas.draw_text({kLeft + 14, 198.0f}, "> BACK", kSand, 2);
     }
 
     void draw_browse(Canvas& canvas, const ServerSession* session) const {
@@ -271,12 +312,12 @@ private:
 
         const auto& filter = session->get_filter();
         const auto& listings = session->get_listings();
-        const int total = row_count(View::Browse, session);
+        const int total = row_count(*session);
         const int visible = std::min(kVisibleBrowseRows, total - scroll_);
         for (int v = 0; v < visible; ++v) {
             const int idx = scroll_ + v;
             const bool selected = idx == selected_;
-            const real_t y = kBrowseRowY0 + static_cast<real_t>(v) * (kRowH + kRowGap);
+            const real_t y = kBrowseRowY0 + static_cast<real_t>(v) * kRowStep;
             draw_row_box(canvas, y, selected, idx == 0 ? kGood : kAccent);
 
             if (idx < 4) {
@@ -304,6 +345,10 @@ private:
             }
         }
         if (total > kVisibleBrowseRows) {
+            const real_t height = thumb_height(total);
+            const real_t offset = (kListHeight - height) * scroll_ / (total - kVisibleBrowseRows);
+            canvas.fill_rect({kScrollX, kBrowseRowY0}, {10, kListHeight}, kBorder);
+            canvas.fill_rect({kScrollX, kBrowseRowY0 + offset}, {10, height}, kAccent);
             const std::string scroll_msg =
                 "ITEM " + std::to_string(selected_ + 1) + " / " + std::to_string(total);
             canvas.draw_text({kLeft, 414}, scroll_msg, kMuted, 1);
@@ -312,6 +357,13 @@ private:
 
     int selected_ = 0;
     int scroll_ = 0;
+    real_t wheel_remainder_ = 0;
+    Gesture gesture_ = Gesture::None;
+    Vec2 press_pos_;
+    int press_scroll_ = 0;
+    int press_row_ = -1;
+    std::string press_id_;
+    real_t thumb_offset_ = 0;
     bool pointer_was_down_ = false;
     bool auto_refreshed_ = false;
 };

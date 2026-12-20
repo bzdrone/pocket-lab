@@ -14,9 +14,14 @@ game menu. It needs 64-bit Windows 10 or 11 and nothing else installed.
 The build isn't signed, so Windows may say it "protected your PC". Choose
 "More info", then "Run anyway".
 
-Move up/down through titles or left/right between pages. Press Enter or
-the south face button to play. E or the north face button opens Online.
-Esc or Select returns from a game and quits from the menu.
+Move up/down through titles or left/right between pages. Press Enter,
+Space or the south face button to select. E or the north button opens
+Online. Use Back at the top right, Esc or the east button to return from
+a submenu. Esc or Select returns from a game and quits from the main menu.
+
+Once signed in, press B on the keyboard or the right shoulder button to
+open Servers. Scroll with up/down, the wheel, a swipe or the scrollbar.
+Back from Room keeps you connected. Leave Room or Close Room disconnects.
 
 Replays
 -------

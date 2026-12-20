@@ -32,6 +32,7 @@ struct MenuBox {
 
 constexpr MenuBox kReplays{{276, 20}, {106, 44}};
 constexpr MenuBox kOnline{{392, 20}, {132, 44}};
+constexpr MenuBox kBack{{536, 8}, {128, 40}};
 constexpr MenuBox kQuit{{536, 20}, {128, 44}};
 constexpr MenuBox kPrevious{{56, 352}, {128, 44}};
 constexpr MenuBox kServers{{284, 352}, {152, 44}};
@@ -61,6 +62,29 @@ constexpr real_t kPauseRowPadX = 24.0f;
 constexpr real_t kPauseHeaderH = 68.0f;
 constexpr real_t kPauseFooterH = 40.0f;
 constexpr Color kPauseScrim{8, 11, 18, 175};
+
+void draw_button(Canvas& canvas, InputDevice device, MenuBox box, std::string_view action,
+                 std::string_view label, Color color, bool enabled = true) {
+    const bool touch = device == InputDevice::Touch || device == InputDevice::Pen;
+    canvas.fill_rect(box.pos, box.size, enabled ? kCardFill : kDisabledFill);
+    canvas.stroke_rect(box.pos, box.size, enabled ? kCardBorder : kDisabledBorder);
+    auto glyph = action.empty() || touch ? PromptGlyph{} : prompt_for_action(action, device);
+    if (glyph.kind == PromptGlyphKind::Text) glyph.kind = PromptGlyphKind::Badge;
+    const int scale = glyph.kind == PromptGlyphKind::FaceDiamond ? 2 : 1;
+    const real_t key = measure_prompt_glyph(glyph, scale);
+    const real_t width = key + 8 * static_cast<real_t>(label.size());
+    const Vec2 origin = box.pos + Vec2{(box.size.x - width) / 2, box.size.y / 2 - 4};
+    const Color glyph_color = enabled ? kSand : kDisabledText;
+    draw_prompt_glyph(canvas, origin - Vec2{0, scale == 2 ? 4.0f : 0.0f}, glyph, scale,
+                      glyph_color, glyph_color);
+    canvas.draw_text(origin + Vec2{key, 0}, label, enabled ? color : kDisabledText, 1);
+}
+
+void draw_page_buttons(Canvas& canvas, InputDevice device) {
+    const bool touch = device == InputDevice::Touch || device == InputDevice::Pen;
+    draw_button(canvas, device, kPrevious, "move_left", touch ? "< PREV" : " PREV", kSand);
+    draw_button(canvas, device, kNext, "move_right", touch ? "NEXT >" : " NEXT", kSand);
+}
 
 // One selectable row in scenes/menu.scene.
 // Properties: title, subtitle, scene.
@@ -163,7 +187,7 @@ protected:
                 }
             }
         }
-        if (input.is_action_just_pressed("fire") || input.is_action_just_pressed("restart"))
+        if (input.is_action_just_pressed("ui_accept"))
             tree->change_scene_to_file(entries[selected_]->scene);
     }
 
@@ -182,33 +206,15 @@ protected:
         auto* session = session_state(tree);
         const bool library = session && session->screen == SessionState::Screen::Library;
         canvas.draw_text({kCardX, 24}, library ? "REPLAYS" : "POCKET LAB", kSand, session ? 2 : 3);
-        auto button = [&](MenuBox box, std::string_view action, std::string_view label, Color color,
-                          bool enabled = true) {
-            canvas.fill_rect(box.pos, box.size, enabled ? kCardFill : kDisabledFill);
-            canvas.stroke_rect(box.pos, box.size, enabled ? kCardBorder : kDisabledBorder);
-            auto glyph = action.empty() || touch ? PromptGlyph{} : prompt_for_action(action, device);
-            if (glyph.kind == PromptGlyphKind::Text) glyph.kind = PromptGlyphKind::Badge;
-            const int scale = glyph.kind == PromptGlyphKind::FaceDiamond ? 2 : 1;
-            const real_t key = measure_prompt_glyph(glyph, scale);
-            const real_t width = key + 8 * static_cast<real_t>(label.size());
-            const Vec2 origin = box.pos + Vec2{(box.size.x - width) / 2, 18};
-            const Color glyph_color = enabled ? kSand : kDisabledText;
-            draw_prompt_glyph(canvas, origin - Vec2{0, scale == 2 ? 4.0f : 0.0f}, glyph, scale,
-                              glyph_color, glyph_color);
-            canvas.draw_text(origin + Vec2{key, 0}, label, enabled ? color : kDisabledText, 1);
-        };
         if (library) {
-            button(kQuit, "back", " BACK", kSand);
-            if (session->entries.size() > kPageSize) {
-                button(kPrevious, "", "< PREV", kSand);
-                button(kNext, "", "NEXT >", kSand);
-            }
+            draw_menu_back(canvas, tree->input());
+            if (session->entries.size() > kPageSize) draw_page_buttons(canvas, device);
             draw_library(canvas, *session, device);
             return;
         }
-        if (session) button(kReplays, "switch_tyres", " REPLAYS", kAccent);
-        if (!online_scene_.empty()) button(kOnline, "interact", " ONLINE", kAccent);
-        button(kQuit, "back", " QUIT", kQuitAccent);
+        if (session) draw_button(canvas, device, kReplays, "switch_tyres", " REPLAYS", kAccent);
+        if (!online_scene_.empty()) draw_button(canvas, device, kOnline, "interact", " ONLINE", kAccent);
+        draw_button(canvas, device, kQuit, "back", " QUIT", kQuitAccent);
         canvas.draw_text({kCardX, 76}, "LIBRARY", kMuted, 1);
 
         for (int row = 0; row < kPageSize; ++row) {
@@ -238,13 +244,12 @@ protected:
                 label += "...";
             }
             if (max_p > 0) label += "/" + std::to_string(max_p);
-            button(kServers, "servers", label, kAccent, true);
+            draw_button(canvas, device, kServers, "servers", label, kAccent, true);
         } else if (show_servers) {
-            button(kServers, "servers", " SERVERS", kGood, servers_available(tree));
+            draw_button(canvas, device, kServers, "servers", " SERVERS", kGood, servers_available(tree));
         }
         if (pages > 1) {
-            button(kPrevious, "", "< PREV", kSand);
-            button(kNext, "", "NEXT >", kSand);
+            draw_page_buttons(canvas, device);
             const std::string label = "PAGE " + std::to_string(page + 1) + " / " + std::to_string(pages);
             const real_t page_y = show_servers ? 404.0f : 368.0f;
             canvas.draw_text({screen.x / 2 - 4 * static_cast<real_t>(label.size()), page_y}, label, kAccent, 1);
@@ -254,7 +259,7 @@ protected:
             canvas.draw_text({kCardX, hint_y}, "TAP A TITLE TO PLAY", kMuted, 1);
         } else {
             const auto hint = pages > 1 ? "UP/DOWN MOVE    LEFT/RIGHT PAGE    " : "UP/DOWN MOVE    ";
-            draw_prompt_line_centered(canvas, screen.x, hint_y, hint, prompt_for_action("fire", device),
+            draw_prompt_line_centered(canvas, screen.x, hint_y, hint, prompt_for_action("ui_accept", device),
                                       " PLAY", 1, kMuted, kSand);
         }
         draw_local_service_badge(canvas, tree);
@@ -264,7 +269,7 @@ private:
     static void browse(SessionState& session, const Input& input, bool tapped) {
         using Screen = SessionState::Screen;
         const auto pos = input.pointer().position;
-        if (input.is_action_just_pressed("back") || (tapped && kQuit.contains(pos))) {
+        if (menu_back_requested(input, tapped)) {
             session.screen = Screen::Return;
             return;
         }
@@ -290,7 +295,7 @@ private:
                 }
             }
         }
-        if (input.is_action_just_pressed("fire") || input.is_action_just_pressed("restart"))
+        if (input.is_action_just_pressed("ui_accept"))
             session.screen = Screen::Play;
     }
 
@@ -314,8 +319,10 @@ private:
         if (count) canvas.draw_text({310, 368}, "PAGE " + std::to_string(page + 1) + " / " +
                                     std::to_string(page_count(count)), kAccent);
         if (!session.message.empty()) canvas.draw_text({kCardX, 420}, session.message, kQuitAccent);
+        else if (count && (device == InputDevice::Touch || device == InputDevice::Pen))
+            canvas.draw_text({kCardX, 420}, "TAP A SESSION TO PLAY", kMuted);
         else if (count) draw_prompt_line_centered(canvas, 720, 420, "UP/DOWN MOVE    ",
-            prompt_for_action("fire", device), " PLAY SESSION", 1, kMuted, kSand);
+            prompt_for_action("ui_accept", device), " PLAY SESSION", 1, kMuted, kSand);
     }
 
     static int page_count(int count) { return (count + kPageSize - 1) / kPageSize; }
@@ -367,6 +374,8 @@ protected:
         SceneTree* tree = get_tree();
         if (!tree || !tree->input().is_action_just_pressed("back")) return;
         if (auto* s = session_state(tree); s && s->screen != SessionState::Screen::Live) return;
+        // Submenus handle cancel and pointer presses together before any row action.
+        if (tree->get_current_scene() && tree->get_current_scene()->is_in_group("submenu")) return;
         // PauseMenu owns "back" during play and while paused; once the match
         // has ended (or in scenes without a PauseMenu), "back" exits directly.
         if (!tree->get_nodes_in_group("pause_menu").empty() &&
@@ -436,7 +445,7 @@ protected:
             return;
         }
 
-        if (toggle) {
+        if (toggle || input.is_action_just_pressed("ui_cancel")) {
             tree->paused = false;
             return;
         }
@@ -467,7 +476,7 @@ protected:
             }
         }
 
-        if (input.is_action_just_pressed("fire") || input.is_action_just_pressed("restart")) {
+        if (input.is_action_just_pressed("ui_accept")) {
             activate(tree, items[static_cast<size_t>(selected_)].action);
         }
     }
@@ -589,8 +598,8 @@ private:
             return;
         }
 
-        const PromptGlyph confirm = prompt_for_action("fire", device);
-        const PromptGlyph resume = prompt_for_action("back", device);
+        const PromptGlyph confirm = prompt_for_action("ui_accept", device);
+        const PromptGlyph resume = prompt_for_action("ui_cancel", device);
         const real_t select_w = measure_prompt_line("", confirm, " SELECT   ", 1);
         const real_t total_w = select_w + measure_prompt_line("", resume, " RESUME", 1);
         const real_t fx = layout.panel_x + (kPausePanelW - total_w) * 0.5f;
@@ -604,6 +613,15 @@ private:
 };
 
 }  // namespace
+
+void draw_menu_back(Canvas& canvas, const Input& input) {
+    draw_button(canvas, input.active_device(), kBack, "ui_cancel", " BACK", kSand);
+}
+
+bool menu_back_requested(const Input& input, bool tapped) {
+    return input.is_action_just_pressed("ui_cancel") || input.is_action_just_pressed("back") ||
+           (tapped && kBack.contains(input.pointer().position));
+}
 
 void register_menu_types(NodeRegistry& registry) {
     registry.add<LabMenu>("LabMenu");

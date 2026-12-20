@@ -88,6 +88,12 @@ is; history belongs in Git.
   from a launched game and quits from the menu (or when a scene is launched
   directly via `--scene NAME`). Revisit separate executables per game if
   games diverge in compile-time options.
+- **Menu navigation:** Use `ui_accept` and `ui_cancel` for menu choices.
+  Gameplay actions can share the physical controls without activating
+  menu rows. Keep the east face button local to cancel in menus so braking
+  or firing cannot exit a game. Online, Servers, Room and Replays share
+  one upper-right Back button outside the row order. Back preserves room
+  membership. Server rows activate on release to allow scrolling by drag.
 - **Opt-in pause (`SceneTree::paused`, `Node::ProcessMode`, and `PauseMenu`,
   decided 2026-12-10):** `SceneTree::paused` freezes `Pausable` nodes and area
   overlaps while `Always` / `WhenPaused` nodes still run; scenes opt in via the

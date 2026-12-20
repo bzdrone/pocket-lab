@@ -45,7 +45,7 @@ std::string upper(std::string text) {
 // Properties: service_url (the game services backend's address), service_name (shown).
 class OnlineScreen : public Node {
 public:
-    OnlineScreen() : Node("OnlineScreen") {}
+    OnlineScreen() : Node("OnlineScreen") { add_to_group("submenu"); }
 
     std::string service_url;
     std::string service_name = "ONLINE SCORES";
@@ -64,11 +64,24 @@ protected:
     void _physics_process(double delta) override {
         (void)delta;
         SceneTree* tree = get_tree();
+        const Input& input = tree->input();
+        const bool pointer_down = input.pointer().down;
+        const bool tapped = pointer_down && !pointer_was_down_;
+        pointer_was_down_ = pointer_down;
+        if (menu_back_requested(input, tapped)) {
+            trigger_back(tree);
+            return;
+        }
+
         const std::vector<Action> actions = get_actions(tree);
         const int count = static_cast<int>(actions.size());
-        selected_ = ((selected_ % count) + count) % count;
+        if (!count) {
+            selected_ = 0;
+            confirm_sign_out_ = false;
+            return;
+        }
+        selected_ %= count;
 
-        const Input& input = tree->input();
         if (input.is_action_just_pressed("move_up")) {
             selected_ = (selected_ + count - 1) % count;
             confirm_sign_out_ = false;
@@ -78,9 +91,6 @@ protected:
             confirm_sign_out_ = false;
         }
 
-        const bool pointer_down = input.pointer().down;
-        const bool tapped = pointer_down && !pointer_was_down_;
-        pointer_was_down_ = pointer_down;
         if (tapped) {
             const Vec2 pos = input.pointer().position;
             for (int i = 0; i < count; ++i) {
@@ -93,7 +103,7 @@ protected:
                 }
             }
         }
-        if (input.is_action_just_pressed("fire") || input.is_action_just_pressed("restart")) {
+        if (input.is_action_just_pressed("ui_accept")) {
             activate(tree, actions[static_cast<size_t>(selected_)]);
         }
     }
@@ -108,6 +118,7 @@ protected:
         canvas.fill_rect({0, 0}, screen, kBg);
         canvas.fill_rect({0, 0}, {screen.x, 4}, kAccent);
         canvas.draw_text({kLeft, 14}, "ONLINE", kSand, 4);
+        draw_menu_back(canvas, tree->input());
         canvas.draw_text({kLeft, 54}, "OPTIONAL. EVERY GAME PLAYS THE SAME SIGNED OUT.", kMuted, 1);
 
         // Account panel.
@@ -171,15 +182,15 @@ protected:
         }
 
         const InputDevice device = tree->input().active_device();
-        if (device != InputDevice::Touch && device != InputDevice::Pen) {
-            draw_prompt_line_centered(canvas, screen.x, 440.0f, "", prompt_for_action("fire", device),
+        if (!actions.empty() && device != InputDevice::Touch && device != InputDevice::Pen) {
+            draw_prompt_line_centered(canvas, screen.x, 440.0f, "", prompt_for_action("ui_accept", device),
                                       " SELECT", 1, kMuted, kSand);
         }
         draw_local_service_badge(canvas, tree);
     }
 
 private:
-    enum class Action { SignIn, Check, SignOut, Back };
+    enum class Action { SignIn, Check, SignOut };
 
     static OnlineAccount::State recorded_state(uint8_t flags) {
         if (flags & SessionState::Working) return OnlineAccount::State::Working;
@@ -192,14 +203,14 @@ private:
         const uint8_t recorded = session && session->playback ? session->online : 0;
         if (account ? (!account->has_transport() || account->is_posting_result())
                     : (!(recorded & SessionState::Connected) || (recorded & SessionState::Posting)))
-            return {Action::Back};
+            return {};
         switch (account ? account->get_state() : recorded_state(recorded)) {
-            case OnlineAccount::State::SignedOut: return {Action::SignIn, Action::Back};
+            case OnlineAccount::State::SignedOut: return {Action::SignIn};
             case OnlineAccount::State::SignedIn:
-                return {Action::Check, Action::SignOut, Action::Back};
-            case OnlineAccount::State::Working: return {Action::Back};
+                return {Action::Check, Action::SignOut};
+            case OnlineAccount::State::Working: return {};
         }
-        return {Action::Back};
+        return {};
     }
 
     std::string get_label(Action action) const {
@@ -207,7 +218,6 @@ private:
             case Action::SignIn: return "SIGN IN AS GUEST";
             case Action::Check: return "CHECK SIGN-IN";
             case Action::SignOut: return confirm_sign_out_ ? "PRESS AGAIN TO SIGN OUT" : "SIGN OUT";
-            case Action::Back: return "BACK";
         }
         return "";
     }
@@ -234,9 +244,6 @@ private:
                 }
                 if (account) account->sign_out();
                 selected_ = 0;
-                break;
-            case Action::Back:
-                trigger_back(tree);
                 break;
         }
         confirm_sign_out_ = false;

@@ -289,6 +289,8 @@ constexpr KeyAction kKeyActions[] = {
     {SDL_SCANCODE_F1, "debug_collisions"},
     {SDL_SCANCODE_ESCAPE, "back"},     {SDL_SCANCODE_E, "interact"},
     {SDL_SCANCODE_B, "servers"},
+    {SDL_SCANCODE_RETURN, "ui_accept"}, {SDL_SCANCODE_KP_ENTER, "ui_accept"},
+    {SDL_SCANCODE_SPACE, "ui_accept"},  {SDL_SCANCODE_ESCAPE, "ui_cancel"},
 };
 
 struct ButtonAction {
@@ -318,6 +320,10 @@ constexpr ButtonAction kButtonActions[] = {
     {SDL_CONTROLLER_BUTTON_LEFTSHOULDER, "switch_tyres"},
     {SDL_CONTROLLER_BUTTON_START, "restart"},
     {SDL_CONTROLLER_BUTTON_START, "pause"},
+    {SDL_CONTROLLER_BUTTON_A, "ui_accept"},
+    {SDL_CONTROLLER_BUTTON_B, "ui_cancel"},
+    {SDL_CONTROLLER_BUTTON_BACK, "ui_cancel"},
+    {SDL_CONTROLLER_BUTTON_GUIDE, "ui_cancel"},
     {SDL_CONTROLLER_BUTTON_BACK, "back"},
     {SDL_CONTROLLER_BUTTON_GUIDE, "back"},
 };
@@ -326,6 +332,7 @@ constexpr const char* kPlatformActions[] = {
     "move_left",    "move_right", "move_up",    "move_down",  "jump",
     "fire",         "accelerate", "brake",      "handbrake",  "switch_tyres",
     "next_stage",   "restart",    "pause",      "debug_collisions", "back", "interact", "servers",
+    "ui_accept", "ui_cancel",
 };
 
 constexpr float kStickDeadzone = 0.35f;
@@ -404,6 +411,11 @@ void Sdl2Platform::handle_event(Input& input, const SDL_Event& event) {
             }
             break;
 
+        case SDL_MOUSEWHEEL:
+            input.set_active_device(InputDevice::KeyboardMouse);
+            input.add_scroll(event.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? event.wheel.preciseY
+                                                                           : -event.wheel.preciseY);
+            break;
         case SDL_WINDOWEVENT:
             if (event.window.event == SDL_WINDOWEVENT_FOCUS_LOST) {
                 std::fill(key_down_.begin(), key_down_.end(), 0);

@@ -884,6 +884,18 @@ void test_input_prompts() {
     CHECK(touch_restart.kind == PromptGlyphKind::Text &&
           std::string_view(touch_restart.text) == "TAP");
 
+    CHECK(prompt_for_action("move_left", InputDevice::KeyboardMouse).kind == PromptGlyphKind::KeyLeft);
+    CHECK(prompt_for_action("move_right", InputDevice::KeyboardMouse).kind == PromptGlyphKind::KeyRight);
+    CHECK(prompt_for_action("move_left", InputDevice::Gamepad).kind == PromptGlyphKind::DpadLeft);
+    CHECK(prompt_for_action("move_right", InputDevice::Gamepad).kind == PromptGlyphKind::DpadRight);
+    CHECK(prompt_for_action("move_left", InputDevice::Touch).kind == PromptGlyphKind::None);
+    CHECK(prompt_for_action("move_right", InputDevice::Pen).kind == PromptGlyphKind::None);
+    CHECK(prompt_for_action("ui_accept", InputDevice::Gamepad).face_mask == kFaceSouth);
+    CHECK(prompt_for_action("ui_cancel", InputDevice::Gamepad).face_mask == kFaceEast);
+    CHECK(std::string_view(prompt_for_action("ui_accept", InputDevice::KeyboardMouse).text) == "ENTER");
+    CHECK(std::string_view(prompt_for_action("ui_cancel", InputDevice::KeyboardMouse).text) == "ESC");
+    CHECK(std::string_view(prompt_for_action("ui_accept", InputDevice::Touch).text) == "TAP");
+
     const PromptGlyph pad_fire = prompt_for_action("fire", InputDevice::Gamepad);
     CHECK(pad_fire.kind == PromptGlyphKind::FaceDiamond && pad_fire.face_mask == kFaceSouth);
 

@@ -69,6 +69,7 @@ struct PointerState {
     Vec2 position{};
     real_t pressure = 0;  // 0 to 1; mouse and touch report 1 while down
     Vec2 tilt{};          // pen only: degrees, -90 to 90 on each axis
+    bool cancelled = false;  // Contact ended without a release.
     bool eraser = false;  // pen only: the eraser end is in use
 };
 
@@ -95,6 +96,10 @@ public:
     // Called by the SceneTree after each physics tick.
     void end_physics_tick();
 
+    // Wheel movement in rows since the last physics tick, positive down.
+    void add_scroll(real_t rows) { scroll_ += rows; }
+    real_t get_scroll() const { return scroll_; }
+
     PointerState& pointer() { return pointer_; }
     const PointerState& pointer() const { return pointer_; }
 
@@ -107,6 +112,7 @@ public:
 private:
     InputDevice active_device_ = InputDevice::KeyboardMouse;
     GamepadState gamepad_;
+    real_t scroll_ = 0;
     PointerState pointer_;
     struct Action {
         std::string name;

@@ -25,15 +25,6 @@ constexpr real_t kRowH = 34.0f;
 constexpr real_t kRowGap = 6.0f;
 constexpr int kMaxVisibleMembers = 4;
 
-struct RoomBox {
-    Vec2 pos, size;
-    bool contains(Vec2 p) const {
-        return p.x >= pos.x && p.x < pos.x + size.x && p.y >= pos.y && p.y < pos.y + size.y;
-    }
-};
-
-constexpr RoomBox kBackButton{{536.0f, 14.0f}, {128.0f, 36.0f}};
-
 constexpr Color kBg{18, 23, 32, 255};
 constexpr Color kAccent{120, 235, 255, 255};
 constexpr Color kWarn{255, 110, 96, 255};
@@ -66,7 +57,7 @@ std::string format_players(int players, int max_players) {
 
 class RoomScreen : public Node {
 public:
-    RoomScreen() : Node("RoomScreen") {}
+    RoomScreen() : Node("RoomScreen") { add_to_group("submenu"); }
 
     std::string servers_scene;
 
@@ -87,6 +78,15 @@ protected:
         (void)delta;
         SceneTree* tree = get_tree();
         if (!tree) return;
+        const Input& input = tree->input();
+        const bool pointer_down = input.pointer().down;
+        const bool tapped = pointer_down && !pointer_was_down_;
+        pointer_was_down_ = pointer_down;
+        if (menu_back_requested(input, tapped)) {
+            trigger_back(tree);
+            return;
+        }
+
         ServerSession* session = tree->server_session;
         if (session && session->is_in_room()) {
             was_in_room_ = true;
@@ -97,26 +97,17 @@ protected:
 
         const View view = current_view(session);
         const int count = row_count(view, session);
-        selected_ = ((selected_ % count) + count) % count;
-
-        const Input& input = tree->input();
+        if (!count) return;
+        selected_ %= count;
         if (input.is_action_just_pressed("move_up")) selected_ = (selected_ + count - 1) % count;
         if (input.is_action_just_pressed("move_down")) selected_ = (selected_ + 1) % count;
         if (input.is_action_just_pressed("move_left")) adjust_row(view, session, selected_, -1);
         if (input.is_action_just_pressed("move_right")) adjust_row(view, session, selected_, 1);
 
-        const bool pointer_down = input.pointer().down;
-        const bool tapped = pointer_down && !pointer_was_down_;
-        pointer_was_down_ = pointer_down;
         if (tapped) {
             const Vec2 pos = input.pointer().position;
-            if (kBackButton.contains(pos)) {
-                trigger_back(tree);
-                return;
-            }
-            const real_t y0 = row_y0(view);
             for (int idx = 0; idx < count; ++idx) {
-                const real_t y = y0 + static_cast<real_t>(idx) * (kRowH + kRowGap);
+                const real_t y = kActionY0 + static_cast<real_t>(idx) * (kRowH + kRowGap);
                 if (pos.x >= kLeft && pos.x <= kLeft + kWidth && pos.y >= y && pos.y <= y + kRowH) {
                     selected_ = idx;
                     activate_row(tree, view, session, idx);
@@ -124,7 +115,7 @@ protected:
                 }
             }
         }
-        if (input.is_action_just_pressed("fire") || input.is_action_just_pressed("restart")) {
+        if (input.is_action_just_pressed("ui_accept")) {
             activate_row(tree, view, session, selected_);
         }
     }
@@ -142,18 +133,7 @@ protected:
 
         const InputDevice device = tree->input().active_device();
         const bool touch = device == InputDevice::Touch || device == InputDevice::Pen;
-        canvas.fill_rect(kBackButton.pos, kBackButton.size, kPanel);
-        canvas.stroke_rect(kBackButton.pos, kBackButton.size, kBorder);
-        auto back_glyph = touch ? PromptGlyph{} : prompt_for_action("back", device);
-        if (back_glyph.kind == PromptGlyphKind::Text) back_glyph.kind = PromptGlyphKind::Badge;
-        const int glyph_scale = back_glyph.kind == PromptGlyphKind::FaceDiamond ? 2 : 1;
-        const real_t key_w = measure_prompt_glyph(back_glyph, glyph_scale);
-        const std::string_view back_label = touch ? "BACK" : " BACK";
-        const real_t label_w = key_w + 8.0f * static_cast<real_t>(back_label.size());
-        const Vec2 back_origin = kBackButton.pos + Vec2{(kBackButton.size.x - label_w) * 0.5f, 14.0f};
-        draw_prompt_glyph(canvas, back_origin - Vec2{0.0f, glyph_scale == 2 ? 4.0f : 0.0f},
-                          back_glyph, glyph_scale, kSand, kSand);
-        canvas.draw_text(back_origin + Vec2{key_w, 0.0f}, back_label, kSand, 1);
+        draw_menu_back(canvas, tree->input());
 
         if (view == View::Unavailable) {
             draw_unavailable(canvas, session);
@@ -163,16 +143,10 @@ protected:
             draw_actions(canvas, view, session);
         }
 
-        if (!touch) {
-            const PromptGlyph select_glyph = prompt_for_action("fire", device);
-            const PromptGlyph hint_back_glyph = prompt_for_action("back", device);
-            const real_t part1 = measure_prompt_line("UP/DOWN MOVE    ", select_glyph, " SELECT    ", 1);
-            const real_t part2 = measure_prompt_line("", hint_back_glyph, " BACK", 1);
-            const real_t fx = (screen.x - (part1 + part2)) * 0.5f;
-            draw_prompt_line(canvas, {fx, 432.0f}, "UP/DOWN MOVE    ", select_glyph, " SELECT    ", 1,
-                             kMuted, kSand);
-            draw_prompt_line(canvas, {fx + part1, 432.0f}, "", hint_back_glyph, " BACK", 1,
-                             kMuted, kSand);
+        if (!touch && view != View::Unavailable) {
+            const auto hint = row_count(view, session) > 1 ? "UP/DOWN MOVE    " : "";
+            draw_prompt_line_centered(canvas, screen.x, 432, hint, prompt_for_action("ui_accept", device),
+                                      " SELECT", 1, kMuted, kSand);
         }
         draw_local_service_badge(canvas, tree);
     }
@@ -197,15 +171,11 @@ private:
 
     int row_count(View view, const ServerSession* session) const {
         switch (view) {
-            case View::Unavailable: return 1;
-            case View::Hosting: return 4;
-            case View::Joined: return can_join_match(view, session) ? 3 : 2;
+            case View::Unavailable: return 0;
+            case View::Hosting: return 3;
+            case View::Joined: return can_join_match(view, session) ? 2 : 1;
         }
-        return 1;
-    }
-
-    real_t row_y0(View view) const {
-        return view == View::Unavailable ? 186.0f : kActionY0;
+        return 0;
     }
 
     void adjust_row(View view, ServerSession* session, int idx, int delta) {
@@ -219,10 +189,6 @@ private:
     }
 
     void activate_row(SceneTree* tree, View view, ServerSession* session, int idx) {
-        if (view == View::Unavailable) {
-            trigger_back(tree);
-            return;
-        }
         if (!session) return;
         if (view == View::Hosting) {
             switch (idx) {
@@ -236,31 +202,15 @@ private:
                     session->stop_hosting();
                     return_to_servers(tree);
                     break;
-                case 3:
-                    trigger_back(tree);
-                    break;
             }
             return;
         }
         if (view == View::Joined) {
-            if (can_join_match(view, session)) {
-                switch (idx) {
-                    case 0:
-                        session->request_join_match();
-                        break;
-                    case 1:
-                        session->leave_server();
-                        return_to_servers(tree);
-                        break;
-                    case 2:
-                        trigger_back(tree);
-                        break;
-                }
-            } else if (idx == 0) {
+            if (can_join_match(view, session) && idx == 0) {
+                session->request_join_match();
+            } else {
                 session->leave_server();
                 return_to_servers(tree);
-            } else {
-                trigger_back(tree);
             }
         }
     }
@@ -277,9 +227,6 @@ private:
         canvas.draw_text({kLeft + 16, 86}, "NOT IN A ROOM", kWarn, 2);
         const char* reason = session ? "HOST OR JOIN A ROOM FROM SERVERS." : "THIS RUN HAS NO ROOM SESSION.";
         canvas.draw_text({kLeft + 16, 120}, reason, kMuted, 1);
-
-        draw_row_box(canvas, 186.0f, true, kAccent);
-        canvas.draw_text({kLeft + 14, 198.0f}, "> BACK", kSand, 2);
     }
 
     void draw_header(Canvas& canvas, View view, const ServerSession* session) const {
@@ -393,13 +340,12 @@ private:
                                 ? "WAN PORT: ON (PORT " + std::to_string(reg.wan_port) + ")"
                                 : "WAN PORT: OFF (LAN ONLY)";
             }
-            const std::string labels[4] = {
+            const std::string labels[3] = {
                 wan_label,
                 "REGION: " + format_region(cfg.region, "UNDEFINED"),
                 "CLOSE ROOM",
-                "BACK TO MENU",
             };
-            for (int i = 0; i < 4; ++i) {
+            for (int i = 0; i < 3; ++i) {
                 const bool selected = i == selected_;
                 const real_t y = kActionY0 + static_cast<real_t>(i) * (kRowH + kRowGap);
                 draw_row_box(canvas, y, selected, i == 2 ? kWarn : kAccent);
@@ -409,26 +355,13 @@ private:
             return;
         }
 
-        if (can_join_match(view, session)) {
-            const char* labels[3] = {"JOIN MATCH", "LEAVE ROOM", "BACK TO MENU"};
-            for (int i = 0; i < 3; ++i) {
-                const bool selected = i == selected_;
-                const real_t y = kActionY0 + static_cast<real_t>(i) * (kRowH + kRowGap);
-                const Color accent = i == 0 ? kGood : (i == 1 ? kWarn : kAccent);
-                draw_row_box(canvas, y, selected, accent);
-                canvas.draw_text({kLeft + 14, y + 9}, std::string(selected ? "> " : "  ") + labels[i],
-                                 selected ? kSand : kMuted, 2);
-            }
-            return;
-        }
-
-        const char* labels[2] = {"LEAVE ROOM", "BACK TO MENU"};
-        for (int i = 0; i < 2; ++i) {
+        for (int i = 0; i < row_count(view, session); ++i) {
+            const bool join = i == 0 && can_join_match(view, session);
             const bool selected = i == selected_;
             const real_t y = kActionY0 + static_cast<real_t>(i) * (kRowH + kRowGap);
-            draw_row_box(canvas, y, selected, i == 0 ? kWarn : kAccent);
-            canvas.draw_text({kLeft + 14, y + 9}, std::string(selected ? "> " : "  ") + labels[i],
-                             selected ? kSand : kMuted, 2);
+            draw_row_box(canvas, y, selected, join ? kGood : kWarn);
+            canvas.draw_text({kLeft + 14, y + 9}, std::string(selected ? "> " : "  ") +
+                             (join ? "JOIN MATCH" : "LEAVE ROOM"), selected ? kSand : kMuted, 2);
         }
     }
 

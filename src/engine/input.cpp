@@ -20,6 +20,7 @@ void Input::set_action_strength(std::string_view action, real_t strength) {
 }
 
 void Input::release_all() {
+    scroll_ = 0;
     for (auto& a : actions_) a.strength = 0;
 }
 
@@ -47,6 +48,7 @@ real_t Input::get_axis(std::string_view negative, std::string_view positive) con
 }
 
 void Input::end_physics_tick() {
+    scroll_ = 0;
     for (auto& a : actions_) a.previous = a.strength;
 }
 

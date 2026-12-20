@@ -8,7 +8,9 @@
 
 namespace pocket {
 
-enum class PromptGlyphKind : uint8_t { None, Text, Badge, FaceDiamond };
+enum class PromptGlyphKind : uint8_t {
+    None, Text, Badge, FaceDiamond, KeyLeft, KeyRight, DpadLeft, DpadRight
+};
 
 constexpr uint8_t kFaceSouth = 1u << 0;
 constexpr uint8_t kFaceEast = 1u << 1;

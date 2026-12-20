@@ -6,6 +6,8 @@
 
 namespace pocket {
 
+class Canvas;
+class Input;
 class Node;
 class NodeRegistry;
 class SceneTree;
@@ -23,6 +25,10 @@ void register_online_types(NodeRegistry& registry);   // OnlineScreen
 void register_servers_types(NodeRegistry& registry);  // ServersScreen
 void register_room_types(NodeRegistry& registry);     // RoomScreen
 void register_pause_menu_type(NodeRegistry& registry);  // PauseMenu
+
+// Shared upper-right button for submenus and the replay library.
+void draw_menu_back(Canvas& canvas, const Input& input);
+bool menu_back_requested(const Input& input, bool tapped);
 
 // Root-level handler for "back" (Esc / Select / Menu): returns to menu when
 // launched from menu, or quits otherwise.

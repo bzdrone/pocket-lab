@@ -43,6 +43,11 @@ struct RecordingCanvas : Canvas {
         Color color;
     };
     std::vector<TextCall> calls;
+    int back_count() const {
+        int count = 0;
+        for (const auto& c : calls) if (c.text.find("BACK") != std::string::npos) ++count;
+        return count;
+    }
     void backend_fill_rect(Vec2, Vec2, Color) override {}
     void backend_line(Vec2, Vec2, Color) override {}
     void backend_fill_convex(const Vec2*, int, Color) override {}
@@ -119,7 +124,11 @@ void test_menu_launch_and_back_navigation() {
         CHECK(tree.change_scene_now(test_menu, &err));
         CHECK(!tree.get_nodes_in_group("lab_menu").empty());
 
-        tap(tree, "restart");  // Enter / Start confirms selection 0
+        tap(tree, "restart");
+        tap(tree, "fire");
+        tap(tree, "ui_cancel");  // East should neither play nor quit from the root.
+        CHECK(!tree.is_quitting() && !tree.get_nodes_in_group("lab_menu").empty());
+        tap(tree, "ui_accept");
         CHECK(tree.get_nodes_in_group("lab_menu").empty());
         CHECK(!tree.is_quitting());
 
@@ -172,15 +181,21 @@ void test_replay_library() {
     click_at(tree, {330, 40});
     CHECK(session->screen == Screen::Open);
     session->screen = Screen::Library;
-    tap(tree, "fire");
+    tap(tree, "ui_accept");
     CHECK(session->screen == Screen::Library);
+    RecordingCanvas empty;
+    tree.draw(empty);
+    CHECK(empty.back_count() == 1);
+    click_at(tree, {600, 30});
+    CHECK(session->screen == Screen::Return && !tree.is_quitting());
+    session->screen = Screen::Library;
     session->entries.resize(5);
     tap(tree, "move_right");
     tap(tree, "move_down");
-    tap(tree, "fire");
+    tap(tree, "ui_accept");
     CHECK(session->selected == 4 && session->screen == Screen::Play);
     session->screen = Screen::Library;
-    tap(tree, "back");
+    tap(tree, "ui_cancel");
     CHECK(!tree.is_quitting() && session->screen == Screen::Return);
     session->screen = Screen::Live;
     tap(tree, "switch_tyres");
@@ -195,10 +210,12 @@ void test_replay_library() {
     session->online = SessionState::Available | SessionState::Connected | SessionState::SignedIn;
     tap(tree, "interact");
     CHECK(tree.get_current_scene()->get_name() == "Online");
-    tap(tree, "fire");
+    tap(tree, "ui_accept");
     CHECK(tree.get_current_scene()->get_name() == "Online");
-    for (int i = 0; i < 2; ++i) tap(tree, "move_down");
-    tap(tree, "fire");
+    RecordingCanvas online;
+    tree.draw(online);
+    CHECK(online.back_count() == 1);
+    click_at(tree, {600, 30});
     CHECK(tree.get_current_scene()->get_name() == "Menu" && !tree.online && !tree.saves);
 }
 
@@ -213,12 +230,12 @@ void test_library() {
     CHECK(tree.get_nodes_in_group("menu_entries").size() == 6);
 
     tap(tree, "move_up");
-    tap(tree, "fire");
+    tap(tree, "ui_accept");
     CHECK(tree.get_current_scene()->get_name() == "HalberdField");
     tap(tree, "back");
     tap(tree, "move_down");
     tap(tree, "move_down");
-    tap(tree, "fire");
+    tap(tree, "ui_accept");
     CHECK(tree.get_current_scene()->get_name() == "WheelsUp");
     CHECK(tree.get_current_scene()->get_node("Car"));
     tap(tree, "back");
@@ -260,7 +277,7 @@ void test_input_scene_exit() {
         // Input Test is the second row of page two.
         tap(tree, "move_right");
         tap(tree, "move_down");
-        tap(tree, "fire");
+        tap(tree, "ui_accept");
         CHECK(tree.get_nodes_in_group("lab_menu").empty());
         CHECK(back_returns_to_menu(&tree));
         CHECK(!tree.is_quitting());
@@ -272,7 +289,7 @@ void test_input_scene_exit() {
         // Re-enter Input Test and exit via the on-screen MENU button.
         tap(tree, "move_right");
         tap(tree, "move_down");
-        tap(tree, "fire");
+        tap(tree, "ui_accept");
         CHECK(tree.get_nodes_in_group("lab_menu").empty());
         CHECK(back_returns_to_menu(&tree));
 
@@ -359,7 +376,7 @@ void test_side_yard_pause_menu() {
         SceneError err;
         CHECK(tree.change_scene_now("res://scenes/menu.scene", &err));
         tap(tree, "move_right");
-        tap(tree, "fire");
+        tap(tree, "ui_accept");
         CHECK(tree.get_nodes_in_group("lab_menu").empty());
         CHECK(!tree.get_nodes_in_group("pause_menu").empty());
 
@@ -403,15 +420,25 @@ void test_side_yard_pause_menu() {
         // must not trigger a jump on the resume tick.
         tap(tree, "back");
         CHECK(tree.paused);
+        tree.input().press("ui_accept");
         tree.input().press("fire");
         tree.input().press("jump");
         tree.advance(tree.get_physics_delta());
         CHECK(!tree.paused);
         CHECK(player->velocity.y == 0.0f);
         CHECK(player->position.y == paused_player_pos.y);
+        tree.input().release("ui_accept");
         tree.input().release("fire");
         tree.input().release("jump");
         tree.advance(tree.get_physics_delta());
+
+        // East also fires in gameplay. While paused it cancels, even over Quit.
+        tap(tree, "pause");
+        tap(tree, "move_up");
+        tree.input().press("fire");
+        tap(tree, "ui_cancel");
+        tree.input().release("fire");
+        CHECK(!tree.paused && !tree.is_quitting());
 
         // Collect Pickup1 (+10), then choose RESTART (row 1).
         player->position = {360.0f, 310.0f};
@@ -422,7 +449,7 @@ void test_side_yard_pause_menu() {
         tap(tree, "pause");
         CHECK(tree.paused);
         tap(tree, "move_down");
-        tap(tree, "fire");
+        tap(tree, "ui_accept");
         CHECK(!tree.paused);
         CHECK(find_score(&tree) && find_score(&tree)->score == 0);
 
@@ -431,7 +458,7 @@ void test_side_yard_pause_menu() {
         CHECK(tree.paused);
         tap(tree, "move_down");
         tap(tree, "move_down");
-        tap(tree, "fire");
+        tap(tree, "ui_accept");
         CHECK(!tree.paused);
         CHECK(!tree.get_nodes_in_group("lab_menu").empty());
         CHECK(!tree.is_quitting());
@@ -623,10 +650,27 @@ void test_servers_and_room_navigation() {
     SceneError err;
     CHECK(tree.change_scene_now("res://scenes/menu.scene", &err));
 
+    tap(tree, "interact");
+    tap(tree, "move_down");
+    tap(tree, "ui_accept");
+    RecordingCanvas confirmation;
+    tree.draw(confirmation);
+    CHECK(confirmation.has_substring("PRESS AGAIN TO SIGN OUT"));
+    tree.input().press("fire");
+    tap(tree, "ui_cancel");
+    tree.input().release("fire");
+    CHECK(account.is_signed_in() && tree.get_current_scene()->get_name() == "Menu");
+
     // Menu -> Servers -> HOST ROOM -> Room.
     tap(tree, "servers");
     CHECK(tree.get_current_scene()->get_name() == "Servers");
-    tap(tree, "fire");
+    RecordingCanvas browser;
+    tree.draw(browser);
+    CHECK(browser.back_count() == 1);
+    click_at(tree, {600, 30});
+    CHECK(tree.get_current_scene()->get_name() == "Menu");
+    tap(tree, "servers");
+    tap(tree, "ui_accept");
     CHECK(session->is_in_room());
     CHECK(tree.get_current_scene()->get_name() == "Room");
 
@@ -634,13 +678,14 @@ void test_servers_and_room_navigation() {
     tree.draw(c_room);
     CHECK(c_room.has_prefix("MEMBERS (1/4)"));
     CHECK(c_room.find_color("PILOT 4821") != nullptr);
-    CHECK(c_room.has_substring("BACK TO MENU"));
+    CHECK(c_room.back_count() == 1);
+    CHECK(!c_room.has_substring("BACK TO MENU"));
 
-    // Select BACK TO MENU (row 3) keeps room active and returns to Menu.
-    tap(tree, "move_down");
-    tap(tree, "move_down");
-    tap(tree, "move_down");
-    tap(tree, "fire");
+    // Cancel with CLOSE ROOM selected keeps hosting, even when East also fires.
+    tap(tree, "move_up");
+    tree.input().press("fire");
+    tap(tree, "ui_cancel");
+    tree.input().release("fire");
     CHECK(session->is_in_room());
     CHECK(tree.get_current_scene()->get_name() == "Menu");
 
@@ -667,12 +712,101 @@ void test_servers_and_room_navigation() {
     // Select CLOSE ROOM (row 2) -> stops hosting and returns to Servers.
     tap(tree, "move_down");
     tap(tree, "move_down");
-    tap(tree, "fire");
+    tap(tree, "ui_accept");
     CHECK(!session->is_in_room());
     CHECK(tree.get_current_scene()->get_name() == "Servers");
 
     account.wait();
     std::filesystem::remove_all(dir, ec);
+}
+
+void test_server_scrolling() {
+    struct Listings : HttpTransport {
+        int count = 6;
+        HttpResponse send(const HttpRequest& req) override {
+            if (req.method != "GET") return {200, R"({"access_token":"tok","expires_in":900})", ""};
+            std::string result = R"({"service":"pocketlab.1","servers":[)";
+            for (int i = 0; i < count; ++i) {
+                if (i) result += ",";
+                const std::string id = std::to_string(i + 1);
+                result += R"({"server_id":"s_)" + id + R"(","display_name":"Room )" + id +
+                          R"(","address":"192.0.2.1","port":6869,"reach":"lan","players":1,"max_players":4})";
+            }
+            return {200, result + "]}", ""};
+        }
+    } net;
+    const std::string path = "build/test-tmp/menu-scroll-credential";
+    CHECK(write_credential(path, {"https://service.test", "p_test", "Pilot", "p_test.r.sec.tag"}));
+    OnlineAccount account(&net, path);
+    account.load();
+    FixedLocalIpProvider ip("192.0.2.2");
+    const NodeRegistry reg = make_registry();
+    SceneTree tree;
+    tree.registry = &reg;
+    tree.res_root = ".";
+    tree.online = &account;
+    auto* session = tree.get_root()->add_child<ServerSession>(account, &ip);
+    tree.server_session = session;
+    add_back_navigator(tree.get_root(), true);
+    SceneError err;
+    CHECK(tree.change_scene_now("res://scenes/servers.scene", &err));
+    auto refresh = [&] {
+        session->refresh_servers();
+        tree.advance(tree.get_physics_delta());
+        account.wait();
+        tree.advance(tree.get_physics_delta());
+        tree.step_physics();
+        CHECK(session->get_listings().size() == static_cast<size_t>(net.count));
+    };
+    auto shows = [&](const char* text) {
+        RecordingCanvas canvas;
+        tree.draw(canvas);
+        return canvas.has_substring(text);
+    };
+    refresh();
+    CHECK(shows("HOST ROOM") && !shows("ROOM 3"));
+    tree.input().add_scroll(0.5f);
+    tree.step_physics();
+    tree.input().add_scroll(0.5f);
+    tree.step_physics();
+    tree.step_physics();
+    CHECK(!shows("HOST ROOM") && shows("REFRESH SERVERS") && shows("ROOM 3"));
+    tree.input().add_scroll(99);
+    tree.step_physics();
+    CHECK(shows("ROOM 6") && shows("ITEM 5 / 10"));
+    net.count = 1;
+    refresh();
+    CHECK(shows("HOST ROOM") && shows("ROOM 1") && !shows("ROOM 2"));
+    net.count = 6;
+    refresh();
+
+    auto contact = [&](float x, float y, bool down) {
+        auto& p = tree.input().pointer();
+        p.kind = PointerKind::Touch;
+        p.position = {x, y};
+        p.down = down;
+        tree.step_physics();
+    };
+    contact(180, 150, true);  // Start on Host.
+    contact(180, 18, true);
+    contact(180, 18, false);
+    CHECK(!session->is_in_room() && shows("ROOM 5"));
+    contact(180, 370, true);  // Return to the same row after dragging.
+    contact(180, 300, true);
+    contact(180, 370, false);
+    CHECK(!session->is_in_room());
+    contact(680, 395, true);
+    contact(680, 395, false);
+    CHECK(shows("ROOM 6"));
+    contact(180, 370, true);
+    tree.input().pointer().cancelled = true;
+    contact(180, 370, false);
+    CHECK(!session->is_in_room());
+    tree.input().pointer().cancelled = false;
+    click_at(tree, {180, 370});
+    CHECK(session->is_in_room() && session->get_room_name() == "Room 6");
+    account.wait();
+    std::remove(path.c_str());
 }
 
 void test_room_host_pulls_client_into_game() {
@@ -807,7 +941,7 @@ void test_room_host_pulls_client_into_game() {
     client_acc.wait();
     client_tree.advance(client_tree.get_physics_delta());
     for (int i = 0; i < 4; ++i) tap(client_tree, "move_down");
-    tap(client_tree, "fire");
+    tap(client_tree, "ui_accept");
     CHECK(client_tree.get_current_scene_path() == "res://scenes/room.scene");
 
     for (int i = 0; i < 4; ++i) {
@@ -819,7 +953,7 @@ void test_room_host_pulls_client_into_game() {
 
     // Host launches Side Yard -> Client is automatically pulled into res://scenes/side.scene.
     tap(host_tree, "move_right");
-    tap(host_tree, "fire");
+    tap(host_tree, "ui_accept");
     CHECK(host_tree.get_current_scene_path() == "res://scenes/side.scene");
     host_tree.advance(host_tree.get_physics_delta());
     client_tree.advance(client_tree.get_physics_delta());
@@ -830,7 +964,7 @@ void test_room_host_pulls_client_into_game() {
     CHECK(client_tree.paused);
     tap(client_tree, "move_down");
     tap(client_tree, "move_down");
-    tap(client_tree, "fire");
+    tap(client_tree, "ui_accept");
     CHECK(client_tree.get_current_scene_path() == "res://scenes/menu.scene");
     CHECK(client_session->is_in_room());
     for (int i = 0; i < 4; ++i) {
@@ -847,7 +981,7 @@ void test_room_host_pulls_client_into_game() {
     CHECK(c_room.has_substring("IN GAME"));
     CHECK(c_room.has_substring("JOIN MATCH"));
 
-    tap(client_tree, "fire");
+    tap(client_tree, "ui_accept");
     CHECK(client_tree.get_current_scene_path() == "res://scenes/side.scene");
     host_tree.advance(host_tree.get_physics_delta());
     const auto join_reqs = host_session->take_join_match_requests();
@@ -857,7 +991,7 @@ void test_room_host_pulls_client_into_game() {
     tap(client_tree, "back");
     tap(client_tree, "move_down");
     tap(client_tree, "move_down");
-    tap(client_tree, "fire");
+    tap(client_tree, "ui_accept");
     CHECK(client_tree.get_current_scene_path() == "res://scenes/menu.scene");
     tap(client_tree, "servers");
     CHECK(client_tree.get_current_scene_path() == "res://scenes/room.scene");
@@ -866,7 +1000,7 @@ void test_room_host_pulls_client_into_game() {
     tap(host_tree, "back");
     tap(host_tree, "move_down");
     tap(host_tree, "move_down");
-    tap(host_tree, "fire");
+    tap(host_tree, "ui_accept");
     CHECK(host_tree.get_current_scene_path() == "res://scenes/menu.scene");
     host_tree.advance(host_tree.get_physics_delta());
     client_tree.advance(client_tree.get_physics_delta());
@@ -877,7 +1011,7 @@ void test_room_host_pulls_client_into_game() {
     // Host launches Input Test -> Client pulled in -> Host returns to Menu -> Client returns to Room.
     tap(host_tree, "move_right");
     tap(host_tree, "move_down");
-    tap(host_tree, "fire");
+    tap(host_tree, "ui_accept");
     CHECK(host_tree.get_current_scene_path() == "res://scenes/input.scene");
     host_tree.advance(host_tree.get_physics_delta());
     client_tree.advance(client_tree.get_physics_delta());
@@ -908,6 +1042,7 @@ int main() {
     test_menu_servers_button_requires_sign_in();
     test_local_service_badge();
     test_servers_and_room_navigation();
+    test_server_scrolling();
     test_room_host_pulls_client_into_game();
     if (g_failures > 0) {
         std::printf("%d failures\n", g_failures);

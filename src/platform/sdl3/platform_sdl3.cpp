@@ -232,6 +232,8 @@ constexpr KeyAction kKeyActions[] = {
     {SDL_SCANCODE_F1, "debug_collisions"},
     {SDL_SCANCODE_ESCAPE, "back"},     {SDL_SCANCODE_E, "interact"},
     {SDL_SCANCODE_B, "servers"},
+    {SDL_SCANCODE_RETURN, "ui_accept"}, {SDL_SCANCODE_KP_ENTER, "ui_accept"},
+    {SDL_SCANCODE_SPACE, "ui_accept"},  {SDL_SCANCODE_ESCAPE, "ui_cancel"},
 };
 
 struct ButtonAction {
@@ -261,6 +263,10 @@ constexpr ButtonAction kButtonActions[] = {
     {SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, "switch_tyres"},
     {SDL_GAMEPAD_BUTTON_START, "restart"},
     {SDL_GAMEPAD_BUTTON_START, "pause"},
+    {SDL_GAMEPAD_BUTTON_SOUTH, "ui_accept"},
+    {SDL_GAMEPAD_BUTTON_EAST, "ui_cancel"},
+    {SDL_GAMEPAD_BUTTON_BACK, "ui_cancel"},
+    {SDL_GAMEPAD_BUTTON_GUIDE, "ui_cancel"},
     {SDL_GAMEPAD_BUTTON_BACK, "back"},
     {SDL_GAMEPAD_BUTTON_GUIDE, "back"},
 };
@@ -269,6 +275,7 @@ constexpr const char* kPlatformActions[] = {
     "move_left",    "move_right", "move_up",    "move_down",  "jump",
     "fire",         "accelerate", "brake",      "handbrake",  "switch_tyres",
     "next_stage",   "restart",    "pause",      "debug_collisions", "back", "interact", "servers",
+    "ui_accept", "ui_cancel",
 };
 
 constexpr float kStickDeadzone = 0.35f;
@@ -462,6 +469,10 @@ void Sdl3Platform::handle_event(Input& input, SDL_Event& event) {
             break;
         }
 
+        case SDL_EVENT_MOUSE_WHEEL:
+            input.set_active_device(InputDevice::KeyboardMouse);
+            input.add_scroll(event.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? event.wheel.y : -event.wheel.y);
+            break;
         case SDL_EVENT_MOUSE_MOTION:
             if (p.kind == PointerKind::Pen || active_finger_ != 0) break;
             p.kind = PointerKind::Mouse;
@@ -499,6 +510,7 @@ void Sdl3Platform::handle_event(Input& input, SDL_Event& event) {
         case SDL_EVENT_FINGER_CANCELED:
             if (event.tfinger.fingerID == active_finger_) {
                 active_finger_ = 0;
+                p.cancelled = event.type == SDL_EVENT_FINGER_CANCELED;
                 p.down = false;
                 p.pressure = 0;
                 p.position = {event.tfinger.x, event.tfinger.y};
@@ -511,6 +523,7 @@ void Sdl3Platform::handle_event(Input& input, SDL_Event& event) {
             p.kind = PointerKind::Pen;
             break;
         case SDL_EVENT_PEN_PROXIMITY_OUT:
+            p.cancelled = p.down;
             p.down = false;
             p.pressure = 0;
             break;
@@ -520,6 +533,7 @@ void Sdl3Platform::handle_event(Input& input, SDL_Event& event) {
                 input.set_active_device(InputDevice::Pen);
             }
             p.kind = PointerKind::Pen;
+            p.cancelled = false;
             p.down = event.ptouch.down;
             p.eraser = event.ptouch.eraser;
             p.position = {event.ptouch.x, event.ptouch.y};

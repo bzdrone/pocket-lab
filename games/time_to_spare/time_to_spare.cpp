@@ -1576,9 +1576,7 @@ void RallyStage::process_service_park(const Input& input, bool tapped) {
     } else if (input.is_action_just_pressed("move_down")) {
         shop_selection_ = (shop_selection_ + 1) % kShopItemCount;
     }
-    const bool on_gamepad = input.active_device() == InputDevice::Gamepad;
-    if (input.is_action_just_pressed(on_gamepad ? "accelerate" : "fire") ||
-        input.is_action_just_pressed("restart")) {
+    if (input.is_action_just_pressed("ui_accept")) {
         select_shop_item(shop_selection_);
     } else if (tapped) {
         const Vec2 pos = input.pointer().position;
@@ -1775,7 +1773,7 @@ void draw_service_park(Canvas& canvas, Vec2 screen, const RallyStage& stage, con
     } else {
         const bool pad = device == InputDevice::Gamepad;
         draw_prompt_line(canvas, {124, 404}, pad ? "D-PAD MOVE   " : "UP/DOWN MOVE   ",
-                         prompt_for_action(pad ? "accelerate" : "fire", device),
+                         prompt_for_action("ui_accept", device),
                          " SELECT", 1, kHudMuted, kSand);
     }
 }

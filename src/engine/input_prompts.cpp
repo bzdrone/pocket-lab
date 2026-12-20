@@ -41,6 +41,13 @@ uint8_t gamepad_face_mask(const GamepadState& pad) {
 
 PromptGlyph prompt_for_action(std::string_view action, InputDevice device) {
     const bool pointer_touch = (device == InputDevice::Touch || device == InputDevice::Pen);
+    if (action == "move_left" || action == "move_right") {
+        if (pointer_touch) return {};
+        const bool left = action == "move_left";
+        if (device == InputDevice::Gamepad)
+            return {left ? PromptGlyphKind::DpadLeft : PromptGlyphKind::DpadRight};
+        return {left ? PromptGlyphKind::KeyLeft : PromptGlyphKind::KeyRight};
+    }
     if (action == "restart") {
         if (device == InputDevice::Gamepad) return {PromptGlyphKind::Badge, "START", 0};
         if (pointer_touch) return {PromptGlyphKind::Text, "TAP", 0};
@@ -55,6 +62,15 @@ PromptGlyph prompt_for_action(std::string_view action, InputDevice device) {
         if (device == InputDevice::Gamepad) return {PromptGlyphKind::Badge, "R", 0};
         if (pointer_touch) return {};
         return {PromptGlyphKind::Text, "B", 0};
+    }
+    if (action == "ui_accept") {
+        if (device == InputDevice::Gamepad) return {PromptGlyphKind::FaceDiamond, "", kFaceSouth};
+        return {PromptGlyphKind::Text, pointer_touch ? "TAP" : "ENTER", 0};
+    }
+    if (action == "ui_cancel") {
+        if (device == InputDevice::Gamepad) return {PromptGlyphKind::FaceDiamond, "", kFaceEast};
+        if (pointer_touch) return {};
+        return {PromptGlyphKind::Text, "ESC", 0};
     }
     if (action == "fire") {
         if (device == InputDevice::Gamepad) return {PromptGlyphKind::FaceDiamond, "", kFaceSouth};
@@ -163,6 +179,11 @@ real_t measure_prompt_glyph(const PromptGlyph& glyph, int scale) {
             return measure_prompt_badge(glyph.text ? glyph.text : "", s);
         case PromptGlyphKind::FaceDiamond:
             return static_cast<real_t>(11 * s);
+        case PromptGlyphKind::KeyLeft:
+        case PromptGlyphKind::KeyRight:
+        case PromptGlyphKind::DpadLeft:
+        case PromptGlyphKind::DpadRight:
+            return static_cast<real_t>(24 * s);
     }
     return 0;
 }
@@ -182,6 +203,29 @@ void draw_prompt_glyph(Canvas& canvas, Vec2 pos, const PromptGlyph& glyph, int s
             draw_prompt_badge(canvas, pos, glyph.text ? glyph.text : "", s, text_color, accent_color,
                               Color{24, 30, 44, 210});
             return;
+        case PromptGlyphKind::KeyLeft:
+        case PromptGlyphKind::KeyRight: {
+            const real_t u = static_cast<real_t>(s);
+            const real_t dir = glyph.kind == PromptGlyphKind::KeyLeft ? -1.0f : 1.0f;
+            const Vec2 center = pos + Vec2{12, 4} * u;
+            canvas.stroke_rect(center - Vec2{12, 9} * u, Vec2{24, 18} * u, text_color);
+            canvas.fill_rect(center - Vec2{6, 1} * u, Vec2{12, 2} * u, accent_color);
+            const Vec2 head[] = {center + Vec2{7 * dir, 0} * u, center + Vec2{dir, -5} * u,
+                                 center + Vec2{dir, 5} * u};
+            canvas.fill_polygon(head, 3, accent_color);
+            return;
+        }
+        case PromptGlyphKind::DpadLeft:
+        case PromptGlyphKind::DpadRight: {
+            const real_t u = static_cast<real_t>(s);
+            const bool left = glyph.kind == PromptGlyphKind::DpadLeft;
+            const Vec2 top = pos - Vec2{0, 8} * u;
+            constexpr Color inactive{98, 118, 145, 255};
+            canvas.fill_rect(top + Vec2{8, 0} * u, Vec2{8, 24} * u, inactive);
+            canvas.fill_rect(top + Vec2{0, 8} * u, Vec2{24, 8} * u, inactive);
+            canvas.fill_rect(top + Vec2{left ? 0.0f : 16.0f, 8} * u, Vec2{8, 8} * u, accent_color);
+            return;
+        }
         case PromptGlyphKind::FaceDiamond: {
             const real_t size = static_cast<real_t>(11 * s);
             const Vec2 center{pos.x + size * 0.5f, pos.y + static_cast<real_t>(4 * s)};
