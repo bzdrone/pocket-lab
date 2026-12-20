@@ -140,6 +140,7 @@ scripts/pl test
 scripts/pl run menu
 scripts/pl run menu local-gs
 scripts/pl party 4
+scripts/pl party 4 --autoplay
 scripts/pl party replay 2 --gdb
 scripts/pl build retro
 scripts/pl package retro
@@ -432,6 +433,13 @@ newest recording alone, and `--gdb` runs it under GDB. The launch
 options behind this are `--host-room NAME --players N` and
 `--join-room NAME`, recorded with the session so playback meets the room
 the same way.
+
+Add `--autoplay` (`scripts/pl party 4 --autoplay`) and every window plays
+itself: the rally driver presses the same actions a keyboard player uses,
+steering with the kit's `PathFollower` along the stage, fits the next
+surface's tyre in the Service Park when it can, readies up, and after the
+final standings returns to the room. In solo play it starts a new rally.
+Autoplay is recorded with the session too.
 
 `--replay FILE --screenshot OUT --frames N` saves what the window showed
 at frame N, then stops. Debug builds stop in the debugger when one frame

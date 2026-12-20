@@ -683,6 +683,44 @@ void test_real_scene_headless() {
     CHECK(car->get_course_distance() > 290.0f);
 }
 
+// Autoplay drives the real scene through its input actions alone: every
+// stage inside the clock, a tyre bought for a surface it suits, then the
+// results.
+void test_autoplay_rally() {
+    const NodeRegistry reg = make_registry();
+    SceneTree tree;
+    tree.registry = &reg;
+    tree.res_root = ".";
+    tree.autoplay = true;
+    SceneError err;
+    CHECK(tree.change_scene_now("res://scenes/time_to_spare.scene", &err));
+    auto* stage = find_rally_stage(&tree);
+    auto* course = find_rally_course(&tree);
+    if (!stage || !course) return;
+    using Phase = RallyStage::Phase;
+    int last_stage = 0;
+    bool bought = false;
+    for (int frame = 0; frame < 8 * 40 * 60 && stage->get_phase() != Phase::Results; ++frame) {
+        tree.advance(1.0 / 60.0);
+        const RallyCar* car = stage->get_local_car();
+        if (course->get_stage() != last_stage && stage->get_phase() == Phase::Racing && car) {
+            last_stage = course->get_stage();
+            std::printf("autoplay: stage %d, bank %.1f s, tyre %s\n", last_stage,
+                        static_cast<double>(stage->get_bank()) / 10.0, get_tyre_name(car->get_tyre()));
+            if (car->get_tyre() != TyreKind::Street) bought = true;
+        }
+        if (stage->get_phase() == Phase::TimeUp) {
+            std::printf("autoplay: timed out on stage %d at %.0f of %.0f\n", course->get_stage(),
+                        static_cast<double>(car ? car->get_course_distance() : 0),
+                        static_cast<double>(course->get_length()));
+            break;
+        }
+    }
+    CHECK(stage->get_phase() == Phase::Results);
+    CHECK(stage->local().completed_stages == RallyCourse::kStageCount);
+    CHECK(bought);
+}
+
 void test_engine_upgrade_acceleration() {
     const NodeRegistry reg = make_registry();
     SceneTree tree;
@@ -919,6 +957,7 @@ int main(int argc, char** argv) {
     test_checkpoint_bonus();
     test_campaign(argv[1]);
     test_real_scene_headless();
+    test_autoplay_rally();
     test_engine_upgrade_acceleration();
     test_keyboard_and_trigger_throttle_parity();
     test_two_cars_on_one_stage();

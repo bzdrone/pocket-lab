@@ -108,6 +108,7 @@ add_executable(pocket_lab
     games/town_sweep/town_replication.cpp
     games/town_sweep/town_net.cpp
     games/time_to_spare/time_to_spare.cpp
+    games/time_to_spare/rally_autopilot.cpp
     games/time_to_spare/rally_net.cpp
     games/wheels_up/flight.cpp
     games/wheels_up/escape.cpp
@@ -350,16 +351,18 @@ target_link_libraries(multiplayer_tests PRIVATE pocket_multiplayer)
 add_test(NAME multiplayer_tests COMMAND multiplayer_tests)
 add_executable(rally_tests
     tests/rally_tests.cpp
-    games/time_to_spare/time_to_spare.cpp)
+    games/time_to_spare/time_to_spare.cpp
+    games/time_to_spare/rally_autopilot.cpp)
 target_include_directories(rally_tests PRIVATE ${CMAKE_SOURCE_DIR})
-target_link_libraries(rally_tests PRIVATE pocket_game_common pocket_leaderboard pocket_multiplayer)
+target_link_libraries(rally_tests PRIVATE pocket_game_common pocket_leaderboard pocket_multiplayer pocket_navigation)
 add_test(NAME rally_tests COMMAND rally_tests "${CMAKE_CURRENT_BINARY_DIR}/rally-online-test-credential")
 add_executable(rally_net_tests
     tests/rally_net_tests.cpp
     games/time_to_spare/time_to_spare.cpp
+    games/time_to_spare/rally_autopilot.cpp
     games/time_to_spare/rally_net.cpp)
 target_include_directories(rally_net_tests PRIVATE ${CMAKE_SOURCE_DIR})
-target_link_libraries(rally_net_tests PRIVATE pocket_game_common pocket_leaderboard pocket_multiplayer)
+target_link_libraries(rally_net_tests PRIVATE pocket_game_common pocket_leaderboard pocket_multiplayer pocket_navigation)
 add_test(NAME rally_net_tests COMMAND rally_net_tests)
 add_executable(wheels_up_tests
     tests/wheels_up_tests.cpp

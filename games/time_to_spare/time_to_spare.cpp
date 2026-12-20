@@ -18,6 +18,7 @@
 #include "engine/value.h"
 #include "features/multiplayer.h"
 #include "game/scenes.h"
+#include "games/time_to_spare/rally_autopilot.h"
 
 namespace pocket {
 
@@ -40,8 +41,9 @@ constexpr Color kStreetTint{196, 210, 226, 255};
 constexpr Color kHudMuted{170, 186, 204, 255};
 
 constexpr int kEngineItem = 4;
-constexpr int kContinueItem = kEngineItem + 1;
-constexpr int kShopItemCount = kContinueItem + 1;
+constexpr int kContinueItem = RallyStage::kReadyItem;
+constexpr int kShopItemCount = RallyStage::kShopItems;
+static_assert(kContinueItem == kEngineItem + 1);
 constexpr int64_t kShopPrices[] = {0, 40, 50, 60, 100};  // deciseconds
 constexpr real_t kShopLeft = 124;
 constexpr real_t kShopWidth = 472;
@@ -456,6 +458,13 @@ void RallyCourse::add_surface_patch(real_t start_dist, real_t end_dist, TerrainM
 }
 
 void RallyCourse::clear_surface_patches() { surface_patches_.clear(); }
+
+TerrainMaterial RallyCourse::get_stage_material(int stage) {
+    // Each lap of four stages runs tarmac, gravel, mud, then ice.
+    static constexpr TerrainMaterial kMaterials[] = {TerrainMaterial::Tarmac, TerrainMaterial::Gravel,
+                                                     TerrainMaterial::Mud, TerrainMaterial::Ice};
+    return kMaterials[((stage - 1) % 4 + 4) % 4];
+}
 
 const char* RallyCourse::get_stage_title(int stage) {
     switch (stage) {
@@ -1616,6 +1625,12 @@ void RallyStage::_ready() {
             net->enter_match(*get_tree());
         }
     }
+    // An unattended run plays the local driver.
+    if (get_tree()->autoplay) add_child<RallyAutopilot>();
+}
+
+int64_t RallyStage::get_item_price(int item) {
+    return item >= 0 && item < kContinueItem ? kShopPrices[item] : 0;
 }
 
 void RallyStage::_exit_tree() {

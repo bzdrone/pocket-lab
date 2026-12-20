@@ -35,12 +35,15 @@ bool OnlineStack::Settings::record(Recording& recording) {
     const bool ok = record_value(recording, port) && record_value(recording, wan) &&
                     record_string(recording, service_url_override, 4096);
     int32_t players = room.players;
+    uint8_t plays = autoplay ? 1 : 0;
     const bool room_ok = record_string(recording, room.host_room, 64) &&
                          record_string(recording, room.join_room, 64) &&
-                         record_string(recording, room.scene, 256) && record_value(recording, players);
+                         record_string(recording, room.scene, 256) && record_value(recording, players) &&
+                         record_value(recording, plays);
     server_port = port;
     wan_port = wan;
     room.players = players;
+    autoplay = plays != 0;
     return ok && room_ok;
 }
 
@@ -61,6 +64,7 @@ void OnlineStack::add_nodes(SceneTree& tree, SaveData& saves, bool services) {
     Node* root = tree.get_root();
     tree.online = account_.get();
     tree.service_url_override = settings_.service_url_override;
+    tree.autoplay = settings_.autoplay;
     nodes_.push_back(root->add_child<AccountSync>(*account_));
     services_ = services;
     if (!services) return;

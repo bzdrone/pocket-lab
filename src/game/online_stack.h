@@ -29,6 +29,7 @@ public:
         int wan_port = 0;
         std::string service_url_override;
         RoomAutopilot::Plan room;  // meets other windows without the menus
+        bool autoplay = false;     // games play the local player themselves
         bool record(Recording& recording);
     };
 

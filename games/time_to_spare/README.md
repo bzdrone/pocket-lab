@@ -133,6 +133,8 @@ the [multiplayer proposal](PLAN.md#multiplayer) for four-player racing.
   `RallyCar` and its per-tick `RallyInput`, `RallyCamera`, `RallyStage` with
   a `RallyDriver` per car slot, `RallyHud`, 4×4 handling matrix, and
   registration.
+- `rally_autopilot.cpp`: `RallyAutopilot`, which plays the local driver
+  with `--autoplay` by pressing the player's own actions.
 - `rally_net.cpp` (declared in `src/game/rally_net.h`): `RallyServer`,
   `RallyClient` and `RallyNetSession`, a networked eight-stage rally for up to four
   drivers in a room.

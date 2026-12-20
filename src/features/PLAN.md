@@ -73,9 +73,13 @@ window's recording plays back alone, under GDB, with no other window
 running. A debug-build watchdog stops in a frame that runs over two
 seconds.
 
-Not yet: windows placed side by side, driving the cars from a script so
-a party run plays a whole rally unattended, and the same party across
-the handheld and a PC.
+With `--autoplay` each window also plays itself, so a party plays a whole
+rally unattended. The rally's `RallyAutopilot` enters controls as a
+keyboard player would and steers with `PathFollower`; `rally_tests`
+checks that it wins all eight stages solo through input actions alone.
+
+Not yet: windows placed side by side, and the same party across the
+handheld and a PC.
 
 ## Feature selection
 

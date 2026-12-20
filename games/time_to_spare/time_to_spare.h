@@ -91,6 +91,7 @@ public:
     real_t get_par_time() const { return par_time_; }
     const char* get_stage_title() const { return get_stage_title(stage_); }
     static const char* get_stage_title(int stage);
+    static TerrainMaterial get_stage_material(int stage);  // the stage's main surface
 
     real_t get_length() const { return total_length_; }
     real_t get_road_half_width() const { return road_half_width_; }
@@ -454,7 +455,13 @@ public:
     RallyCar* get_local_car() const;
 
     int64_t get_bank() const { return local().bank; }  // deciseconds
+    // Service Park rows: the four tyres by TyreKind, the engine, then READY.
+    static constexpr int kReadyItem = 5;
+    static constexpr int kShopItems = kReadyItem + 1;
+    static int64_t get_item_price(int item);  // deciseconds
     int get_shop_selection() const { return shop_selection_; }
+    bool is_local_ready() const { return local().ready; }
+    bool is_networked() const { return net_role_ != NetRole::Solo; }
     bool owns_tyre(TyreKind kind) const { return local().owns_tyre(kind); }
     bool owns_engine_upgrade() const { return local().owns_engine_upgrade; }
     const Placement& get_placement() const { return placement_; }

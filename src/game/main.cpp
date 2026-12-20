@@ -17,6 +17,9 @@
 //       once signed in, host a room called NAME and open SCENE
 //       (time_to_spare by default) when N members (2 to 4) are in, or join
 //       that room and follow it into the game; see `scripts/pl party`
+//   pocket_lab ... --autoplay
+//       games that support it play the local player, pressing the same
+//       actions a player would (the rally drives, shops and readies)
 //   pocket_lab ... [--watchdog SECONDS]
 //       stop in the debugger, or warn, when one frame runs longer (2 s in
 //       debug builds, off in release; 0 turns it off)
@@ -199,6 +202,7 @@ int main(int argc, char** argv) {
     std::string service_url_override;
     std::string local_ip_override;
     RoomAutopilot::Plan room_plan;
+    bool autoplay = false;
 #ifdef NDEBUG
     double watchdog_seconds = 0;
 #else
@@ -306,6 +310,8 @@ int main(int argc, char** argv) {
                 return 2;
             }
             (hosting ? room_plan.host_room : room_plan.join_room) = name;
+        } else if (std::strcmp(argv[i], "--autoplay") == 0) {
+            autoplay = true;
         } else if (std::strcmp(argv[i], "--watchdog") == 0 && i + 1 < argc) {
             char* end = nullptr;
             watchdog_seconds = std::strtod(argv[++i], &end);
@@ -344,7 +350,7 @@ int main(int argc, char** argv) {
                          " [--wingman] [--agreed-step normal|fixed|jitter] [--predict | --replicate full|p1|distance|reduced]"
                          " [--send-hz N] [--budget BYTES] [--delay TICKS] [--rewind-all] [--repeat-inputs]"
                          " [--save-dir DIR] [--service-url URL] [--server-port PORT] [--wan-port PORT] [--local-ip IP]"
-                         " [--host-room NAME [--players N] | --join-room NAME] [--room-scene NAME]"
+                         " [--host-room NAME [--players N] | --join-room NAME] [--room-scene NAME] [--autoplay]"
                          " [--no-auto-record] [--record FILE | --replay FILE]"
                          " [--record-trace PREFIX | --validate-trace PREFIX] [--watchdog SECONDS]\n",
                          argv[0]);
@@ -411,6 +417,7 @@ int main(int argc, char** argv) {
     std::unique_ptr<OnlineStack> online;
     SceneTree tree;
     tree.service_url_override = service_url_override;
+    tree.autoplay = autoplay;
     if (!headless && !replay_experiment && !town_experiment) tree.saves = &recorded_saves;
     TownSession* experiment = nullptr;
     if (replicate) experiment = tree.get_root()->add_child<TownSession>(wingman, agreed, options);
@@ -471,7 +478,7 @@ int main(int argc, char** argv) {
         else local_ip = std::make_unique<SystemLocalIpProvider>();
         online = std::make_unique<OnlineStack>(recording_slot, transport.get(), std::move(local_ip),
                                                save_dir + "/online-credential",
-                                               OnlineStack::Settings{server_port, wan_port, service_url_override, room_plan});
+                                               OnlineStack::Settings{server_port, wan_port, service_url_override, room_plan, autoplay});
         online->account().load();
         online->add_nodes(tree, recorded_saves, screenshot.empty());
     }
