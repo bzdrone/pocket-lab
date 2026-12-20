@@ -11,7 +11,8 @@ bonuses call for shorter pars. A signed-in finish has reached the
 development service. A DNF there remains untested.
 
 For [multiplayer](#multiplayer), first verify the shared session with
-Town Sweep, then try one stage with four drivers.
+Town Sweep and let a stage hold [several cars](#several-cars-first), then
+try one stage with four drivers.
 
 ## First playable
 
@@ -75,6 +76,8 @@ until the next stage. Keep solo and practice unchanged for this slice.
 - **Countdown.** Once the starters have loaded, show `3 - 2 - 1 - GO!`
   before every stage. Let drivers hold throttle. All cars stay still and
   all clocks stay full through 1. Opening a menu leaves the race running.
+  Wait for loading only until a visible deadline. A starter still loading
+  then joins as a late arrival, so one slow device cannot hold up the grid.
 - **Race.** Keep the existing handling, ordered checkpoints and +2 s
   bonuses. Resolve contact between racing cars on the host. Playtest
   whether bumping and blocking are fun, especially through narrow turns.
@@ -85,7 +88,8 @@ until the next stage. Keep solo and practice unchanged for this slice.
 - **Service Park.** When every competing driver has finished, timed out
   or left, let each driver shop independently. Ready locks in purchases.
   Advance when all are ready or a visible deadline expires, keeping the
-  last confirmed setup. After stage eight go straight to results.
+  last confirmed setup (see [open questions](#open-questions)). After
+  stage eight go straight to results.
 
 ### Joining and running out of time
 
@@ -99,14 +103,16 @@ loading, use the latest host state.
 Use one **unranked** driving mode for mid-stage arrivals and timeouts.
 On timeout, leave the driver in control without resetting the car. Show
 `UNRANKED` and explain when scoring resumes. Try fading these cars and
-disabling contact with competitors to prevent blocking. Unranked drivers
+disabling contact with competitors to prevent blocking. Playtest whether
+unranked cars should still collide with each other. Unranked drivers
 earn no time or place for this stage and never hold up its end. The next
 GO restores eligibility and contact for everyone. Keep existing banks
 and gear. New arrivals start with the standard setup and zero bank.
 
 A disconnect removes that driver from the race and readiness checks.
 Keep their result by member ID so reconnecting cannot undo a timeout or
-duplicate a payout. End the rally if the host leaves.
+duplicate a payout. End the rally if the host leaves (see
+[open questions](#open-questions)).
 
 ### Standings
 
@@ -114,12 +120,23 @@ Rank the rally by Time Bank left after purchases. Equal banks share a
 place. A missed stage adds zero and leaves prior earnings intact. Only
 include drivers with a ranked start in the final standings. Keep these
 results separate from both the solo Top 10 and online submission.
+The solo board ranks stages cleared first, then bank; every multiplayer
+driver drives every stage, so the bank alone decides here.
 
-**Open question.** Should stage placement add bonus seconds to the bank?
-First playtest without bonuses. Then try a small, separately displayed
-award for finish order among ranked starters. Check whether it makes
-passing worth the risk and whether the leader can buy an unbeatable
-equipment advantage.
+### Several cars first
+
+Today a stage assumes one car. `RallyCar::_physics_process` reads
+`Input` directly, `RallyStage` owns the only clock and the retries, and
+the camera follows from inside `RallyCar`. Before any networking:
+
+- Read controls into a per-tick `RallyInput` value and step the car from
+  it, as Town Sweep does with `PlayerInput`.
+- Keep each driver's clock, bank, tyres and engine in per-driver state
+  that the stage holds by slot.
+- Move the camera out of the car so it can follow the local slot.
+
+Solo play must not change: existing solo recordings play back the same
+and the solo tests still pass.
 
 ### Rally simulation
 
@@ -146,11 +163,34 @@ from a past rally, stage or previous occupant of a slot.
 
 1. Verify the [shared session](../../src/features/PLAN.md#multiplayer-sessions)
    with Town Sweep before introducing rally simulation.
-2. Run one stage with four virtual clients under uneven latency. Verify
+2. Let a stage hold [several cars](#several-cars-first) and confirm solo
+   play is unchanged.
+3. Run one stage with four virtual clients under uneven latency. Verify
    no motion or clock loss through tick 779, launch on 780, consistent
    contact results and immediate unranked driving for a mid-stage join.
-3. Check that a timeout and late arrival can drive without affecting
+   Let one client miss the loading deadline and check that the grid
+   starts without it and it drives unranked.
+4. Check that a timeout and late arrival can drive without affecting
    scoring or delaying service. Both must start the next stage ranked.
    Exercise eight stages with purchases, a reconnect and a tie. Verify
    no solo scores are written. Playtest grid advantage, blocking and
    impact corrections on two and four devices.
+
+### Open questions
+
+- **Placement bonus.** Should stage placement add bonus seconds to the
+  bank? First playtest without bonuses. Then try a small, separately
+  displayed award for finish order among ranked starters. Check whether
+  it makes passing worth the risk and whether the leader can buy an
+  unbeatable equipment advantage.
+- **Service Park deadline.** If a driver buys gear but has not pressed
+  Ready when the deadline expires, do those purchases stand, or does the
+  car keep its setup from before the visit? Decide whether the bank is
+  charged at each purchase or at Ready.
+- **Host leaving.** When the host leaves, do drivers see the standings so
+  far, or only return to the room?
+- **Handheld host.** Can a handheld host a rally, or only drive in one?
+  Measure host frame time with four cars on the handheld before deciding.
+- **Replays.** Are multiplayer rallies recorded? A recording needs every
+  driver's inputs or the host's snapshots. If not, say that this slice
+  does not record them.

@@ -18,8 +18,7 @@ into `src/features/multiplayer.h` and `multiplayer.cpp` as
 second seat in the join path with a free slot selected by the host.
 
 - **Engine.** Keep rooms, membership and transport in `ServerSession`.
-  Today a host alone launches solo. Consider an explicit joinable rally
-  option so a host can start before the second driver arrives.
+  Today a host alone launches solo (see the open question below).
 - **Kit session.** Map member IDs to stable slots within each game's
   limit. Use a virtual connection pair for the host in slot zero and one
   game channel per peer. Handle welcome, tick estimates, join requests and
@@ -27,16 +26,24 @@ second seat in the join path with a free slot selected by the host.
   admission before simulating a joined scene. On refusal return to the room.
 - **Kit timing.** One `TickDriver` pumps the room, steps the host's server
   and advances the local client. Release it and the channels on exit.
-  Track ready slots and schedule a future start tick on request. Each
-  game supplies server and client steps, admission rules and snapshots.
+  Track ready slots and schedule a future start tick on request. Wait
+  for ready slots only until a deadline, then report which slots are
+  still loading; the game decides what happens to them. Each game
+  supplies server and client steps, admission rules and snapshots.
 - **Town Sweep.** Keep two seats, late entry into a free seat, town catch-up,
   tank commands, combat prediction and shared lives.
 - **Time to Spare.** Keep grid positions, collisions, driver eligibility,
   scoring and countdown cues in the [rally plan](../../games/time_to_spare/PLAN.md#multiplayer).
 
 Start by exercising Town Sweep through the extracted kit. Test entry,
-exit, duplicate joins, an occupied second seat and four independent
-channels before running the first networked rally stage.
+exit, duplicate joins and an occupied second seat. Town Sweep has only
+two seats, so cover four slots with a kit-level test before running the
+first networked rally stage: four independent channels, slot reuse after
+a disconnect, a full room refusing a fifth join, and the loading deadline.
+
+**Open question.** Should a host be able to start a joinable session
+alone, before anyone else arrives? A rally host could then begin and let
+drivers join as late arrivals instead of waiting in the room.
 
 ## Feature selection
 
