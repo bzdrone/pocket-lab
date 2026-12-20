@@ -317,27 +317,23 @@ def write_credential(path: Path, cred: Credential) -> None:
         raise
 
 
+def _work_bits(prefix: bytes, nonce: int) -> int:
+    """Leading zero bits of SHA-256(prefix || big-endian uint64 nonce)."""
+    digest = hashlib.sha256(prefix + struct.pack(">Q", nonce)).digest()
+    zeros = 0
+    for byte in digest:
+        if byte:
+            return zeros + 8 - byte.bit_length()
+        zeros += 8
+    return zeros
+
+
 def has_enough_work(challenge: str, nonce: int, difficulty: int) -> bool:
     if difficulty <= 0:
         return True
     if difficulty > 256:
         return False
-    digest = hashlib.sha256(
-        challenge.encode("utf-8") + struct.pack(">Q", nonce)
-    ).digest()
-    zeros = 0
-    for byte in digest:
-        if byte == 0:
-            zeros += 8
-            if zeros >= difficulty:
-                return True
-            continue
-        for bit in range(7, -1, -1):
-            if byte & (1 << bit):
-                break
-            zeros += 1
-        break
-    return zeros >= difficulty
+    return _work_bits(challenge.encode("utf-8"), nonce) >= difficulty
 
 
 def solve_challenge(challenge: str, difficulty: int) -> int:
@@ -345,25 +341,9 @@ def solve_challenge(challenge: str, difficulty: int) -> int:
         raise ServiceError("the challenge difficulty was not understood")
     prefix = challenge.encode("utf-8")
     nonce = 0
-    while True:
-        digest = hashlib.sha256(prefix + struct.pack(">Q", nonce)).digest()
-        if difficulty == 0:
-            return nonce
-        zeros = 0
-        for byte in digest:
-            if byte == 0:
-                zeros += 8
-                if zeros >= difficulty:
-                    return nonce
-                continue
-            for bit in range(7, -1, -1):
-                if byte & (1 << bit):
-                    break
-                zeros += 1
-            break
-        if zeros >= difficulty:
-            return nonce
+    while _work_bits(prefix, nonce) < difficulty:
         nonce += 1
+    return nonce
 
 
 class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
@@ -672,7 +652,12 @@ def cmd_copy(args: argparse.Namespace, env: Mapping[str, str]) -> int:
 
     if dest.exists() and not args.replace:
         old = read_credential(dest)
-        if old is not None and old.player_id != cred.player_id:
+        if old is None:
+            raise LoginError(
+                f"{dest} already exists and is not a valid Pocket Lab sign-in.\n"
+                "Rerun with --replace to overwrite it."
+            )
+        if old.player_id != cred.player_id:
             raise LoginError(
                 f"the handheld is already signed in as {old.display_name} ({old.player_id}).\n"
                 "Replacing it loses that guest unless another device still has it; "
@@ -742,8 +727,13 @@ def _inspect_logins(
     staged_cred: Optional[Credential] = None
     hh_cred: Optional[Credential] = None
 
+    # --save-dir stands in for PL_SAVE_DIR, so the staged handheld slot
+    # (<save_dir>/handheld) moves with the PC slot.
+    if args.save_dir:
+        env = {**env, "PL_SAVE_DIR": args.save_dir}
+
     if args.target in ("all", "pc"):
-        pc_dir = Path(args.save_dir) if args.save_dir else default_pc_save_dir(env)
+        pc_dir = default_pc_save_dir(env)
         pc_cred, err = _report_slot("PC", pc_dir / CREDENTIAL_FILENAME, check)
         had_error = had_error or err
 
@@ -869,7 +859,11 @@ def build_parser() -> argparse.ArgumentParser:
         choices=("all", "pc", "handheld"),
         help="Which device to inspect (default: all).",
     )
-    p_show.add_argument("--save-dir", help="Override PC save directory.")
+    p_show.add_argument(
+        "--save-dir",
+        help="Override this computer's save directory, as PL_SAVE_DIR does "
+        "(the staged handheld sign-in is read from DIR/handheld).",
+    )
     p_show.add_argument("--ports", help="Handheld ports directory.")
 
     p_check = sub.add_parser(
@@ -883,7 +877,11 @@ def build_parser() -> argparse.ArgumentParser:
         choices=("all", "pc", "handheld"),
         help="Which device to verify (default: all).",
     )
-    p_check.add_argument("--save-dir", help="Override PC save directory.")
+    p_check.add_argument(
+        "--save-dir",
+        help="Override this computer's save directory, as PL_SAVE_DIR does "
+        "(the staged handheld sign-in is read from DIR/handheld).",
+    )
     p_check.add_argument("--ports", help="Handheld ports directory.")
 
     return parser

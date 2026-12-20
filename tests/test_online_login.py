@@ -430,6 +430,46 @@ class OnlineLoginTests(unittest.TestCase):
         assert hh_now is not None
         self.assertEqual(hh_now.display_name, "Pilot A2")
 
+    def test_copy_refuses_damaged_handheld_file_without_replace(self) -> None:
+        pc_cred = online_login.Credential(self.url, "p_1", "Pilot A", SECRET_REFRESH_1)
+        online_login.write_credential(self.pc_save / "online-credential", pc_cred)
+        dest = self.hh_save / "online-credential"
+        self.hh_save.mkdir(parents=True, exist_ok=True)
+        damaged = b"pocket-lab-credential 1\nplayer_id = \n"
+        dest.write_bytes(damaged)
+
+        code, _, err = _run_cli(["copy"], self.env)
+        self.assertNotEqual(code, 0)
+        self.assertIn("not a valid Pocket Lab sign-in", err)
+        self.assertIn("--replace", err)
+        self.assertEqual(dest.read_bytes(), damaged)
+
+        code, out, err = _run_cli(["copy", "--replace"], self.env)
+        self.assertEqual(code, 0, err)
+        self.assertIn("Pilot A (p_1)", out)
+        self.assertEqual(online_login.read_credential(dest), pc_cred)
+
+    def test_show_save_dir_moves_staged_slot(self) -> None:
+        other_save = self.base / "other-save"
+        pc_cred = online_login.Credential(self.url, "p_1", "Other PC", SECRET_REFRESH_1)
+        staged_cred = online_login.Credential(
+            self.url, "p_2", "Other Staged", SECRET_REFRESH_2
+        )
+        online_login.write_credential(other_save / "online-credential", pc_cred)
+        online_login.write_credential(
+            other_save / "handheld" / "online-credential", staged_cred
+        )
+
+        code, out, err = _run_cli(
+            ["show", "all", "--save-dir", str(other_save)], self.env
+        )
+        self.assertEqual(code, 0, err)
+        self.assertIn("PC: Other PC (p_1)", out)
+        self.assertIn("Handheld (staged): Other Staged (p_2)", out)
+        self.assertIn(str(other_save / "handheld"), out)
+        self.assertNotIn(str(self.pc_save), out)
+        self.assertEqual(self.state.requests, [])
+
     def test_show_and_check(self) -> None:
         self.state.seed_player("p_1", "Renamed Pilot", SECRET_REFRESH_1)
         self.state.seed_player("p_2", "Staged Pilot Fresh", SECRET_REFRESH_2)

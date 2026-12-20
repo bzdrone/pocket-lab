@@ -158,8 +158,8 @@ way: sign in on a computer, then copy the credentials.
    directory. Then run `scripts/pl copy login` (or `scripts/pl copy login pc`).
    It copies `online-credential` to the handheld's `pocketlab/save/` folder
    and verifies the copy (keeping the computer's saved sign-in intact). It
-   refuses to replace a sign-in for a different player on the handheld unless
-   given `--replace`, and notes when PC and handheld share the same
+   refuses to replace a sign-in for a different player on the handheld, or a
+   file there it cannot read as a sign-in, unless given `--replace`, and notes when PC and handheld share the same
    `player_id`. It is separate from `pl copy`, so a build package never
    contains a credential.
 3. Run `scripts/pl show login` to inspect PC, staged handheld and device
