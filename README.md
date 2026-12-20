@@ -540,7 +540,7 @@ SDL chooses X11 on the Chromebook by default. To try Wayland:
 | `src/platform/sdl2/` | The SDL2 platform for the Knulli handheld: window, keys and gamepad, drawing |
 | `src/engine/online/` | The online account, the game services client, the credential file, JSON and SHA-256 |
 | `src/platform/curl/` | HTTPS through static libcurl (Schannel on Windows, mbedTLS on handheld/Linux) |
-| `src/features/` | Vehicle combat, teams, weapons, healing, damage attribution, and graph navigation |
+| `src/features/` | Vehicle combat, teams, weapons, healing, damage attribution, graph navigation, and shared multiplayer sessions |
 | `src/game/` | Lab entry point, menu picker, common game nodes, and side and input scene code |
 | `games/town_sweep/` | Town Sweep's streets, wave rules, powerups, scenes, and runtime configuration files |
 | `games/time_to_spare/` | Time to Spare rally stages, Time Bank, Service Park, and results |

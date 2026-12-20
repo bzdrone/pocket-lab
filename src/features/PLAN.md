@@ -12,34 +12,42 @@ drivers and a simultaneous start. [Town Sweep](../../games/town_sweep/PLAN.md)
 needs two seats and mid-tour catch-up. Share the connection and timing
 code while keeping the simulation in each game.
 
-Move the common parts of [`TownNetSession`](../../games/town_sweep/town_net.cpp)
-into `src/features/multiplayer.h` and `multiplayer.cpp` as
-`pocket_multiplayer`, depending only on `pocket_engine`. Replace the fixed
-second seat in the join path with a free slot selected by the host.
+The shared session is in place in
+[`features/multiplayer.h`](multiplayer.h) (`pocket_multiplayer`, depending
+only on `pocket_engine`), and Town Sweep's
+[`TownNetSession`](../../games/town_sweep/town_net.cpp) runs on it.
 
-- **Engine.** Keep rooms, membership and transport in `ServerSession`.
+- **Engine.** Rooms, membership and transport stay in `ServerSession`.
   Today a host alone launches solo (see the open question below).
-- **Kit session.** Map member IDs to stable slots within each game's
-  limit. Use a virtual connection pair for the host in slot zero and one
-  game channel per peer. Handle welcome, tick estimates, join requests and
-  disconnects. A duplicate or full join must never evict a player. Wait for
-  admission before simulating a joined scene. On refusal return to the room.
-- **Kit timing.** One `TickDriver` pumps the room, steps the host's server
-  and advances the local client. Release it and the channels on exit.
-  Track ready slots and schedule a future start tick on request. Wait
-  for ready slots only until a deadline, then report which slots are
-  still loading; the game decides what happens to them. Each game
-  supplies server and client steps, admission rules and snapshots.
-- **Town Sweep.** Keep two seats, late entry into a free seat, town catch-up,
-  tank commands, combat prediction and shared lives.
-- **Time to Spare.** Keep grid positions, collisions, driver eligibility,
+- **Kit session.** `SlotTable` maps member IDs to stable slots within each
+  game's limit: a returning member gets its old slot back while it is
+  free, and a duplicate or full join never evicts anyone. `MatchHost`
+  admits members, refuses them when full, and frees the slots of closed
+  channels. `MultiplayerSession` gives the host slot zero over a virtual
+  connection pair and one game channel per peer, and sends a refused
+  client back to the Room screen. Session messages (welcome and refusal)
+  share each game channel; games number their own messages below
+  `kSessionMessageBase`.
+- **Kit timing.** The session is the `TickDriver`: it pumps the room,
+  steps the host's server and advances the local client, and releases
+  them and the channels on exit. `ServerTickEstimate` gives clients the
+  server tick between snapshots. `ReadyGate` waits for ready slots only
+  until a deadline, then reports which are still loading; the game
+  decides what happens to them. Each game supplies its `MatchServer` and
+  `MatchClient` (server and client steps, admission and snapshots).
+- **Town Sweep.** Keeps two seats, late entry into a free seat, town
+  catch-up, tank commands, combat prediction and shared lives. A third
+  room member is refused and returns to the room.
+- **Time to Spare.** Keeps grid positions, collisions, driver eligibility,
   scoring and countdown cues in the [rally plan](../../games/time_to_spare/PLAN.md#multiplayer).
 
-Start by exercising Town Sweep through the extracted kit. Test entry,
-exit, duplicate joins and an occupied second seat. Town Sweep has only
-two seats, so cover four slots with a kit-level test before running the
-first networked rally stage: four independent channels, slot reuse after
-a disconnect, a full room refusing a fifth join, and the loading deadline.
+`multiplayer_tests` covers four independent channels, a refused fifth
+join, duplicate joins, slot reuse after a disconnect and the loading
+deadline. `town_sweep_net` covers entry, exit and a third member refused
+without evicting the second seat.
+
+Next: a reliable future start-tick message for the rally countdown,
+added with the first networked rally stage.
 
 **Open question.** Should a host be able to start a joinable session
 alone, before anyone else arrives? A rally host could then begin and let

@@ -10,9 +10,9 @@ three retries are fair after a poor tyre choice and whether checkpoint
 bonuses call for shorter pars. A signed-in finish has reached the
 development service. A DNF there remains untested.
 
-For [multiplayer](#multiplayer), first verify the shared session with
-Town Sweep and let a stage hold [several cars](#several-cars-first), then
-try one stage with four drivers.
+For [multiplayer](#multiplayer), the shared session is verified with
+Town Sweep. Next, let a stage hold [several cars](#several-cars-first),
+then try one stage with four drivers.
 
 ## First playable
 

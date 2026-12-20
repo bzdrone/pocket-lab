@@ -2111,14 +2111,18 @@ void run_town_net_tests(const char* resources) {
         std::filesystem::create_directories(dir, ec);
         const std::string host_cred = (dir / "host-cred").string();
         const std::string c2_cred = (dir / "c2-cred").string();
+        const std::string c3_cred = (dir / "c3-cred").string();
         CHECK(write_credential(host_cred, Credential{"https://service.test", "p_host", "Host", "p_host.r.s.t"}));
         CHECK(write_credential(c2_cred, Credential{"https://service.test", "p_c2", "ClientTwo", "p_c2.r.s.t"}));
+        CHECK(write_credential(c3_cred, Credential{"https://service.test", "p_c3", "ClientThree", "p_c3.r.s.t"}));
 
-        StubRoomHttp host_http, c2_http;
+        StubRoomHttp host_http, c2_http, c3_http;
         OnlineAccount host_acc(&host_http, host_cred);
         OnlineAccount c2_acc(&c2_http, c2_cred);
+        OnlineAccount c3_acc(&c3_http, c3_cred);
         host_acc.load();
         c2_acc.load();
+        c3_acc.load();
         FixedLocalIpProvider ip("192.168.1.10");
         TestConnFactory factory;
 
@@ -2138,9 +2142,20 @@ void run_town_net_tests(const char* resources) {
         c2_tree.server_session = c2_session;
         TownNetSession* c2_net = c2_tree.get_root()->add_child<TownNetSession>();
 
+        // A third room member: Town Sweep has two seats, so the host must
+        // refuse it rather than evict the second player.
+        SceneTree c3_tree;
+        c3_tree.registry = &net_reg;
+        c3_tree.res_root = resources;
+        c3_tree.online = &c3_acc;
+        ServerSession* c3_session = c3_tree.get_root()->add_child<ServerSession>(c3_acc, &ip, &factory);
+        c3_tree.server_session = c3_session;
+        TownNetSession* c3_net = c3_tree.get_root()->add_child<TownNetSession>();
+
         SceneError err;
         CHECK(host_tree.change_scene_now("res://scenes/menu.scene", &err));
         CHECK(c2_tree.change_scene_now("res://scenes/room.scene", &err));
+        CHECK(c3_tree.change_scene_now("res://scenes/room.scene", &err));
 
         host_session->start_hosting(4);
         host_tree.advance(host_tree.get_physics_delta());
@@ -2158,12 +2173,48 @@ void run_town_net_tests(const char* resources) {
         }
         CHECK(host_session->get_members().size() == 2 && c2_session->get_members().size() == 2);
 
-        // Host enters Town Sweep -> Client 2 pulled in -> both activate TownNetSession.
+        c3_session->refresh_servers();
+        c3_tree.advance(c3_tree.get_physics_delta());
+        c3_acc.wait();
+        c3_tree.advance(c3_tree.get_physics_delta());
+        CHECK(c3_session->join_server(0));
+        for (int i = 0; i < 4; ++i) {
+            host_tree.advance(host_tree.get_physics_delta());
+            c2_tree.advance(c2_tree.get_physics_delta());
+            c3_tree.advance(c3_tree.get_physics_delta());
+        }
+        CHECK(host_session->get_members().size() == 3 && c3_session->get_members().size() == 3);
+
+        // Host enters Town Sweep -> Clients 2 and 3 pulled in -> all activate
+        // TownNetSession; the host seats Client 2 and refuses Client 3.
         CHECK(host_tree.change_scene_now("res://scenes/townsweep.scene", &err));
         host_tree.advance(host_tree.get_physics_delta());
         c2_tree.advance(c2_tree.get_physics_delta());
+        c3_tree.advance(c3_tree.get_physics_delta());
         CHECK(c2_tree.get_current_scene_path() == "res://scenes/townsweep.scene");
         CHECK(host_net->is_active() && c2_net->is_active());
+        CHECK(host_net->host() && host_net->host()->slots().get_member(1) == "p_c2");
+        for (int i = 0; i < 4; ++i) {
+            host_tree.advance(host_tree.get_physics_delta());
+            c2_tree.advance(c2_tree.get_physics_delta());
+            c3_tree.advance(c3_tree.get_physics_delta());
+        }
+        CHECK(c3_tree.get_current_scene_path() == "res://scenes/room.scene");
+        CHECK(!c3_net->is_active() && c3_tree.tick_driver == nullptr);
+        CHECK(c3_session->is_in_room());
+        CHECK(c2_net->client() && c2_net->client()->is_welcomed() && c2_net->client()->get_local_slot() == 1);
+        CHECK(host_net->host()->slots().get_member(1) == "p_c2");
+
+        // Client 3 asks to join the running match: still refused, nobody evicted.
+        CHECK(c3_session->request_join_match());
+        for (int i = 0; i < 6; ++i) {
+            host_tree.advance(host_tree.get_physics_delta());
+            c2_tree.advance(c2_tree.get_physics_delta());
+            c3_tree.advance(c3_tree.get_physics_delta());
+        }
+        CHECK(c3_tree.get_current_scene_path() == "res://scenes/room.scene");
+        CHECK(host_net->host()->slots().get_member(1) == "p_c2");
+        CHECK(host_net->server() && host_net->server()->is_client_connected(1));
 
         ControlledVehicle* h_p1 = find_slot_tank(host_tree, 0);
         ControlledVehicle* c2_p2 = find_slot_tank(c2_tree, 1);
@@ -2193,8 +2244,10 @@ void run_town_net_tests(const char* resources) {
 
         host_session->shutdown();
         c2_session->shutdown();
+        c3_session->shutdown();
         host_acc.wait();
         c2_acc.wait();
+        c3_acc.wait();
         std::filesystem::remove_all(dir, ec);
     }
 

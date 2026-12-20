@@ -9,6 +9,7 @@
 #include "engine/node.h"
 #include "engine/scene_tree.h"
 #include "engine/state_buffer.h"
+#include "features/multiplayer.h"
 #include "features/vehicle_combat.h"
 #include "game/town_replication.h"
 
@@ -17,14 +18,15 @@ namespace pocket {
 // Embedded dedicated Town Sweep server driving an authoritative world from
 // connected clients' PlayerInput frames and emitting snapshots + events over
 // per-slot Connections.
-class TownServer {
+class TownServer : public MatchServer {
 public:
     explicit TownServer(ReplicationOptions options = {});
-    ~TownServer();
+    ~TownServer() override;
 
     bool start(const SceneTree& host_tree, int player_slots = 2);
-    bool add_client(int slot, std::unique_ptr<Connection> conn);
-    void step_tick();
+    bool add_client(int slot, std::unique_ptr<Connection> conn) override;
+    bool is_client_connected(int slot) const override;
+    void step_tick() override;
 
     uint64_t get_tick() const { return tick_; }
     SceneTree& world() { return *world_; }
@@ -90,18 +92,19 @@ private:
 
 // Unified predicting/rollback Town Sweep client driven over one Connection,
 // identical for both the host's local slot and remote room members.
-class TownClient {
+class TownClient : public MatchClient {
 public:
     TownClient(std::unique_ptr<Connection> conn, ReplicationOptions options = {});
-    ~TownClient();
+    ~TownClient() override;
 
     bool is_connected() const;
     bool is_welcomed() const { return welcomed_; }
+    bool is_refused() const override { return refused_; }
     int get_local_slot() const { return local_slot_; }
-    uint64_t get_last_server_tick() const { return last_server_tick_; }
+    uint64_t get_last_server_tick() const { return server_tick_.get_last(); }
     const ReplicationStats& stats() const { return stats_; }
 
-    void advance_tick(SceneTree& client_tree);
+    void advance_tick(SceneTree& client_tree) override;
 
 private:
     struct Replica {
@@ -137,39 +140,33 @@ private:
     std::vector<Replica> replicas_;
     std::deque<TimedInput> input_history_;
     bool welcomed_ = false;
+    bool refused_ = false;
     bool reset_pending_ = false;
     int local_slot_ = 0;
     int player_slots_ = 2;
-    uint64_t last_server_tick_ = 0;
-    uint64_t estimated_server_tick_ = 0;
-    uint64_t ticks_since_snapshot_ = 0;
+    ServerTickEstimate server_tick_;
     uint64_t next_input_tick_ = 0;
     uint64_t next_unacked_input_tick_ = 0;
     uint64_t local_acked_tick_ = 0;
     uint64_t local_predicted_through_ = 0;
 };
 
-// Coordinates networked Town Sweep matches on top of ServerSession without
+// Networked Town Sweep matches through the shared MultiplayerSession, without
 // modifying solo Town Sweep or the in-process TownSession experiment.
-class TownNetSession : public Node, public TickDriver {
+class TownNetSession : public MultiplayerSession {
 public:
-    TownNetSession() : Node("TownNetSession") {
-        process_mode = ProcessMode::Always;
-        add_to_group("town_net_session");
-    }
+    TownNetSession();
 
-    void enter_match(SceneTree& tree);
-    void leave_match(SceneTree& tree);
+    TownServer* server() const;
+    TownClient* client() const;
 
-    bool is_active() const { return client_ != nullptr; }
-    TownServer* server() const { return server_.get(); }
-    TownClient* client() const { return client_.get(); }
-
-    void advance_input_tick(SceneTree& tree) final;
+protected:
+    std::unique_ptr<MatchServer> create_server(const SceneTree& host_tree, int slot_count) override;
+    std::unique_ptr<MatchClient> create_client(std::unique_ptr<Connection> conn) override;
+    void on_match_entered(SceneTree& tree) override;
+    void on_match_left(SceneTree& tree) override;
 
 private:
-    std::unique_ptr<TownServer> server_;
-    std::unique_ptr<TownClient> client_;
     Node* cosmetic_node_ = nullptr;
     Node* slot_hud_node_ = nullptr;
 };

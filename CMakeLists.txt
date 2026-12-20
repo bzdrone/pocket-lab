@@ -81,6 +81,9 @@ target_link_libraries(pocket_navigation PUBLIC pocket_engine)
 add_library(pocket_vehicle_combat STATIC src/features/vehicle_combat.cpp)
 target_link_libraries(pocket_vehicle_combat PUBLIC pocket_navigation PRIVATE pocket_game_common)
 
+add_library(pocket_multiplayer STATIC src/features/multiplayer.cpp)
+target_link_libraries(pocket_multiplayer PUBLIC pocket_engine)
+
 add_library(pocket_platform_net STATIC
     src/platform/net/local_ip_system.cpp
     src/platform/net/tcp_connection.cpp)
@@ -104,7 +107,7 @@ add_executable(pocket_lab
     games/wheels_up/escape.cpp
     games/wheels_up/pursuit.cpp)
 target_include_directories(pocket_lab PRIVATE ${CMAKE_SOURCE_DIR})
-target_link_libraries(pocket_lab PRIVATE pocket_game_common pocket_navigation pocket_vehicle_combat pocket_leaderboard pocket_platform_net)
+target_link_libraries(pocket_lab PRIVATE pocket_game_common pocket_navigation pocket_vehicle_combat pocket_leaderboard pocket_multiplayer pocket_platform_net)
 
 # Scenes and assets go next to the executable, as they will in a packaged
 # build; "res://" paths refer to that folder.
@@ -325,13 +328,17 @@ add_executable(combat_tests
     games/town_sweep/town_sweep.cpp
     games/town_sweep/town_replication.cpp
     games/town_sweep/town_net.cpp)
-target_link_libraries(combat_tests PRIVATE pocket_game_common pocket_vehicle_combat)
+target_link_libraries(combat_tests PRIVATE pocket_game_common pocket_vehicle_combat pocket_multiplayer)
 add_dependencies(combat_tests pocket_scenes)
 add_test(NAME combat_tests COMMAND combat_tests)
 add_test(NAME town_sweep_tour COMMAND combat_tests --town-tour "${CMAKE_CURRENT_BINARY_DIR}")
 add_test(NAME town_sweep_replication COMMAND combat_tests --town-replication "${CMAKE_CURRENT_BINARY_DIR}")
 add_test(NAME town_sweep_coop COMMAND combat_tests --town-coop "${CMAKE_CURRENT_BINARY_DIR}")
 add_test(NAME town_sweep_net COMMAND combat_tests --town-net "${CMAKE_CURRENT_BINARY_DIR}")
+add_executable(multiplayer_tests tests/multiplayer_tests.cpp)
+target_include_directories(multiplayer_tests PRIVATE ${CMAKE_SOURCE_DIR})
+target_link_libraries(multiplayer_tests PRIVATE pocket_multiplayer)
+add_test(NAME multiplayer_tests COMMAND multiplayer_tests)
 add_executable(rally_tests
     tests/rally_tests.cpp
     games/time_to_spare/time_to_spare.cpp)

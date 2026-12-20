@@ -5,8 +5,6 @@
 #include <cstdio>
 #include <utility>
 
-#include "engine/net/virtual_connection.h"
-#include "engine/online/server_session.h"
 #include "engine/scene_file.h"
 #include "game/common.h"
 
@@ -18,7 +16,8 @@ double micros(Clock::time_point start) {
     return std::chrono::duration<double, std::micro>(Clock::now() - start).count();
 }
 
-enum class TownMsg : uint8_t { Welcome = 1, Input = 2, Snapshot = 3, TownCleared = 4, JoinCatchup = 5 };
+// The session welcome comes from the shared kit (features/multiplayer.h).
+enum class TownMsg : uint8_t { Input = 2, Snapshot = 3, TownCleared = 4, JoinCatchup = 5 };
 enum class Change : uint8_t { Create = 0, Update = 1, Destroy = 2 };
 enum class Unit : uint8_t { Local = 0, Teammate = 1, Spawn = 2 };
 
@@ -89,20 +88,27 @@ ControlledVehicle* create_replica(SceneTree& client, StateBuffer& in) {
     return as_controlled_vehicle(arena->add_child(std::move(unit))->get_node("Body"));
 }
 
+// Shows which seat this device drives, once the host has admitted it.
 class NetSlotStatus final : public HudStatus {
 public:
-    NetSlotStatus(int slot, bool host)
-        : HudStatus("NetSlotStatus"),
-          text_(slot == 0 ? (host ? "YOU: P1 (HOST)" : "YOU: P1")
-                          : (host ? "YOU: P2 (HOST)" : "YOU: P2")),
-          summary_(slot == 0 ? "p1" : "p2") {}
+    explicit NetSlotStatus(const TownNetSession& session)
+        : HudStatus("NetSlotStatus"), session_(session) {}
 
-    std::string hud_text() const override { return text_; }
-    std::string summary_text() const override { return summary_; }
+    std::string hud_text() const override {
+        const TownClient* client = session_.client();
+        if (!client || !client->is_welcomed()) return "YOU: JOINING";
+        std::string text = client->get_local_slot() == 0 ? "YOU: P1" : "YOU: P2";
+        if (session_.is_hosting()) text += " (HOST)";
+        return text;
+    }
+    std::string summary_text() const override {
+        const TownClient* client = session_.client();
+        if (!client || !client->is_welcomed()) return "joining";
+        return client->get_local_slot() == 0 ? "p1" : "p2";
+    }
 
 private:
-    std::string text_;
-    std::string summary_;
+    const TownNetSession& session_;
 };
 
 }  // namespace
@@ -146,6 +152,13 @@ bool TownServer::add_client(int slot, std::unique_ptr<Connection> conn) {
     send_welcome(clients_.back());
     send_join_catchup(clients_.back());
     return true;
+}
+
+bool TownServer::is_client_connected(int slot) const {
+    for (const auto& c : clients_) {
+        if (c.slot == slot) return c.conn && c.conn->get_state() != Connection::State::Closed;
+    }
+    return false;
 }
 
 size_t TownServer::connected_client_count() const {
@@ -198,13 +211,8 @@ void TownServer::reset_for_town_change() {
 
 void TownServer::send_welcome(ClientSlot& client) const {
     if (!client.conn || !world_) return;
-    StateBuffer out;
-    out.put(TownMsg::Welcome);
-    out.put(static_cast<uint8_t>(client.slot));
-    out.put(static_cast<uint16_t>(world_->get_physics_ticks_per_second()));
-    out.put(tick_);
-    out.put(static_cast<uint8_t>(player_slots_));
-    client.conn->send(out.as_string_view(), Delivery::Reliable);
+    send_session_welcome(*client.conn, {client.slot, player_slots_,
+                                        world_->get_physics_ticks_per_second(), tick_});
 }
 
 void TownServer::send_join_catchup(ClientSlot& client) const {
@@ -524,7 +532,7 @@ bool TownClient::handle_snapshot(SceneTree& client_tree, StateBuffer& in) {
     in.get(initial_sync);
     in.get(has_status);
     if (!in.ok()) return false;
-    if (!reset_pending_ && server_tick < last_server_tick_) return true;
+    if (!reset_pending_ && server_tick < server_tick_.get_last()) return true;
     reset_pending_ = false;
 
     const auto start = Clock::now();
@@ -593,9 +601,7 @@ bool TownClient::handle_snapshot(SceneTree& client_tree, StateBuffer& in) {
         layer->forget_shots_before(server_tick);
     }
 
-    last_server_tick_ = server_tick;
-    ticks_since_snapshot_ = 0;
-    estimated_server_tick_ = server_tick;
+    server_tick_.on_server_tick(server_tick);
     next_unacked_input_tick_ = next_unacked;
     for (const auto& r : replicas_) {
         if (is_local_vehicle(*r.body) && r.updated) {
@@ -615,33 +621,24 @@ void TownClient::poll_network(SceneTree& client_tree) {
     std::vector<std::string> incoming;
     conn_->poll(&incoming);
     for (const std::string& raw : incoming) {
-        StateBuffer in;
-        in.assign_bytes(raw);
-        TownMsg type{};
-        in.get(type);
-        if (!in.ok()) continue;
-
-        if (type == TownMsg::Welcome) {
-            uint8_t slot = 0;
-            uint16_t tick_rate = 60;
-            uint64_t srv_tick = 0;
-            uint8_t p_slots = 2;
-            in.get(slot);
-            in.get(tick_rate);
-            in.get(srv_tick);
-            in.get(p_slots);
-            if (!in.ok()) continue;
+        if (is_session_message(raw)) {
+            SessionWelcome welcome;
+            const SessionMessage kind = read_session_message(raw, &welcome);
+            if (kind == SessionMessage::Refused) {
+                refused_ = true;
+                continue;
+            }
+            if (kind != SessionMessage::Welcome) continue;
 
             const bool re_welcome = welcomed_;
             welcomed_ = true;
+            refused_ = false;
             reset_pending_ = true;
-            local_slot_ = static_cast<int>(slot);
-            player_slots_ = static_cast<int>(p_slots);
+            local_slot_ = welcome.slot;
+            player_slots_ = welcome.slot_count;
             replicas_.clear();
             input_history_.clear();
-            last_server_tick_ = srv_tick;
-            estimated_server_tick_ = srv_tick;
-            ticks_since_snapshot_ = 0;
+            server_tick_.reset(welcome.server_tick);
             next_input_tick_ = 0;
             next_unacked_input_tick_ = 0;
             local_acked_tick_ = 0;
@@ -652,7 +649,16 @@ void TownClient::poll_network(SceneTree& client_tree) {
             }
             clear_town_results(client_tree);
             if (re_welcome) enter_replica_town(client_tree, 0);
-        } else if (type == TownMsg::JoinCatchup && welcomed_) {
+            continue;
+        }
+
+        StateBuffer in;
+        in.assign_bytes(raw);
+        TownMsg type{};
+        in.get(type);
+        if (!in.ok()) continue;
+
+        if (type == TownMsg::JoinCatchup && welcomed_) {
             uint16_t count = 0;
             in.get(count);
             for (uint16_t i = 0; i < count && in.ok(); ++i) {
@@ -679,7 +685,9 @@ void TownClient::predict(SceneTree& client_tree) {
 
     bool refresh = corrections;
     bool local_reset = false;
-    uint64_t remote_first = estimated_server_tick_;
+    const uint64_t estimated_server_tick = server_tick_.get_estimate();
+    const uint64_t last_server_tick = server_tick_.get_last();
+    uint64_t remote_first = estimated_server_tick;
     for (auto& r : replicas_) {
         const bool is_local = is_local_vehicle(*r.body);
         const bool distant =
@@ -732,12 +740,12 @@ void TownClient::predict(SceneTree& client_tree) {
     const int64_t unacked_offset =
         static_cast<int64_t>(next_input_tick_) - 1 - static_cast<int64_t>(local_acked_tick_);
     client_tree.present_tick =
-        last_server_tick_ + static_cast<uint64_t>(std::max<int64_t>(0, unacked_offset));
+        last_server_tick + static_cast<uint64_t>(std::max<int64_t>(0, unacked_offset));
 
     // Step remote replicas (enemies and teammates) across the estimated server horizon.
     std::vector<Node*> group;
     for (unsigned rate : {2u, 1u}) {
-        for (uint64_t end = remote_first + 1; end <= estimated_server_tick_; ++end) {
+        for (uint64_t end = remote_first + 1; end <= estimated_server_tick; ++end) {
             group.clear();
             for (auto& r : replicas_) {
                 if (is_local_vehicle(*r.body)) continue;
@@ -749,7 +757,7 @@ void TownClient::predict(SceneTree& client_tree) {
             stats_.steps += group.size();
             if (rate == 2) stats_.half_steps += group.size();
             client_tree.tick_role =
-                end == estimated_server_tick_ ? TickRole::Present : TickRole::Repredicted;
+                end == estimated_server_tick ? TickRole::Present : TickRole::Repredicted;
             client_tree.step_prediction_group(group, end - 1, dt * rate);
         }
     }
@@ -772,8 +780,8 @@ void TownClient::predict(SceneTree& client_tree) {
             client_tree.tick_role = is_present ? TickRole::Present : TickRole::Repredicted;
             const uint64_t step_tick =
                 ti.client_tick >= local_acked_tick_
-                    ? last_server_tick_ + (ti.client_tick - local_acked_tick_)
-                    : last_server_tick_;
+                    ? last_server_tick + (ti.client_tick - local_acked_tick_)
+                    : last_server_tick;
             client_tree.step_prediction_group(local_group, step_tick, dt);
             ++stats_.steps;
             ++local_replica->through;
@@ -811,8 +819,7 @@ void TownClient::advance_tick(SceneTree& client_tree) {
     input_history_.push_back({next_input_tick_, local_input});
     ++next_input_tick_;
 
-    ticks_since_snapshot_ = std::min<uint64_t>(ticks_since_snapshot_ + 1, 12);
-    estimated_server_tick_ = last_server_tick_ + ticks_since_snapshot_;
+    server_tick_.advance();
 
     if (auto* match = find_match(&client_tree)) {
         match->step_client(client_tree.get_physics_delta());
@@ -827,53 +834,32 @@ void TownClient::advance_tick(SceneTree& client_tree) {
 
 // --- TownNetSession --------------------------------------------------------
 
-void TownNetSession::enter_match(SceneTree& tree) {
-    leave_match(tree);
-
-    ServerSession* room = tree.server_session;
-    if (!room) return;
-
-    if (room->get_mode() == ServerSession::Mode::Hosting) {
-        if (room->get_members().size() < 2) return;
-        room->set_host_scene("res://scenes/townsweep.scene");
-
-        auto server = std::make_unique<TownServer>();
-        if (!server->start(tree, 2)) return;
-
-        ConnectionPair local_pair = create_virtual_connection_pair();
-        server->add_client(0, std::move(local_pair.a));
-
-        for (const RoomMember& m : room->get_members()) {
-            if (m.is_host) continue;
-            if (auto peer_conn = room->open_peer_game_connection(m.player_id)) {
-                server->add_client(1, std::move(peer_conn));
-                break;
-            }
-        }
-
-        cosmetic_node_ = add_child<CosmeticLayer>();
-        slot_hud_node_ = add_child<NetSlotStatus>(0, true);
-        server_ = std::move(server);
-        client_ = std::make_unique<TownClient>(std::move(local_pair.b));
-        tree.tick_driver = this;
-        return;
-    }
-
-    if (room->get_mode() == ServerSession::Mode::Joined &&
-        room->get_active_room_scene() == "res://scenes/townsweep.scene") {
-        auto host_conn = room->open_host_game_connection();
-        if (!host_conn) return;
-        cosmetic_node_ = add_child<CosmeticLayer>();
-        slot_hud_node_ = add_child<NetSlotStatus>(1, false);
-        client_ = std::make_unique<TownClient>(std::move(host_conn));
-        tree.tick_driver = this;
-    }
+TownNetSession::TownNetSession() : MultiplayerSession("TownNetSession", "res://scenes/townsweep.scene", 2) {
+    add_to_group("town_net_session");
 }
 
-void TownNetSession::leave_match(SceneTree& tree) {
-    if (tree.tick_driver == this) tree.tick_driver = nullptr;
-    client_.reset();
-    server_.reset();
+TownServer* TownNetSession::server() const {
+    return host() ? static_cast<TownServer*>(&host()->server()) : nullptr;
+}
+
+TownClient* TownNetSession::client() const { return static_cast<TownClient*>(match_client()); }
+
+std::unique_ptr<MatchServer> TownNetSession::create_server(const SceneTree& host_tree, int slot_count) {
+    auto server = std::make_unique<TownServer>();
+    if (!server->start(host_tree, slot_count)) return nullptr;
+    return server;
+}
+
+std::unique_ptr<MatchClient> TownNetSession::create_client(std::unique_ptr<Connection> conn) {
+    return std::make_unique<TownClient>(std::move(conn));
+}
+
+void TownNetSession::on_match_entered(SceneTree&) {
+    cosmetic_node_ = add_child<CosmeticLayer>();
+    slot_hud_node_ = add_child<NetSlotStatus>(*this);
+}
+
+void TownNetSession::on_match_left(SceneTree& tree) {
     if (cosmetic_node_) {
         if (tree.cosmetic_root == cosmetic_node_) tree.cosmetic_root = nullptr;
         remove_child(cosmetic_node_);
@@ -883,19 +869,6 @@ void TownNetSession::leave_match(SceneTree& tree) {
         remove_child(slot_hud_node_);
         slot_hud_node_ = nullptr;
     }
-}
-
-void TownNetSession::advance_input_tick(SceneTree& tree) {
-    if (tree.server_session) tree.server_session->pump_connections();
-    if (server_ && tree.server_session) {
-        for (const std::string& pid : tree.server_session->take_join_match_requests()) {
-            if (auto peer_conn = tree.server_session->open_peer_game_connection(pid)) {
-                server_->add_client(1, std::move(peer_conn));
-            }
-        }
-    }
-    if (server_) server_->step_tick();
-    if (client_) client_->advance_tick(tree);
 }
 
 TownNetSession* find_town_net_session(SceneTree* tree) {
