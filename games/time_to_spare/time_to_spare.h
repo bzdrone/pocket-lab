@@ -4,6 +4,7 @@
 #include <string>
 #include <vector>
 
+#include "engine/camera_2d.h"
 #include "engine/math.h"
 #include "engine/node.h"
 #include "engine/node2d.h"
@@ -200,12 +201,34 @@ private:
     int particle_head_ = 0;
 };
 
-// Player-controlled top-down rally car with material- and tyre-dependent grip,
-// drift, verge drag, tyre tracks, and camera lead/shake.
-// Joins groups "players" and "rally_car".
+// One driver's controls for one physics tick. Solo play reads it from the
+// local Input; a networked stage will deliver it from each slot.
+struct RallyInput {
+    real_t steer = 0;     // -1 left .. 1 right
+    real_t throttle = 0;  // 0..1
+    real_t brake = 0;     // 0..1
+    bool handbrake = false;
+};
+
+// Keyboard actions, with the left stick and triggers taking over when the
+// gamepad pushes further.
+RallyInput read_rally_input(const Input& input);
+
+// Top-down rally car with material- and tyre-dependent grip, drift, verge
+// drag and tyre tracks. Each car has a driver slot; the car reads the local
+// controls unless it is given commands. Joins groups "players" and
+// "rally_car".
 class RallyCar : public CharacterBody2D {
 public:
+    static constexpr int kMaxSlots = 8;
+
     RallyCar();
+
+    int get_slot() const { return slot_; }
+    void set_slot(int slot) { slot_ = slot; }
+    // Drive from commands instead of the local controls, one per tick.
+    void set_command(const RallyInput& command);
+    bool reads_local_input() const { return local_input_; }
 
     void set_tyre(TyreKind kind);
     void set_engine_upgraded(bool upgraded) { engine_upgraded_ = upgraded; }
@@ -223,17 +246,21 @@ public:
     bool is_braking() const { return braking_; }
     bool is_handbraking() const { return handbraking_; }
     bool is_off_road() const { return off_road_; }
+    real_t get_shake_trauma() const { return shake_trauma_; }
 
 protected:
     void _ready() override;
     void _physics_process(double delta) override;
+    // tyre, start_distance, slot, local_input.
     bool _set(std::string_view key, const Value& value) override;
 
 private:
+    void step(const RallyInput& command, double delta);
     void sync_sprite();
-    void update_camera(double delta, bool snap);
-    Vec2 compute_shake_offset() const;
 
+    int slot_ = 0;
+    bool local_input_ = true;
+    RallyInput command_;
     bool engine_upgraded_ = false;
     TyreKind tyre_ = TyreKind::Street;
     TerrainMaterial current_material_ = TerrainMaterial::Tarmac;
@@ -256,6 +283,50 @@ private:
     Sprite2D* sprite_ = nullptr;
 };
 
+// Follows one driver's car with a speed lead and impact shake, inside the
+// course's world bounds. Set slot to the local driver. Joins group
+// "rally_camera".
+class RallyCamera : public Camera2D {
+public:
+    RallyCamera() {
+        set_name("RallyCamera");
+        add_to_group("rally_camera");
+    }
+
+    int get_slot() const { return slot_; }
+    void set_slot(int slot) { slot_ = slot; }
+    // Jump to the followed car and take the course's limits.
+    void snap();
+
+protected:
+    void _ready() override;
+    void _physics_process(double delta) override;
+    // slot.
+    bool _set(std::string_view key, const Value& value) override;
+
+private:
+    void follow(double delta, bool snap);
+
+    int slot_ = 0;
+};
+
+// One driver's run: the stage clock and checkpoints, the bank, owned gear,
+// cleared stages and retries. The stage holds one per car slot.
+struct RallyDriver {
+    real_t time_remaining = 18.0f;
+    real_t time_to_spare = 0.0f;
+    int checkpoints_crossed = 0;
+    bool on_stage = true;  // false once this driver has finished or run out of time
+    int completed_stages = 0;
+    int64_t bank = 0;               // deciseconds
+    unsigned owned_tyres = 1u;      // Street is always available.
+    bool owns_engine_upgrade = false;
+    int retries_left = 3;
+    bool dnf = false;
+
+    bool owns_tyre(TyreKind kind) const { return (owned_tyres & (1u << static_cast<unsigned>(kind))) != 0; }
+};
+
 // A run's ranked score: stages cleared, then banked deciseconds. Every finish
 // (8 stages) ranks above every DNF, and a DNF further on ranks above one
 // further back. This is the score of the public board's ruleset 1, the
@@ -273,6 +344,9 @@ std::string format_rally_score(int64_t score);
 // A run has a few retries; TIME UP with none left ends it as a DNF, which
 // still records and reports a score. An opt-in practice scene can skip
 // stages and change tyres without scoring, and retries without limit.
+// Each car's driver has their own clock and economy; the local driver's
+// finish or time-up moves the stage on, and the getters below report the
+// local driver.
 class RallyStage : public HudStatus {
 public:
     RallyStage();
@@ -285,24 +359,31 @@ public:
 
     Phase get_phase() const { return phase_; }
     bool is_practice() const { return practice_; }
-    int64_t get_bank() const { return bank_; }  // deciseconds
+    int get_local_slot() const { return local_slot_; }
+    int get_driver_count() const { return static_cast<int>(drivers_.size()); }
+    // A driver by slot, or nullptr when no car has that slot.
+    const RallyDriver* get_driver(int slot) const;
+    const RallyDriver& local() const { return drivers_[static_cast<size_t>(local_slot_)]; }
+    RallyCar* get_local_car() const;
+
+    int64_t get_bank() const { return local().bank; }  // deciseconds
     int get_shop_selection() const { return shop_selection_; }
-    bool owns_tyre(TyreKind kind) const { return (owned_tyres_ & (1u << static_cast<unsigned>(kind))) != 0; }
-    bool owns_engine_upgrade() const { return owns_engine_upgrade_; }
+    bool owns_tyre(TyreKind kind) const { return local().owns_tyre(kind); }
+    bool owns_engine_upgrade() const { return local().owns_engine_upgrade; }
     const Placement& get_placement() const { return placement_; }
     uint64_t get_report_ticket() const { return report_ticket_; }
-    int get_completed_stages() const { return completed_stages_; }
-    int get_retries_left() const { return retries_left_; }
-    bool is_dnf() const { return dnf_; }
-    int64_t get_run_score() const { return rally_score(completed_stages_, bank_); }
+    int get_completed_stages() const { return local().completed_stages; }
+    int get_retries_left() const { return local().retries_left; }
+    bool is_dnf() const { return local().dnf; }
+    int64_t get_run_score() const { return rally_score(local().completed_stages, local().bank); }
     bool reports_online() const { return report_online_ && !practice_ && !custom_time_limit_; }
     const std::vector<LeaderboardRow>& get_leaderboard_rows() const { return leaderboard_.get_rows(); }
 
     real_t get_time_limit() const { return time_limit_; }
-    real_t get_time_remaining() const { return time_remaining_; }
-    real_t get_time_to_spare() const { return time_to_spare_; }
+    real_t get_time_remaining() const { return local().time_remaining; }
+    real_t get_time_to_spare() const { return local().time_to_spare; }
     real_t get_progress() const;
-    int get_checkpoints_crossed() const { return checkpoints_crossed_; }
+    int get_checkpoints_crossed() const { return local().checkpoints_crossed; }
     real_t get_checkpoint_bonus() const { return checkpoint_bonus_; }
 
     std::string hud_text() const override;
@@ -314,6 +395,7 @@ protected:
     bool _set(std::string_view key, const Value& value) override;
 
 private:
+    void size_drivers();
     void start_run();
     void finish_stage(RallyCourse& course, Match* match);
     void time_up(Match* match);
@@ -321,27 +403,21 @@ private:
     void process_service_park(const Input& input, bool tapped);
     void select_shop_item(int item);
     void sync_par_time();
+    RallyDriver& local_driver() { return drivers_[static_cast<size_t>(local_slot_)]; }
 
     Phase phase_ = Phase::Racing;
     bool practice_ = false;
-    int completed_stages_ = 0;
-    int64_t bank_ = 0;
-    unsigned owned_tyres_ = 1u;  // Street is always available.
-    bool owns_engine_upgrade_ = false;
+    int local_slot_ = 0;
+    std::vector<RallyDriver> drivers_{1};
     int shop_selection_ = 0;
     int retries_ = 3;
-    int retries_left_ = 3;
-    bool dnf_ = false;
     LeaderboardStore leaderboard_{"time_to_spare-2", ScoreOrder::HigherIsBetter, kLeaderboardSize};
     Placement placement_;
     uint64_t report_ticket_ = 0;
     bool report_online_ = false;
     bool custom_time_limit_ = false;
     real_t time_limit_ = 18.0f;
-    real_t time_remaining_ = 18.0f;
-    real_t time_to_spare_ = 0.0f;
     real_t checkpoint_bonus_ = 2.0f;
-    int checkpoints_crossed_ = 0;
     double ended_time_ = 0;
     bool pointer_was_down_ = true;
 };
@@ -357,7 +433,9 @@ protected:
 
 RallyCourse* find_rally_course(SceneTree* tree);
 RallyEffects* find_rally_effects(SceneTree* tree);
+// The first car in the tree, or the car with a given driver slot.
 RallyCar* find_rally_car(SceneTree* tree);
+RallyCar* find_rally_car(SceneTree* tree, int slot);
 RallyStage* find_rally_stage(SceneTree* tree);
 
 }  // namespace pocket

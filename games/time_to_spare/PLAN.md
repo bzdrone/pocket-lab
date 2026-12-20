@@ -11,8 +11,8 @@ bonuses call for shorter pars. A signed-in finish has reached the
 development service. A DNF there remains untested.
 
 For [multiplayer](#multiplayer), the shared session is verified with
-Town Sweep. Next, let a stage hold [several cars](#several-cars-first),
-then try one stage with four drivers.
+Town Sweep and a stage holds [several cars](#several-cars-first). Next,
+try one stage with four drivers.
 
 ## First playable
 
@@ -125,18 +125,22 @@ driver drives every stage, so the bank alone decides here.
 
 ### Several cars first
 
-Today a stage assumes one car. `RallyCar::_physics_process` reads
-`Input` directly, `RallyStage` owns the only clock and the retries, and
-the camera follows from inside `RallyCar`. Before any networking:
+A stage holds several cars, each with a driver slot:
 
-- Read controls into a per-tick `RallyInput` value and step the car from
-  it, as Town Sweep does with `PlayerInput`.
-- Keep each driver's clock, bank, tyres and engine in per-driver state
-  that the stage holds by slot.
-- Move the camera out of the car so it can follow the local slot.
+- `RallyCar` steps from a per-tick `RallyInput`. The local car reads it
+  from `Input`; any other car takes commands through `set_command`, as
+  Town Sweep does with `PlayerInput`.
+- `RallyStage` keeps a `RallyDriver` per slot: clock, checkpoints, bank,
+  owned tyres and engine, cleared stages and retries. The fitted tyre and
+  engine stay on each car. The local driver's finish or time-up moves the
+  stage on; another driver's only stops that driver's clock.
+- `RallyCamera` follows the car of the slot it is given.
 
-Solo play must not change: existing solo recordings play back the same
-and the solo tests still pass.
+Solo play is unchanged: `rally_tests` hashes a solo run every tick
+(car, clock, bank and camera) and the value matched before and after the
+change on both builds, solo recordings played back the same, and
+`test_two_cars_on_one_stage` drives a commanded second car through a
+stage while the local driver's stage keeps running.
 
 ### Rally simulation
 

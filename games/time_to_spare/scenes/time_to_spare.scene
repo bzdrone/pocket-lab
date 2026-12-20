@@ -31,7 +31,7 @@ hframes = 32
 vframes = 2
 frame = 0
 
-[node name="Camera2D" type="Camera2D" parent="."]
+[node name="Camera2D" type="RallyCamera" parent="."]
 limit_left = 0
 limit_top = 0
 limit_right = 3440

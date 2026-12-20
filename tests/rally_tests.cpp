@@ -1,7 +1,7 @@
 // Time to Spare multi-surface rally tests: 8-stage geometry and non-overlap
 // checks, 4x4 terrain-material x tyre handling matrix, localized surface
 // patches, practice shortcuts, eight-stage campaign and purchases, timeout,
-// and completion-only submission.
+// completion-only submission, and two cars sharing a stage.
 
 #include <cmath>
 #include <cstdio>
@@ -69,7 +69,7 @@ verge_width = 36
 [node name="Car" type="RallyCar" parent="."]
 tyre = "street"
 start_distance = 260
-[node name="Camera2D" type="Camera2D" parent="."]
+[node name="Camera2D" type="RallyCamera" parent="."]
 limit_left = 0
 limit_top = 0
 limit_right = 3440
@@ -742,6 +742,171 @@ void test_keyboard_and_trigger_throttle_parity() {
     CHECK(std::fabs(key_speed - pad_speed) < 1e-3f);
 }
 
+// A second car on slot 1 driven by commands: its own clock and checkpoints,
+// no reaction to the local controls, and its finish leaves the local
+// driver's stage running. The camera follows whichever slot it is given.
+void test_two_cars_on_one_stage() {
+    const NodeRegistry reg = make_registry();
+    std::string scene(kTestStageScene);
+    scene += R"(
+[node name="Rival" type="RallyCar" parent="."]
+slot = 1
+local_input = false
+start_distance = 220
+)";
+    SceneTree tree;
+    CHECK(load_scene_text(tree, reg, scene));
+    RallyCourse* course = find_rally_course(&tree);
+    RallyStage* stage = find_rally_stage(&tree);
+    RallyCar* local = find_rally_car(&tree, 0);
+    RallyCar* rival = find_rally_car(&tree, 1);
+    auto* cam = static_cast<RallyCamera*>(tree.get_current_camera());
+    CHECK(local && rival && local != rival && cam);
+    if (!local || !rival || !cam) return;
+    CHECK(stage->get_driver_count() == 2 && stage->get_local_car() == local);
+    CHECK(local->reads_local_input() && !rival->reads_local_input());
+    CHECK(find_rally_car(&tree, 2) == nullptr && stage->get_driver(2) == nullptr);
+
+    // The local accelerator moves only the local car.
+    tree.input().press("accelerate");
+    for (int i = 0; i < 60; ++i) tree.step_physics();
+    tree.input().release_all();
+    CHECK(local->get_course_distance() > 280.0f);
+    CHECK(std::fabs(rival->get_course_distance() - 220.0f) < 1.0f);
+    const RallyDriver* local_driver = stage->get_driver(0);
+    const RallyDriver* rival_driver = stage->get_driver(1);
+    CHECK(local_driver->time_remaining == rival_driver->time_remaining);
+
+    // The rival drives a full stage from commands while the local car sits.
+    auto command_for = [&](const RallyCar& car) {
+        const real_t lookahead = std::min(course->get_length(), car.get_course_distance() + 85.0f);
+        const Vec2 to_target = course->sample_distance(lookahead).position - car.position;
+        real_t diff = std::fmod(std::atan2(to_target.y, to_target.x) - car.get_heading() + 3.14159265f,
+                                6.2831853f);
+        if (diff < 0) diff += 6.2831853f;
+        diff -= 3.14159265f;
+        RallyInput command;
+        command.throttle = std::fabs(diff) > 0.60f ? 0.35f : 1.0f;
+        command.steer = diff < -0.06f ? -1.0f : (diff > 0.06f ? 1.0f : 0.0f);
+        return command;
+    };
+    stage->reset_stage();
+    CHECK(std::fabs(rival->get_course_distance() - 220.0f) < 1.0f);
+    int rival_checkpoints = 0;
+    for (int i = 0; i < 17 * 60 && rival_driver->on_stage; ++i) {
+        rival->set_command(command_for(*rival));
+        tree.step_physics();
+        rival_checkpoints = std::max(rival_checkpoints, rival_driver->checkpoints_crossed);
+    }
+    CHECK(!rival_driver->on_stage && rival_driver->time_to_spare > 0.0f);
+    CHECK(rival_checkpoints == course->get_checkpoint_count());
+    CHECK(stage->get_checkpoints_crossed() == 0 && local_driver->on_stage);
+    CHECK(stage->get_phase() == RallyStage::Phase::Racing);
+    CHECK(local_driver->time_remaining < rival_driver->time_remaining);
+    CHECK(std::fabs(local->get_course_distance() - 260.0f) < 1.0f);
+
+    // The camera follows the slot it is given.
+    CHECK((cam->position - local->position).length() < 1.0f);
+    cam->set_slot(1);
+    cam->snap();
+    CHECK((cam->position - rival->position).length() < 103.0f);  // lead up to 95, shake up to 7
+    CHECK((cam->position - local->position).length() > 1000.0f);
+}
+
+// Hashes the solo car, clock, bank and camera every tick across two stages,
+// a Service Park visit, gamepad input and a retry. Two runs must agree, and
+// the printed value is compared before and after refactors that must not
+// change solo play.
+uint64_t solo_rally_fingerprint() {
+    const NodeRegistry reg = make_registry();
+    RallySaves saves;
+    SceneTree tree;
+    tree.saves = &saves;
+    tree.registry = &reg;
+    SceneError error;
+    if (!tree.change_scene_now("res://scenes/time_to_spare.scene", &error)) return 0;
+    auto* course = find_rally_course(&tree);
+    auto* car = find_rally_car(&tree);
+    auto* stage = find_rally_stage(&tree);
+    const auto* match = find_match(&tree);
+    Camera2D* cam = tree.get_current_camera();
+    if (!course || !car || !stage || !match || !cam) return 0;
+
+    uint64_t hash = 1469598103934665603ull;
+    auto mix = [&](const void* data, size_t size) {
+        const auto* bytes = static_cast<const unsigned char*>(data);
+        for (size_t i = 0; i < size; ++i) {
+            hash ^= bytes[i];
+            hash *= 1099511628211ull;
+        }
+    };
+    auto sample = [&]() {
+        const real_t values[] = {car->position.x, car->position.y, car->get_heading(),
+                                 car->velocity.x,  car->velocity.y,  car->get_slip_ratio(),
+                                 stage->get_time_remaining(), cam->position.x, cam->position.y};
+        mix(values, sizeof values);
+        const int64_t ints[] = {stage->get_bank(), stage->get_checkpoints_crossed(),
+                                static_cast<int64_t>(stage->get_phase()), course->get_stage(),
+                                static_cast<int64_t>(car->get_tyre()), stage->get_retries_left()};
+        mix(ints, sizeof ints);
+    };
+    auto step = [&]() {
+        tree.step_physics();
+        sample();
+    };
+
+    // Stage 1 on the keyboard autopilot, with a burst of analog steering
+    // and trigger throttle part way.
+    const int max_ticks = static_cast<int>(course->get_par_time() * 60.0f);
+    for (int i = 0; i < max_ticks && match->is_playing(); ++i) {
+        steer(tree, course, car);
+        if (i == 200) {
+            tree.input().gamepad().connected = true;
+            tree.input().gamepad().left_stick.x = 0.35f;
+            tree.input().gamepad().right_trigger = 0.6f;
+        } else if (i == 240) {
+            tree.input().gamepad().left_stick.x = 0.0f;
+            tree.input().gamepad().right_trigger = 0.0f;
+            tree.input().gamepad().connected = false;
+        }
+        step();
+    }
+    tree.input().release_all();
+    if (stage->get_phase() != RallyStage::Phase::ServicePark) return 0;
+
+    // Service Park: buy Gravel tyres, then continue.
+    for (int i = 0; i < 40; ++i) step();
+    for (int i = 0; i < 6 && stage->get_shop_selection() != 1; ++i) tap_action(tree, "move_down");
+    tap_action(tree, "ui_accept");
+    sample();
+    for (int i = 0; i < 6 && stage->get_shop_selection() != 5; ++i) tap_action(tree, "move_down");
+    tap_action(tree, "ui_accept");
+    sample();
+
+    // Part of Stage 2, a handbrake turn, then a retry.
+    for (int i = 0; i < 420 && match->is_playing(); ++i) {
+        steer(tree, course, car);
+        if (i >= 300 && i < 330) tree.input().press("handbrake");
+        else tree.input().release("handbrake");
+        step();
+    }
+    tree.input().release_all();
+    tap_action(tree, "restart");
+    for (int i = 0; i < 90; ++i) {
+        steer(tree, course, car);
+        step();
+    }
+    return hash;
+}
+
+void test_solo_fingerprint() {
+    const uint64_t first = solo_rally_fingerprint();
+    const uint64_t second = solo_rally_fingerprint();
+    CHECK(first != 0);
+    CHECK(first == second);
+    std::printf("rally solo fingerprint: %016llx\n", static_cast<unsigned long long>(first));
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -756,6 +921,8 @@ int main(int argc, char** argv) {
     test_real_scene_headless();
     test_engine_upgrade_acceleration();
     test_keyboard_and_trigger_throttle_parity();
+    test_two_cars_on_one_stage();
+    test_solo_fingerprint();
     if (g_failures > 0) {
         std::printf("%d failures\n", g_failures);
         return 1;

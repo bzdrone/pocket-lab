@@ -1131,14 +1131,6 @@ void RallyCar::reset_to_start() {
         course_distance_ = start_distance_;
         max_distance_ = start_distance_;
         current_material_ = course->sample_point(position).material;
-        if (Camera2D* cam = get_tree() ? get_tree()->get_current_camera() : nullptr) {
-            const Vec2 wmin = course->get_world_min();
-            const Vec2 wmax = course->get_world_max();
-            cam->limit_left = wmin.x;
-            cam->limit_top = wmin.y;
-            cam->limit_right = wmax.x;
-            cam->limit_bottom = wmax.y;
-        }
     } else {
         position = {260, 320};
         heading_ = 0;
@@ -1147,7 +1139,6 @@ void RallyCar::reset_to_start() {
         current_material_ = TerrainMaterial::Tarmac;
     }
     sync_sprite();
-    update_camera(0.0, true);
 }
 
 void RallyCar::_ready() {
@@ -1170,46 +1161,13 @@ void RallyCar::sync_sprite() {
     sprite_->set_frame_coords(col, row);
 }
 
-Vec2 RallyCar::compute_shake_offset() const {
-    if (shake_trauma_ <= 0.01f) return {};
-    const real_t mag = shake_trauma_ * shake_trauma_ * 7.0f;
-    const real_t t = static_cast<real_t>(get_tree() ? get_tree()->get_physics_tick() : 0) * 1.7f;
-    return {std::sin(t * 2.3f) * mag, std::cos(t * 3.1f) * mag};
-}
-
-void RallyCar::update_camera(double delta, bool snap) {
-    SceneTree* tree = get_tree();
-    if (!tree) return;
-    Camera2D* cam = tree->get_current_camera();
-    if (!cam) return;
-    Vec2 lead = velocity * 0.30f;
-    const real_t lead_len = lead.length();
-    if (lead_len > 95.0f) lead = lead * (95.0f / lead_len);
-    const Vec2 target = position + lead + compute_shake_offset();
-    if (snap) {
-        cam->position = target;
-    } else {
-        const real_t alpha = 1.0f - std::exp(-6.5f * static_cast<real_t>(delta));
-        cam->position = cam->position + (target - cam->position) * alpha;
-    }
-}
-
-void RallyCar::_physics_process(double delta) {
-    SceneTree* tree = get_tree();
-    const Input& input = tree->input();
-    const real_t dt = static_cast<real_t>(delta);
-    const RallyCourse* course = find_rally_course(tree);
-    if (course) {
-        current_material_ = course->sample_point(position).material;
-    }
-    const SurfaceHandling& spec = get_surface_handling(current_material_, tyre_);
-
+RallyInput read_rally_input(const Input& input) {
     real_t steer = input.get_axis("move_left", "move_right");
     real_t throttle = std::max(input.get_action_strength("move_up"),
                                input.get_action_strength("accelerate"));
     real_t brake = std::max(input.get_action_strength("move_down"),
                             input.get_action_strength("brake"));
-    bool handbrake = input.is_action_pressed("handbrake");
+    const bool handbrake = input.is_action_pressed("handbrake");
 
     if (input.gamepad().connected) {
         const GamepadState& pad = input.gamepad();
@@ -1232,6 +1190,31 @@ void RallyCar::_physics_process(double delta) {
             brake = std::max(brake, lt);
         }
     }
+    return {steer, throttle, brake, handbrake};
+}
+
+void RallyCar::set_command(const RallyInput& command) {
+    local_input_ = false;
+    command_ = command;
+}
+
+void RallyCar::_physics_process(double delta) {
+    step(local_input_ ? read_rally_input(get_tree()->input()) : command_, delta);
+}
+
+void RallyCar::step(const RallyInput& command, double delta) {
+    SceneTree* tree = get_tree();
+    const real_t dt = static_cast<real_t>(delta);
+    const RallyCourse* course = find_rally_course(tree);
+    if (course) {
+        current_material_ = course->sample_point(position).material;
+    }
+    const SurfaceHandling& spec = get_surface_handling(current_material_, tyre_);
+
+    real_t steer = command.steer;
+    real_t throttle = command.throttle;
+    real_t brake = command.brake;
+    bool handbrake = command.handbrake;
 
     if (!match_playing(tree)) {
         steer = 0;
@@ -1424,7 +1407,6 @@ void RallyCar::_physics_process(double delta) {
 
     shake_trauma_ = std::max(0.0f, shake_trauma_ - dt * 1.8f);
     sync_sprite();
-    update_camera(delta, false);
 }
 
 bool RallyCar::_set(std::string_view key, const Value& value) {
@@ -1452,7 +1434,59 @@ bool RallyCar::_set(std::string_view key, const Value& value) {
     if (key == "start_distance") {
         return value.get(&start_distance_) && start_distance_ >= 0;
     }
+    if (key == "slot") return value.get(&slot_) && slot_ >= 0 && slot_ < kMaxSlots;
+    if (key == "local_input") return value.get(&local_input_);
     return CharacterBody2D::_set(key, value);
+}
+
+void RallyCamera::_ready() {
+    Camera2D::_ready();
+    snap();
+}
+
+void RallyCamera::snap() {
+    if (const RallyCourse* course = find_rally_course(get_tree())) {
+        const Vec2 wmin = course->get_world_min();
+        const Vec2 wmax = course->get_world_max();
+        limit_left = wmin.x;
+        limit_top = wmin.y;
+        limit_right = wmax.x;
+        limit_bottom = wmax.y;
+    }
+    follow(0.0, true);
+}
+
+void RallyCamera::_physics_process(double delta) {
+    Camera2D::_physics_process(delta);
+    follow(delta, false);
+}
+
+void RallyCamera::follow(double delta, bool snap) {
+    SceneTree* tree = get_tree();
+    const RallyCar* car = find_rally_car(tree, slot_);
+    if (!car) return;
+    Vec2 lead = car->velocity * 0.30f;
+    const real_t lead_len = lead.length();
+    if (lead_len > 95.0f) lead = lead * (95.0f / lead_len);
+    Vec2 shake{};
+    const real_t trauma = car->get_shake_trauma();
+    if (trauma > 0.01f) {
+        const real_t mag = trauma * trauma * 7.0f;
+        const real_t t = static_cast<real_t>(tree->get_physics_tick()) * 1.7f;
+        shake = {std::sin(t * 2.3f) * mag, std::cos(t * 3.1f) * mag};
+    }
+    const Vec2 target = car->position + lead + shake;
+    if (snap) {
+        position = target;
+    } else {
+        const real_t alpha = 1.0f - std::exp(-6.5f * static_cast<real_t>(delta));
+        position = position + (target - position) * alpha;
+    }
+}
+
+bool RallyCamera::_set(std::string_view key, const Value& value) {
+    if (key == "slot") return value.get(&slot_) && slot_ >= 0 && slot_ < RallyCar::kMaxSlots;
+    return Camera2D::_set(key, value);
 }
 
 RallyStage::RallyStage() : HudStatus("RallyStage") { add_to_group("rally_stage"); }
@@ -1464,22 +1498,38 @@ void RallyStage::sync_par_time() {
     }
 }
 
+// One driver for each car slot in the scene, and at least the local one.
+void RallyStage::size_drivers() {
+    int count = local_slot_ + 1;
+    if (SceneTree* tree = get_tree()) {
+        for (Node* node : tree->get_nodes_in_group("rally_car")) {
+            count = std::max(count, static_cast<RallyCar*>(node)->get_slot() + 1);
+        }
+    }
+    drivers_.assign(static_cast<size_t>(count), RallyDriver{});
+    for (RallyDriver& driver : drivers_) driver.retries_left = retries_;
+}
+
+const RallyDriver* RallyStage::get_driver(int slot) const {
+    if (slot < 0 || slot >= get_driver_count()) return nullptr;
+    return &drivers_[static_cast<size_t>(slot)];
+}
+
+RallyCar* RallyStage::get_local_car() const { return find_rally_car(get_tree(), local_slot_); }
+
 void RallyStage::_ready() {
+    size_drivers();
     if (practice_) reset_stage();
     else start_run();
 }
 
 void RallyStage::start_run() {
-    completed_stages_ = 0;
-    bank_ = 0;
-    retries_left_ = retries_;
-    dnf_ = false;
-    owned_tyres_ = 1u;
-    owns_engine_upgrade_ = false;
+    size_drivers();
     placement_ = {};
     report_ticket_ = 0;
     if (RallyCourse* course = find_rally_course(get_tree())) course->set_stage(1);
-    if (RallyCar* car = find_rally_car(get_tree())) {
+    for (Node* node : get_tree()->get_nodes_in_group("rally_car")) {
+        auto* car = static_cast<RallyCar*>(node);
         car->set_tyre(TyreKind::Street);
         car->set_engine_upgraded(false);
     }
@@ -1488,31 +1538,37 @@ void RallyStage::start_run() {
 
 void RallyStage::reset_stage() {
     sync_par_time();
-    time_remaining_ = time_limit_;
-    time_to_spare_ = 0;
-    checkpoints_crossed_ = 0;
+    for (RallyDriver& driver : drivers_) {
+        driver.time_remaining = time_limit_;
+        driver.time_to_spare = 0;
+        driver.checkpoints_crossed = 0;
+        driver.on_stage = true;
+    }
     ended_time_ = 0;
     phase_ = Phase::Racing;
-    if (Match* match = find_match(get_tree())) match->reset();
-    if (RallyEffects* effects = find_rally_effects(get_tree())) effects->clear();
-    if (RallyCar* car = find_rally_car(get_tree())) car->reset_to_start();
+    SceneTree* tree = get_tree();
+    if (Match* match = find_match(tree)) match->reset();
+    if (RallyEffects* effects = find_rally_effects(tree)) effects->clear();
+    for (Node* node : tree->get_nodes_in_group("rally_car")) static_cast<RallyCar*>(node)->reset_to_start();
+    for (Node* node : tree->get_nodes_in_group("rally_camera")) static_cast<RallyCamera*>(node)->snap();
 }
 
 real_t RallyStage::get_progress() const {
-    const RallyCar* car = find_rally_car(get_tree());
+    const RallyCar* car = get_local_car();
     return car ? car->get_progress() : 0.0f;
 }
 
 void RallyStage::finish_stage(RallyCourse& course, Match* match) {
-    time_to_spare_ = time_remaining_;
+    RallyDriver& driver = local_driver();
+    driver.time_to_spare = driver.time_remaining;
     if (match) match->win();
-    if (practice_ || course.get_stage() != completed_stages_ + 1) {
+    if (practice_ || course.get_stage() != driver.completed_stages + 1) {
         phase_ = Phase::PracticeClear;
         return;
     }
 
-    bank_ = std::min(bank_ + to_bank_time(time_to_spare_), kRallyMaxBank);
-    if (++completed_stages_ == RallyCourse::kStageCount) {
+    driver.bank = std::min(driver.bank + to_bank_time(driver.time_to_spare), kRallyMaxBank);
+    if (++driver.completed_stages == RallyCourse::kStageCount) {
         record_run();
     } else {
         phase_ = Phase::ServicePark;
@@ -1521,13 +1577,14 @@ void RallyStage::finish_stage(RallyCourse& course, Match* match) {
 }
 
 void RallyStage::time_up(Match* match) {
+    RallyDriver& driver = local_driver();
     if (match) match->lose();
-    if (practice_ || retries_left_ > 0) {
-        if (!practice_) --retries_left_;
+    if (practice_ || driver.retries_left > 0) {
+        if (!practice_) --driver.retries_left;
         phase_ = Phase::TimeUp;
         return;
     }
-    dnf_ = true;
+    driver.dnf = true;
     record_run();
 }
 
@@ -1544,28 +1601,29 @@ void RallyStage::record_run() {
 void RallyStage::select_shop_item(int item) {
     if (item == kContinueItem) {
         if (RallyCourse* course = find_rally_course(get_tree())) {
-            course->set_stage(completed_stages_ + 1);
+            course->set_stage(local().completed_stages + 1);
             reset_stage();
             if (Match* match = find_match(get_tree())) match->announce(course->get_stage_title(), 1.2);
         }
         return;
     }
-    RallyCar* car = find_rally_car(get_tree());
+    RallyCar* car = get_local_car();
     if (!car) return;
+    RallyDriver& driver = local_driver();
     if (item == kEngineItem) {
-        if (!owns_engine_upgrade_) {
-            if (bank_ < kShopPrices[item]) return;
-            bank_ -= kShopPrices[item];
-            owns_engine_upgrade_ = true;
+        if (!driver.owns_engine_upgrade) {
+            if (driver.bank < kShopPrices[item]) return;
+            driver.bank -= kShopPrices[item];
+            driver.owns_engine_upgrade = true;
         }
         car->set_engine_upgraded(!car->has_engine_upgrade());
         return;
     }
     const auto tyre = static_cast<TyreKind>(item);
-    if (!owns_tyre(tyre)) {
-        if (bank_ < kShopPrices[item]) return;
-        bank_ -= kShopPrices[item];
-        owned_tyres_ |= 1u << static_cast<unsigned>(item);
+    if (!driver.owns_tyre(tyre)) {
+        if (driver.bank < kShopPrices[item]) return;
+        driver.bank -= kShopPrices[item];
+        driver.owned_tyres |= 1u << static_cast<unsigned>(item);
     }
     car->set_tyre(tyre);
 }
@@ -1592,7 +1650,7 @@ void RallyStage::_physics_process(double delta) {
     SceneTree* tree = get_tree();
     const Input& input = tree->input();
     Match* match = find_match(tree);
-    RallyCar* car = find_rally_car(tree);
+    RallyCar* car = get_local_car();
     RallyCourse* course = find_rally_course(tree);
 
     const bool pointer_down = input.pointer().down;
@@ -1626,28 +1684,46 @@ void RallyStage::_physics_process(double delta) {
     }
 
     // A mid-stage restart spends a retry; with none left the clock runs on.
-    if (restart && (practice_ || retries_left_ > 0)) {
-        if (!practice_) --retries_left_;
+    RallyDriver& local = local_driver();
+    if (restart && (practice_ || local.retries_left > 0)) {
+        if (!practice_) --local.retries_left;
         reset_stage();
         return;
     }
-    time_remaining_ = std::max(0.0f, time_remaining_ - static_cast<real_t>(delta));
-    if (time_remaining_ <= 0.0f) {
-        time_up(match);
-        return;
-    }
-    if (car && course) {
-        const real_t distance = car->get_course_distance();
+
+    // The local driver first: their finish or time-up ends the stage here.
+    for (int offset = 0; offset < get_driver_count(); ++offset) {
+        const int slot = (local_slot_ + offset) % get_driver_count();
+        RallyDriver& driver = drivers_[static_cast<size_t>(slot)];
+        const bool is_local = slot == local_slot_;
+        if (!driver.on_stage) continue;
+        driver.time_remaining = std::max(0.0f, driver.time_remaining - static_cast<real_t>(delta));
+        if (driver.time_remaining <= 0.0f) {
+            driver.on_stage = false;
+            if (!is_local) continue;
+            time_up(match);
+            return;
+        }
+        const RallyCar* driver_car = is_local ? car : find_rally_car(tree, slot);
+        if (!driver_car || !course) continue;
+        const real_t distance = driver_car->get_course_distance();
         const int checkpoints = course->get_checkpoint_count();
-        if (checkpoints_crossed_ == checkpoints && distance >= course->get_finish_distance()) {
+        if (driver.checkpoints_crossed == checkpoints && distance >= course->get_finish_distance()) {
+            driver.on_stage = false;
+            if (!is_local) {
+                driver.time_to_spare = driver.time_remaining;
+                continue;
+            }
             finish_stage(*course, match);
-        } else if (checkpoints_crossed_ < checkpoints &&
-                   distance >= course->get_checkpoint_distance(checkpoints_crossed_) &&
-                   distance < course->get_finish_distance()) {
-            ++checkpoints_crossed_;
-            time_remaining_ += checkpoint_bonus_;
-            if (match) {
-                match->announce("CHECKPOINT " + std::to_string(checkpoints_crossed_) + "/" +
+            return;
+        }
+        if (driver.checkpoints_crossed < checkpoints &&
+            distance >= course->get_checkpoint_distance(driver.checkpoints_crossed) &&
+            distance < course->get_finish_distance()) {
+            ++driver.checkpoints_crossed;
+            driver.time_remaining += checkpoint_bonus_;
+            if (match && is_local) {
+                match->announce("CHECKPOINT " + std::to_string(driver.checkpoints_crossed) + "/" +
                                     std::to_string(checkpoints) + "  " +
                                     format_bonus(to_bank_time(checkpoint_bonus_)),
                                 1.0);
@@ -1661,7 +1737,7 @@ bool RallyStage::_set(std::string_view key, const Value& value) {
     if (key == "report_online") return value.get(&report_online_);
     if (key == "retries") {
         if (!value.get(&retries_) || retries_ < 0 || retries_ > 99) return false;
-        retries_left_ = retries_;
+        for (RallyDriver& driver : drivers_) driver.retries_left = retries_;
         return true;
     }
     if (key == "checkpoint_bonus") {
@@ -1670,23 +1746,23 @@ bool RallyStage::_set(std::string_view key, const Value& value) {
     if (key == "time_limit") {
         if (!value.get(&time_limit_) || !(time_limit_ > 1.0f && time_limit_ <= 3600.0f)) return false;
         custom_time_limit_ = true;
-        time_remaining_ = time_limit_;
+        for (RallyDriver& driver : drivers_) driver.time_remaining = time_limit_;
         return true;
     }
     return HudStatus::_set(key, value);
 }
 
 std::string RallyStage::hud_text() const {
-    const RallyCar* car = find_rally_car(get_tree());
+    const RallyCar* car = get_local_car();
     const char* tyre = car ? get_tyre_name(car->get_tyre()) : "STREET";
     char buf[64];
-    std::snprintf(buf, sizeof buf, "%s  %.1fS", tyre, static_cast<double>(time_remaining_));
+    std::snprintf(buf, sizeof buf, "%s  %.1fS", tyre, static_cast<double>(get_time_remaining()));
     return buf;
 }
 
 std::string RallyStage::summary_text() const {
     const RallyCourse* course = find_rally_course(get_tree());
-    const RallyCar* car = find_rally_car(get_tree());
+    const RallyCar* car = get_local_car();
     const int stage_num = course ? course->get_stage() : 1;
     const char* mat = "tarmac";
     if (course) {
@@ -1708,7 +1784,7 @@ std::string RallyStage::summary_text() const {
     const int pct = static_cast<int>(std::lround(get_progress() * 100.0f));
     char buf[80];
     std::snprintf(buf, sizeof buf, "stage %d %s, tyre %s, time %.1fs, %d%%", stage_num, mat, tyre,
-                  static_cast<double>(time_remaining_), pct);
+                  static_cast<double>(get_time_remaining()), pct);
     return buf;
 }
 
@@ -1843,7 +1919,7 @@ void RallyHud::_draw(Canvas& canvas) {
     const InputDevice device = tree->input().active_device();
     const Match* match = find_match(tree);
     const RallyStage* stage = find_rally_stage(tree);
-    const RallyCar* car = find_rally_car(tree);
+    const RallyCar* car = stage ? stage->get_local_car() : find_rally_car(tree);
     const RallyCourse* course = find_rally_course(tree);
 
     if (stage && stage->get_phase() == RallyStage::Phase::Results) {
@@ -2081,6 +2157,14 @@ RallyEffects* find_rally_effects(SceneTree* tree) {
 RallyCar* find_rally_car(SceneTree* tree) {
     return static_cast<RallyCar*>(first_in_group(tree, "rally_car"));
 }
+RallyCar* find_rally_car(SceneTree* tree, int slot) {
+    if (!tree) return nullptr;
+    for (Node* node : tree->get_nodes_in_group("rally_car")) {
+        auto* car = static_cast<RallyCar*>(node);
+        if (car->get_slot() == slot) return car;
+    }
+    return nullptr;
+}
 RallyStage* find_rally_stage(SceneTree* tree) {
     return static_cast<RallyStage*>(first_in_group(tree, "rally_stage"));
 }
@@ -2089,6 +2173,7 @@ void register_time_to_spare_types(NodeRegistry& registry) {
     registry.add<RallyCourse>("RallyCourse");
     registry.add<RallyEffects>("RallyEffects");
     registry.add<RallyCar>("RallyCar");
+    registry.add<RallyCamera>("RallyCamera");
     registry.add<RallyStage>("RallyStage");
     registry.add<RallyHud>("RallyHud");
 }

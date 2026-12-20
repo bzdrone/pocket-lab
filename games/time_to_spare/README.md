@@ -130,7 +130,9 @@ the [multiplayer proposal](PLAN.md#multiplayer) for four-player racing.
 ## Files
 
 - `time_to_spare.h` / `time_to_spare.cpp`: `RallyCourse`, `RallyEffects`,
-  `RallyCar`, `RallyStage`, `RallyHud`, 4×4 handling matrix, and registration.
+  `RallyCar` and its per-tick `RallyInput`, `RallyCamera`, `RallyStage` with
+  a `RallyDriver` per car slot, `RallyHud`, 4×4 handling matrix, and
+  registration.
 - `scenes/time_to_spare.scene`: multi-surface rally scene, copied into the
   executable's `scenes/` folder at build time.
 - `../../assets/sprites/time-to-spare-car-40.png`: 32-heading × 2-row
