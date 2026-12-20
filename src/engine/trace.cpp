@@ -67,6 +67,7 @@ bool ValidatingTrace::finish() {
 
 bool ValidatingTrace::accept_bytes(const char* data, size_t count) {
     char expected[sizeof(uint64_t)];  // Each call emits one scalar, at most 64 bits.
+    if (count > sizeof(expected)) return fail("trace value too large");
     if (!stream_.read(expected, static_cast<std::streamsize>(count))) {
         return fail(stream_.eof() ? "reference trace ended before the next value" :
                                     "could not read reference trace");
