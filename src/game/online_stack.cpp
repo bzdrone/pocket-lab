@@ -34,9 +34,14 @@ bool OnlineStack::Settings::record(Recording& recording) {
     int32_t wan = wan_port;
     const bool ok = record_value(recording, port) && record_value(recording, wan) &&
                     record_string(recording, service_url_override, 4096);
+    int32_t players = room.players;
+    const bool room_ok = record_string(recording, room.host_room, 64) &&
+                         record_string(recording, room.join_room, 64) &&
+                         record_string(recording, room.scene, 256) && record_value(recording, players);
     server_port = port;
     wan_port = wan;
-    return ok;
+    room.players = players;
+    return ok && room_ok;
 }
 
 OnlineStack::OnlineStack(const RecordingSlot& slot, HttpTransport* transport,
@@ -68,6 +73,9 @@ void OnlineStack::add_nodes(SceneTree& tree, SaveData& saves, bool services) {
     nodes_.push_back(servers);
     nodes_.push_back(root->add_child<TownNetSession>());
     nodes_.push_back(root->add_child<RallyNetSession>());
+    if (!settings_.room.host_room.empty() || !settings_.room.join_room.empty()) {
+        nodes_.push_back(root->add_child<RoomAutopilot>(settings_.room));
+    }
 }
 
 void OnlineStack::remove_nodes(SceneTree& tree) {

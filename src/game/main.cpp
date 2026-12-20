@@ -12,6 +12,16 @@
 //       keep saved data (local records and online sign-in) in DIR instead of the
 //       per-user folder: %APPDATA%\PocketLab on Windows,
 //       $XDG_DATA_HOME/PocketLab or ~/.local/share/PocketLab elsewhere
+//   pocket_lab ... --host-room NAME [--players N] [--room-scene SCENE]
+//   pocket_lab ... --join-room NAME
+//       once signed in, host a room called NAME and open SCENE
+//       (time_to_spare by default) when N members (2 to 4) are in, or join
+//       that room and follow it into the game; see `scripts/pl party`
+//   pocket_lab ... [--watchdog SECONDS]
+//       stop in the debugger, or warn, when one frame runs longer (2 s in
+//       debug builds, off in release; 0 turns it off)
+//   pocket_lab --replay FILE --screenshot OUT [--frames N]
+//       play a session recording back to frame N, save it to OUT and quit
 //   pocket_lab --headless [--scene NAME] [--frames N] [--fire]
 //       run without a window, with scripted input: walk or drive right
 //       and jump, or with --fire, only hold fire throughout; prints the
@@ -42,8 +52,10 @@
 #include "engine/recording.h"
 #include "game/common.h"
 #include "game/online_stack.h"
+#include "game/room_autopilot.h"
 #include "game/scenes.h"
 #include "game/town_session.h"
+#include "platform/debug/frame_watchdog.h"
 #include "platform/net/local_ip_system.h"
 
 #if POCKET_WITH_CURL
@@ -56,7 +68,8 @@ std::string session_start(const std::string& path);
 void run_with_history(Sdl3Platform&, SceneTree&, const std::string&, const std::string&, bool, RecordingSlot&,
                       OnlineStack*, SaveData*);
 int run_sdl3_replay(SceneTree& tree, const std::string& path, bool recording,
-                    const std::string& trace_prefix, bool validate_trace);
+                    const std::string& trace_prefix, bool validate_trace, const std::string& screenshot,
+                    uint64_t screenshot_frame);
 }
 #elif POCKET_WITH_SDL2
 #include "platform/sdl2/platform_sdl2.h"
@@ -185,6 +198,12 @@ int main(int argc, char** argv) {
     std::string validate_trace_prefix;
     std::string service_url_override;
     std::string local_ip_override;
+    RoomAutopilot::Plan room_plan;
+#ifdef NDEBUG
+    double watchdog_seconds = 0;
+#else
+    double watchdog_seconds = 2;  // debug builds stop in a frame this slow
+#endif
     int server_port = 6869;
     int wan_port = 0;
     [[maybe_unused]] bool frames_given = false;  // read only by windowed builds
@@ -276,6 +295,35 @@ int main(int argc, char** argv) {
                 std::fprintf(stderr, "--service-url must be https:// or localhost/127.0.0.1 http://\n");
                 return 2;
             }
+        } else if ((std::strcmp(argv[i], "--host-room") == 0 || std::strcmp(argv[i], "--join-room") == 0) &&
+                   i + 1 < argc) {
+            const bool hosting = std::strcmp(argv[i], "--host-room") == 0;
+            const std::string name = argv[++i];
+            bool plain = !name.empty() && name.size() <= 32;
+            for (const char ch : name) plain = plain && ch > 0x20 && ch < 0x7f;
+            if (!plain) {
+                std::fprintf(stderr, "room names are 1 to 32 printable characters without spaces\n");
+                return 2;
+            }
+            (hosting ? room_plan.host_room : room_plan.join_room) = name;
+        } else if (std::strcmp(argv[i], "--watchdog") == 0 && i + 1 < argc) {
+            char* end = nullptr;
+            watchdog_seconds = std::strtod(argv[++i], &end);
+            if (!end || *end || watchdog_seconds < 0) {
+                std::fprintf(stderr, "--watchdog takes seconds, 0 to turn it off\n");
+                return 2;
+            }
+        } else if (std::strcmp(argv[i], "--room-scene") == 0 && i + 1 < argc && *argv[i + 1] != '\0') {
+            room_plan.scene = argv[++i];
+        } else if (std::strcmp(argv[i], "--players") == 0 && i + 1 < argc) {
+            const char* arg = argv[++i];
+            int players = 0;
+            const auto parsed = std::from_chars(arg, arg + std::strlen(arg), players);
+            if (parsed.ec != std::errc{} || *parsed.ptr || players < 2 || players > 4) {
+                std::fprintf(stderr, "--players takes 2 to 4\n");
+                return 2;
+            }
+            room_plan.players = players;
         } else if (std::strcmp(argv[i], "--local-ip") == 0 && i + 1 < argc && *argv[i + 1] != '\0') {
             local_ip_override = argv[++i];
         } else if ((std::strcmp(argv[i], "--server-port") == 0 || std::strcmp(argv[i], "--wan-port") == 0) &&
@@ -296,12 +344,14 @@ int main(int argc, char** argv) {
                          " [--wingman] [--agreed-step normal|fixed|jitter] [--predict | --replicate full|p1|distance|reduced]"
                          " [--send-hz N] [--budget BYTES] [--delay TICKS] [--rewind-all] [--repeat-inputs]"
                          " [--save-dir DIR] [--service-url URL] [--server-port PORT] [--wan-port PORT] [--local-ip IP]"
+                         " [--host-room NAME [--players N] | --join-room NAME] [--room-scene NAME]"
                          " [--no-auto-record] [--record FILE | --replay FILE]"
-                         " [--record-trace PREFIX | --validate-trace PREFIX]\n",
+                         " [--record-trace PREFIX | --validate-trace PREFIX] [--watchdog SECONDS]\n",
                          argv[0]);
             return 2;
         }
     }
+    const FrameWatchdog watchdog(watchdog_seconds);
 
     if ((tuned && !replicate) || (predict && replicate)) {
         std::fprintf(stderr, "Replication options require --replicate without --predict\n");
@@ -330,10 +380,11 @@ int main(int argc, char** argv) {
     const bool replay_experiment = !recording_file.empty() || !replay_file.empty();
     if (replay_experiment &&
         (!POCKET_WITH_SDL3 || (!recording_file.empty() && !replay_file.empty()) ||
-         (!session_replay && scene_name != "townsweep" && scene_name != "wheels_up") || headless || frames_given || fire || !screenshot.empty() ||
+         (!session_replay && scene_name != "townsweep" && scene_name != "wheels_up") || headless || fire ||
+         ((frames_given || !screenshot.empty()) && (replay_file.empty() || screenshot.empty())) ||
          !save_dir.empty())) {
         std::fprintf(stderr, "use --scene townsweep or --scene wheels_up with either --record FILE or --replay FILE "
-                             "(SDL3 windowed)\n");
+                             "(SDL3 windowed); a replay may add --screenshot FILE [--frames N]\n");
         return 2;
     }
 
@@ -403,7 +454,8 @@ int main(int argc, char** argv) {
         const bool recording = !recording_file.empty();
         const std::string& trace_prefix = validate_trace ? validate_trace_prefix : record_trace_prefix;
         return run_sdl3_replay(tree, recording ? recording_file : replay_file, recording,
-                               trace_prefix, validate_trace);
+                               trace_prefix, validate_trace, recording ? std::string() : screenshot,
+                               frames_given ? static_cast<uint64_t>(frames) : 60);
     }
 #endif
 
@@ -419,7 +471,7 @@ int main(int argc, char** argv) {
         else local_ip = std::make_unique<SystemLocalIpProvider>();
         online = std::make_unique<OnlineStack>(recording_slot, transport.get(), std::move(local_ip),
                                                save_dir + "/online-credential",
-                                               OnlineStack::Settings{server_port, wan_port, service_url_override});
+                                               OnlineStack::Settings{server_port, wan_port, service_url_override, room_plan});
         online->account().load();
         online->add_nodes(tree, recorded_saves, screenshot.empty());
     }

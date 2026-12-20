@@ -64,6 +64,15 @@ Verbs:
                          host) and point --service-url at PL_LOCAL_URL.
                          Non-host profiles pick a distinct default
                          --server-port (e.g. client -> 6870) unless set.
+  party   [N] [--preset P] [--room-scene NAME] [--service-url URL] [args...]
+                         Build (default preset: debug) and start N windows
+                         (2-4, default 4), each with its own save directory
+                         build/party/p<K> and a guest signed in on first use.
+                         Window 1 hosts a room, the rest join it, and the room
+                         opens the game (default: time_to_spare) once all are in.
+  party   replay K [FILE] [--gdb] [--preset P] [args...]
+                         Play back window K's newest session recording (or FILE)
+                         alone, under GDB with --gdb.
   package [retro | windows]
                          Package a build (default: retro; windows zips
                          windows-native with license notices into build/package/)
@@ -212,6 +221,106 @@ cmd_run() {
     fi
   fi
   "$ROOT/build/$PL_PRESET/$BIN_NAME" "${extra[@]}" "$@"
+}
+
+party_dir() {
+  printf '%s\n' "$ROOT/build/party/p$1"
+}
+
+newest_party_recording() {
+  local dir
+  dir="$(party_dir "$1")/replays/auto"
+  ls -t "$dir"/session-*.replay 2>/dev/null | head -n 1
+}
+
+cmd_party_replay() {
+  local window="${1-}"
+  if [[ ! "$window" =~ ^[1-4]$ ]]; then
+    echo "pl party replay: give the window number, 1 to 4" >&2
+    exit 2
+  fi
+  shift
+  local file="" gdb=0 preset
+  preset="$(resolve_preset debug)"
+  local extra=()
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --gdb) gdb=1 ;;
+      --preset) preset="$(resolve_preset "$2")"; shift ;;
+      -*) extra+=("$1") ;;
+      *) if [ -z "$file" ]; then file="$1"; else extra+=("$1"); fi ;;
+    esac
+    shift
+  done
+  [ -n "$file" ] || file="$(newest_party_recording "$window")"
+  if [ -z "$file" ] || [ ! -f "$file" ]; then
+    echo "pl party replay: window $window has no session recording" >&2
+    exit 1
+  fi
+  cmd_build_preset "$preset"
+  local bin="$ROOT/build/$preset/$BIN_NAME"
+  echo "window $window: $file" >&2
+  if [ "$gdb" -eq 1 ]; then
+    gdb -q -ex run --args "$bin" --replay "$(win_path "$file")" ${extra[@]+"${extra[@]}"}
+  else
+    "$bin" --replay "$(win_path "$file")" ${extra[@]+"${extra[@]}"}
+  fi
+}
+
+cmd_party() {
+  if [ "${1-}" = "replay" ]; then
+    shift
+    cmd_party_replay "$@"
+    return
+  fi
+  local count=4
+  if [[ "${1-}" =~ ^[0-9]+$ ]]; then
+    count="$1"
+    shift
+  fi
+  if [ "$count" -lt 2 ] || [ "$count" -gt 4 ]; then
+    echo "pl party: give 2 to 4 windows" >&2
+    exit 2
+  fi
+  local preset service_url=""
+  preset="$(resolve_preset debug)"
+  local extra=()
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --preset) preset="$(resolve_preset "$2")"; shift ;;
+      --service-url) service_url="$2"; shift ;;
+      *) extra+=("$1") ;;
+    esac
+    shift
+  done
+  cmd_build_preset "$preset"
+  local bin="$ROOT/build/$preset/$BIN_NAME"
+  local room="party-$RANDOM$RANDOM"
+  local url_args=()
+  [ -n "$service_url" ] && url_args=(--service-url "$service_url")
+  local pids=() k dir
+  for k in $(seq 1 "$count"); do
+    dir="$(party_dir "$k")"
+    mkdir -p "$dir"
+    if [ ! -f "$dir/online-credential" ]; then
+      run_online_login create pc --save-dir "$dir" ${url_args[@]+"${url_args[@]}"} >&2
+    fi
+    local role=(--join-room "$room")
+    [ "$k" -eq 1 ] && role=(--host-room "$room" --players "$count")
+    "$bin" --save-dir "$(win_path "$dir")" --server-port $((6899 + k)) \
+      ${url_args[@]+"${url_args[@]}"} "${role[@]}" ${extra[@]+"${extra[@]}"} > "$dir/output.log" 2>&1 &
+    pids+=("$!")
+    echo "window $k: pid $! in $dir" >&2
+  done
+  echo "room $room: window 1 hosts; output in build/party/p<K>/output.log" >&2
+  local status=0 pid
+  for pid in "${pids[@]}"; do
+    wait "$pid" || status=1
+  done
+  for k in $(seq 1 "$count"); do
+    echo "window $k recorded: $(newest_party_recording "$k")" >&2
+  done
+  return "$status"
 }
 
 find_python() {
@@ -425,6 +534,7 @@ case "$cmd" in
   test)    cmd_test "$@" ;;
   run)     cmd_run "$@" ;;
   package) cmd_package "$@" ;;
+  party)   cmd_party "$@" ;;
   copy)    cmd_copy "$@" ;;
   create)  cmd_create "$@" ;;
   show)    cmd_show "$@" ;;

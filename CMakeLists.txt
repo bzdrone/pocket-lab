@@ -23,6 +23,7 @@ add_library(pocket_engine STATIC
     src/engine/audio.cpp
     src/engine/camera_2d.cpp
     src/engine/canvas.cpp
+    src/engine/frame_beat.cpp
     src/engine/input.cpp
     src/engine/input_prompts.cpp
     src/engine/node.cpp
@@ -96,6 +97,8 @@ endif()
 add_executable(pocket_lab
     src/game/main.cpp
     src/game/online_stack.cpp
+    src/game/room_autopilot.cpp
+    src/platform/debug/frame_watchdog.cpp
     src/game/input_scene.cpp
     src/game/online_scene.cpp
     src/game/room_scene.cpp

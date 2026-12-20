@@ -366,8 +366,11 @@ void run_with_history(Sdl3Platform& platform, SceneTree& tree, const std::string
     manager.run(scene_id(scene));
 }
 
+// With `screenshot`, plays back up to frame `screenshot_frame`, saves what
+// the window showed there and stops.
 int run_sdl3_replay(SceneTree& tree, const std::string& path, bool recording,
-                    const std::string& trace_prefix, bool validate_trace) {
+                    const std::string& trace_prefix, bool validate_trace, const std::string& screenshot,
+                    uint64_t screenshot_frame) {
     Sdl3Platform platform;
     Sdl3Replay& replay = platform.replay();
     const std::string sim_path = trace_prefix + ".sim.trace";
@@ -401,6 +404,7 @@ int run_sdl3_replay(SceneTree& tree, const std::string& path, bool recording,
     }
     tree.sim_trace = sim.get();
     tree.local_trace = local.get();
+    if (!screenshot.empty()) platform.request_screenshot(screenshot, screenshot_frame);
     PlaybackOnline online(tree);
     if (replay.scene()) {
         if (!online.open(replay)) {
@@ -434,6 +438,15 @@ int run_sdl3_replay(SceneTree& tree, const std::string& path, bool recording,
     if (local && local->has_error()) {
         finish_trace(local.get(), local_path);
         return 1;
+    }
+    if (!screenshot.empty()) {
+        // Stopped early on purpose: only a mismatch so far is an error.
+        if (const char* error = replay.get_error()) {
+            std::fprintf(stderr, "%s: %s\n", path.c_str(), error);
+            return 1;
+        }
+        print_replay_probe(tree);
+        return 0;
     }
     if (!replay.finish()) {
         std::fprintf(stderr, "%s: %s\n", path.c_str(), replay.get_error());

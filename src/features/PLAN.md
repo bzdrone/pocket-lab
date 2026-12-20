@@ -62,26 +62,20 @@ drivers join as late arrivals instead of waiting in the room.
 
 ### Local multi-window sessions
 
-Today the drivers run as virtual clients inside one test process. A
-networked game needs a workflow that runs one host and up to three
-clients at once, each in its own window, and lets each window's run be
-played back and debugged on its own.
+`scripts/pl party` runs one host and up to three clients on one computer,
+each in its own window with its own save directory, guest and server
+port, on the development service (see the
+[README](../../README.md#several-windows)). `RoomAutopilot` in
+`src/game/` meets the room without menus: the host names its room and
+opens the game once the room is full, and the others search for the room
+and join it. Its plan is part of each session recording, so every
+window's recording plays back alone, under GDB, with no other window
+running. A debug-build watchdog stops in a frame that runs over two
+seconds.
 
-- **Launch.** A `pl` command starts N windows. Each gets its own
-  `--save-dir` (its own guest sign-in and its own recordings), its own
-  `--server-port`, `--local-ip 127.0.0.1` and the same `--service-url`.
-- **Meet.** The first window hosts a room and the rest join it, with no
-  menu steps. This needs launch options to host a room and to join a
-  named room, and a reachable game service for the server list.
-- **Play back.** Every window records its session, including every
-  socket answer, so each device's recording plays back alone with
-  `--replay FILE`, under GDB, without the others running.
-- **Debug.** A frame watchdog in debug builds traps when a frame runs far
-  over budget, so GDB stops in the slow frame.
-
-**Open question.** Which service do local sessions use: a local instance
-of the game service, or the development service with one guest per
-window?
+Not yet: windows placed side by side, driving the cars from a script so
+a party run plays a whole rally unattended, and the same party across
+the handheld and a PC.
 
 ## Feature selection
 

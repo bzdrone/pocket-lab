@@ -401,6 +401,7 @@ public:
     bool is_held(uint64_t tick, int slot) const;
     RallyDriver* edit_driver(int slot);
     // The car of a slot, created like the scene's car if needed.
+    static Color slot_tint(int slot);
     RallyCar* spawn_car(int slot);
     void remove_car(int slot);
     // Takes a driver off the course.

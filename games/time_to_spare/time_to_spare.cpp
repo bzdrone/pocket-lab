@@ -1661,6 +1661,8 @@ void RallyStage::begin_client(int slot_count, int local_slot) {
         grid_start_ = car->get_start_distance();
         car->set_slot(local_slot_);
         car->set_command({});
+        Node* sprite = car->get_node("Sprite");
+        if (Sprite2D* body = sprite ? sprite->as_sprite2d() : nullptr) body->modulate = slot_tint(local_slot_);
     }
     for (Node* node : tree->get_nodes_in_group("rally_camera")) {
         auto* cam = static_cast<RallyCamera*>(node);
@@ -1669,6 +1671,13 @@ void RallyStage::begin_client(int slot_count, int local_slot) {
     }
     phase_ = Phase::Racing;
     if (Match* match = find_match(tree)) match->reset();
+}
+
+// Each slot's car colour, the same on every device.
+Color RallyStage::slot_tint(int slot) {
+    static constexpr Color kTints[] = {{255, 255, 255, 255}, {255, 178, 150, 255},
+                                       {160, 205, 255, 255}, {196, 255, 168, 255}};
+    return kTints[(slot < 0 ? 0 : slot) % 4];
 }
 
 RallyCar* RallyStage::spawn_car(int slot) {
@@ -1690,9 +1699,7 @@ RallyCar* RallyStage::spawn_car(int slot) {
             copy->texture = sprite->texture;
             copy->hframes = sprite->hframes;
             copy->vframes = sprite->vframes;
-            static constexpr Color kTints[] = {{255, 255, 255, 255}, {255, 178, 150, 255},
-                                               {160, 205, 255, 255}, {196, 255, 168, 255}};
-            copy->modulate = kTints[slot % 4];
+            copy->modulate = slot_tint(slot);
         }
     }
     auto* added = static_cast<RallyCar*>(parent->add_child(std::move(car)));
@@ -2314,13 +2321,18 @@ void draw_service_park(Canvas& canvas, Vec2 screen, const RallyStage& stage, con
                          affordable ? kIceCyan : kAmber, 1);
     }
     if (networked) {
-        std::string line = "STANDINGS";
+        // Eleven characters and a gap a driver, so four fit beside the label.
+        canvas.draw_text({124, 388}, "STANDINGS", kHudMuted, 1);
+        real_t x = 208;
         for (const auto& standing : stage.get_standings()) {
-            line += "   " + std::to_string(standing.place) + ". " +
-                    (standing.slot == stage.get_local_slot() ? std::string("YOU") : "CAR " + std::to_string(standing.slot + 1)) +
-                    " " + format_time(standing.bank);
+            const bool mine = standing.slot == stage.get_local_slot();
+            std::string entry = std::to_string(standing.place) + " " +
+                                (mine ? std::string("YOU") : "#" + std::to_string(standing.slot + 1)) + " " +
+                                format_time(standing.bank);
+            if (entry.size() > 11) entry.resize(11);
+            canvas.draw_text({x, 388}, entry, mine ? kIceCyan : kSand, 1);
+            x += 96;
         }
-        canvas.draw_text({124, 388}, line.substr(0, 58), kSand, 1);
     }
     if (device == InputDevice::Touch || device == InputDevice::Pen) {
         canvas.draw_text({124, 406}, "TAP A ROW TO SELECT", kHudMuted, 1);

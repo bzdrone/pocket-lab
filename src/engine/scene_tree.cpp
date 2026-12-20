@@ -5,6 +5,7 @@
 
 #include "engine/camera_2d.h"
 #include "engine/canvas.h"
+#include "engine/frame_beat.h"
 #include "engine/physics/collision_object_2d.h"
 #include "engine/physics/collision_shape_2d.h"
 #include "engine/scene_file.h"
@@ -65,6 +66,7 @@ bool SceneTree::has_trace_error() const {
 }
 
 int SceneTree::advance(double elapsed) {
+    note_frame_beat();
     if (has_trace_error()) return 0;
     if (local_trace) {
         local_trace->set_context(frame_, physics_tick_);

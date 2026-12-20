@@ -77,6 +77,8 @@ public:
     void toggle_filter_has_space();
     void set_search_query(std::string q);
 
+    // Names the next hosted room after `name` instead of the player.
+    void set_host_room_name(std::string name) { host_room_name_ = std::move(name); }
     void start_hosting(int max_players = 4);
     void toggle_hosted_wan_port();
     void cycle_hosted_region(int step = 1);
@@ -168,6 +170,7 @@ private:
     std::string pulled_scene_;
     std::string pending_scene_change_;
     bool scene_hold_ = false;
+    std::string host_room_name_;
     std::vector<std::string> pending_join_match_peers_;
     std::shared_ptr<detail::GameChannelState> client_game_channel_;
     std::deque<std::string> client_pending_game_inbox_;

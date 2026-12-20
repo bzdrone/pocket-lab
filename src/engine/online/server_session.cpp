@@ -285,7 +285,7 @@ void ServerSession::start_hosting(int max_players) {
     config_.address = ip;
     config_.port = default_port_;
     config_.wan_port = preferred_wan_port_;
-    config_.display_name = make_room_name(account_.get_display_name());
+    config_.display_name = make_room_name(host_room_name_.empty() ? account_.get_display_name() : host_room_name_);
     config_.max_players = max_players > 0 ? std::clamp(max_players, 1, 10000) : 0;
     config_.players = 1;
     if (config_.max_players > 0 && config_.players > config_.max_players) {

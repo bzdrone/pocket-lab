@@ -139,6 +139,8 @@ scripts/pl build
 scripts/pl test
 scripts/pl run menu
 scripts/pl run menu local-gs
+scripts/pl party 4
+scripts/pl party replay 2 --gdb
 scripts/pl build retro
 scripts/pl package retro
 scripts/pl package windows
@@ -416,6 +418,27 @@ while investigating a difference, regenerate the reference trace with the
 new calls in place. The input recording itself is separate; if the replay
 boundary hasn't changed, it can be used again.
 
+#### Several windows
+
+`scripts/pl party [N]` builds the debug preset and opens N windows (2 to
+4, default 4) on this computer, each with its own save directory
+`build/party/p<K>` and its own `--server-port`. The first run signs each
+window in as a new guest on the development service (`--service-url URL`
+picks another, such as a local game service). Window 1 hosts a room with
+a fresh name, the others find and join it, and once all are in the room
+opens the rally (`--room-scene NAME` for another game). Each window
+records its own session; `scripts/pl party replay K` plays window K's
+newest recording alone, and `--gdb` runs it under GDB. The launch
+options behind this are `--host-room NAME --players N` and
+`--join-room NAME`, recorded with the session so playback meets the room
+the same way.
+
+`--replay FILE --screenshot OUT --frames N` saves what the window showed
+at frame N, then stops. Debug builds stop in the debugger when one frame
+runs over two seconds and print a warning without one (on Windows, GDB
+stops in the watchdog's thread: `thread 1` then `bt` shows the frame).
+`--watchdog SECONDS` changes the limit, and 0 turns it off.
+
 ### Test scenes
 
 The window shows the 720×480 game screen, letterboxed to fit if the
@@ -548,6 +571,7 @@ SDL chooses X11 on the Chromebook by default. To try Wayland:
 | `src/platform/sdl3/` | The SDL3 platform: window, input, drawing |
 | `src/platform/sdl2/` | The SDL2 platform for the Knulli handheld: window, keys and gamepad, drawing |
 | `src/engine/online/` | The online account, the game services client, the credential file, JSON and SHA-256 |
+| `src/platform/debug/` | The frame watchdog that stops a debug build in a slow frame |
 | `src/platform/curl/` | HTTPS through static libcurl (Schannel on Windows, mbedTLS on handheld/Linux) |
 | `src/features/` | Vehicle combat, teams, weapons, healing, damage attribution, graph navigation, and shared multiplayer sessions |
 | `src/game/` | Lab entry point, menu picker, common game nodes, and side and input scene code |

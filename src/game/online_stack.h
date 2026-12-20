@@ -8,6 +8,7 @@
 #include "engine/online/local_ip.h"
 #include "engine/online/online_account.h"
 #include "engine/recording.h"
+#include "game/room_autopilot.h"
 
 namespace pocket {
 
@@ -27,6 +28,7 @@ public:
         int server_port = 0;
         int wan_port = 0;
         std::string service_url_override;
+        RoomAutopilot::Plan room;  // meets other windows without the menus
         bool record(Recording& recording);
     };
 
@@ -45,7 +47,8 @@ public:
 
     // Sets tree.online and adds the account's per-frame sync, then with
     // `services` the score reporter, the server session and the game
-    // sessions, after the nodes already there.
+    // sessions, after the nodes already there, and the room autopilot when
+    // the settings plan to host or join a room.
     void add_nodes(SceneTree& tree, SaveData& saves, bool services = true);
     // Leaves any room and settles any request, then removes the nodes.
     // Playback only removes them, and clears tree.online.
