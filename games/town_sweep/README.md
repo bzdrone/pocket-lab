@@ -168,34 +168,6 @@ of a prediction or simulate packet loss.
 
 ## Known issues and open work
 
-- **Heading/rotation mismatch in `Vehicle` (`src/features/vehicle_combat.cpp`):**
-  `show_heading()` rotates the `Hull` and `Turret` `Sprite2D` nodes by the
-  remainder angle so they point smoothly at the exact continuous heading, while
-  `steer()` and firing still snap to the nearest 22.5° sprite column (`shown()`),
-  creating up to an ±11.25° visual-vs.-movement/aim discrepancy. Needs a
-  decision: drive and fire along exact headings, or drop remainder sprite
-  rotation so visuals match the 16 snapped directions.
-- **No collider on the central plaza fountain:** `Streets::_draw` draws the
-  88×72 tiled plaza island and fountain at `(440, 240)`, but `old_town.scene`
-  places no static collider there. Bots route around it on the road graph, while
-  the player can drive straight through the fountain.
-- **No `PauseMenu` in Town Sweep:** Pressing `Select`/`Esc` exits
-  straight back to the menu (or quits when launched directly) rather than
-  opening a pause menu as `scenes/side.scene` does.
-- **Previs parity and unused assets:**
-  - Powerups and score pickups are statically placed at startup (`lifetime` is
-    supported in code but unused in `townsweep.scene`). `assets/sfx/item-spawn.wav`
-    is imported but not yet triggered, and the Bonus Star icon (frame `98` on
-    `town-sweep-units-48.png`) is unused while `Pickup` draws procedural circles.
-  - Old Town currently has 4 waves (12 enemies) vs. the previs's 5
-    waves (16 enemies), a fixed player turret (`turret_turn_speed = 0`), pulsing
-    circle arrival markers rather than directional road chevrons, and no wrecks
-    or scorch marks.
-  - Continuous tank engine audio (`engine-loop.wav`) is deferred to a later
-    audio pass.
-- **Feature config drift:** `game.conf` lists `CONFIG_VEHICLE_COMBAT`,
-  `CONFIG_TEAMS` and `CONFIG_DAMAGE_ATTRIBUTION`, but omits navigation even
-  though `town_sweep.cpp` directly uses `features/navigation.h`. Runtime
-  `game.yaml` feature validation is still pending (see [PLAN.md](../../PLAN.md)).
-- **Playtest tuning:** Shooting feel, waves, powerups and road-graph bots need
-  an end-to-end handheld and desktop playtest pass.
+See the [Town Sweep plan](PLAN.md#known-issues-and-open-work) for
+known issues, tuning and playtests, and the [kit plan](../../src/features/PLAN.md#feature-selection)
+for runtime feature validation.

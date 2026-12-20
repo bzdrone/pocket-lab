@@ -1,0 +1,156 @@
+# Time to Spare plan
+
+[Project plan](../../PLAN.md) / [Game guide](README.md) / [Kit plan](../../src/features/PLAN.md)
+
+## Next
+
+Play through all eight stages before building Slice 3. Check whether the
+Stage 1 surplus gives drivers meaningful Service Park choices, whether
+three retries are fair after a poor tyre choice and whether checkpoint
+bonuses call for shorter pars. A signed-in finish has reached the
+development service. A DNF there remains untested.
+
+For [multiplayer](#multiplayer), first verify the shared session with
+Town Sweep, then try one stage with four drivers.
+
+## First playable
+
+[Time to Spare](README.md) is a top-down rally game.
+Slice 1 is in place: eight playable stages across two rounds (`Tarmac`,
+`Gravel`, `Mud`, `Ice` in Round 1, plus ~2× longer hairpin/S-section variants in
+Round 2) in `time_to_spare.scene`, a 4×4 `(TerrainMaterial, TyreKind)` handling
+matrix (`Street`, `Gravel`, `Mud`, `Spiked`), localized surface patch overrides,
+surface-derived tyre tracks/spray, following camera with lead/shake, non-blocking
+top toast banners, and a 32-heading rally car sprite sheet exported from
+`video-toolkit`. Live tyre (`T` / L bumper) and stage (`N` / North button)
+cycling are available in opt-in practice scenes only.
+
+**Slice 2 is in place:** Stage 1 → 8 progression, Time Bank, Service Park tyre
+and engine purchases, checkpoints about 1,500 units apart that each add 2.0 s,
+and 3 retries per run that preserve bank and gear; `TIME UP` with none left is
+a DNF. The local Top 10 is shown after a finish or DNF and ranks finishes by
+net banked time after purchases, then DNFs by stage reached (see
+[docs/LEADERBOARDS.md](../../docs/LEADERBOARDS.md)). Prices, par timers, the
+checkpoint boost and the retry count need a hand playtest; the 25 checkpoints
+add up to 50 s over a run, so pars may need trimming.
+
+The First Playable roadmap continues with:
+- **Slice 3:** Race pacing (`3 - 2 - 1 - GO!`, upcoming-corner pace notes) and
+  rally audio exported from `video-toolkit/lib/time-to-spare/audio.ts`.
+- **Slice 4:** Title screen, economy/timer balance pass, and `handheld-arm64`
+  (SDL2) verification.
+
+Keep rally rules, stage progression, and terrain-material handling in
+`games/time_to_spare/` until a concrete second consumer justifies extracting a
+shared terrain interface. The local board remains independent of the
+online reporting path.
+
+## Solo score reporting
+
+Full Stage 1→8 runs report scores, scored by net remaining banked extra time
+after buying gear/upgrades; since 2026-12-12 a run that uses up its 3
+retries reports too, as a DNF ranked below every finish.
+A separate game services backend owns the public board. Pocket Lab
+queues signed-in finishes and DNFs for `time-to-spare` ruleset `1`, and
+reports on Windows without blocking the game. Ruleset 1 is the game's
+work-in-progress ruleset, so it changes in place until it is released. The
+backend has been asked for a standing WIP ruleset (ruleset `2` next) or an
+explicit dev ruleset.
+The development deployment accepts ruleset 1 scores up to 836,000, and a
+signed-in Windows finish posted there end to end on 2026-12-12.
+
+## Multiplayer
+
+Support up to four drivers including the host, one per device in the
+existing room. Drivers start together, can collide and compete on banked
+time. Late arrivals and drivers who run out of time can drive unranked
+until the next stage. Keep solo and practice unchanged for this slice.
+
+### Stage flow
+
+- **Grid.** Use two rows of two. The road is 104 units wide and four
+  28-unit collision circles need at least 112 side by side. Rotate grid
+  positions each stage to share the front row. Give each driver a persistent
+  number and colour, with a marker on the progress bar.
+- **Countdown.** Once the starters have loaded, show `3 - 2 - 1 - GO!`
+  before every stage. Let drivers hold throttle. All cars stay still and
+  all clocks stay full through 1. Opening a menu leaves the race running.
+- **Race.** Keep the existing handling, ordered checkpoints and +2 s
+  bonuses. Resolve contact between racing cars on the host. Playtest
+  whether bumping and blocking are fun, especially through narrow turns.
+  Each driver has their own clock, tyres, engine and Time Bank.
+- **Finish.** Bank the remaining time in tenths, clear the car from the
+  racing line and show who is still racing. A finish or timeout affects
+  only that driver. Skip mid-stage retries in multiplayer.
+- **Service Park.** When every competing driver has finished, timed out
+  or left, let each driver shop independently. Ready locks in purchases.
+  Advance when all are ready or a visible deadline expires, keeping the
+  last confirmed setup. After stage eight go straight to results.
+
+### Joining and running out of time
+
+The host admits a room member into a free slot and sends the current
+stage, phase, start tick, standings and cars. A driver loaded before GO
+can take an open grid position for that start. From GO onwards, spawn a
+new arrival at the start line as soon as the course loads, with no second
+countdown. During service, join the next grid. If the phase changes during
+loading, use the latest host state.
+
+Use one **unranked** driving mode for mid-stage arrivals and timeouts.
+On timeout, leave the driver in control without resetting the car. Show
+`UNRANKED` and explain when scoring resumes. Try fading these cars and
+disabling contact with competitors to prevent blocking. Unranked drivers
+earn no time or place for this stage and never hold up its end. The next
+GO restores eligibility and contact for everyone. Keep existing banks
+and gear. New arrivals start with the standard setup and zero bank.
+
+A disconnect removes that driver from the race and readiness checks.
+Keep their result by member ID so reconnecting cannot undo a timeout or
+duplicate a payout. End the rally if the host leaves.
+
+### Standings
+
+Rank the rally by Time Bank left after purchases. Equal banks share a
+place. A missed stage adds zero and leaves prior earnings intact. Only
+include drivers with a ranked start in the final standings. Keep these
+results separate from both the solo Top 10 and online submission.
+
+**Open question.** Should stage placement add bonus seconds to the bank?
+First playtest without bonuses. Then try a small, separately displayed
+award for finish order among ranked starters. Check whether it makes
+passing worth the risk and whether the leader can buy an unbeatable
+equipment advantage.
+
+### Rally simulation
+
+Use the [kit session and timing code](../../src/features/PLAN.md#multiplayer-sessions)
+for admission, slot assignment and scheduling GO.
+
+Keep the countdown cues, grid, contact rules, course and driver states
+in [Time to Spare](time_to_spare.cpp). Use the same handling code for
+per-tick `RallyInput` commands in solo play, client prediction and server
+simulation. Bind the camera and HUD to the local slot.
+Send all active cars and progress in snapshots. Predict the local car and
+correct it against host results, including impacts. Interpolate rivals.
+The host validates checkpoints, finishes and purchases.
+
+### Timing and verification
+
+Send a reliable future GO tick with enough lead for three full seconds.
+At 60 Hz with GO at tick 780, show 3 at 600, 2 at 660 and 1 at 720. Derive
+cues from the estimated server tick. Keep networking and input live.
+Accept held controls for tick 780 in advance. Gate movement, contacts,
+checkpoints and the first clock deduction together before stepping any
+car. Use the same input lead for host and peers. Reject stale commands
+from a past rally, stage or previous occupant of a slot.
+
+1. Verify the [shared session](../../src/features/PLAN.md#multiplayer-sessions)
+   with Town Sweep before introducing rally simulation.
+2. Run one stage with four virtual clients under uneven latency. Verify
+   no motion or clock loss through tick 779, launch on 780, consistent
+   contact results and immediate unranked driving for a mid-stage join.
+3. Check that a timeout and late arrival can drive without affecting
+   scoring or delaying service. Both must start the next stage ranked.
+   Exercise eight stages with purchases, a reconnect and a tie. Verify
+   no solo scores are written. Playtest grid advantage, blocking and
+   impact corrections on two and four devices.

@@ -12,9 +12,9 @@ vehicle/foot/aircraft transitions, and
 consumer** of material-driven physics (packed ice, snowbank verge, hard snow
 bank, and frozen lake interacting with gravel vs. spiked tyres). **Town Sweep**
 (`games/town_sweep/`) exercises passable roads versus impassable blocks without
-surface traction tables. Per [PLAN.md](../PLAN.md), rally handling and course
-geometry stay game-owned until a concrete second consumer (such as Command Seat
-or Wheels Up 2D) justifies extracting a shared kit terrain-material interface.
+surface traction tables. Per the [rally plan](../games/time_to_spare/PLAN.md#first-playable),
+rally handling and course geometry stay game-owned until a second game,
+such as Command Seat or Wheels Up 2D, needs a shared terrain interface.
 
 ## Core insight
 
@@ -62,7 +62,7 @@ kind and equipment.
   out of sync. Edge weights must preserve heuristic admissibility: if a paved
   road or boosted surface makes an edge cheaper than its geometric length, the
   planner must either scale the heuristic by the minimum possible cost factor
-  or use Dijkstra (see the known limitation noted in [PLAN.md](../PLAN.md)).
+  or use Dijkstra (see the [kit navigation plan](../src/features/PLAN.md#navigation-and-steering)).
 - **TM5 — Presentation and audio as derived views.** Surface visuals, tyre
   tracks, dust/mud/snow spray, and surface audio (crunch, squeal, stud chatter,
   ice hiss) observe the same authoritative material query and slip state without

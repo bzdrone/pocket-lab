@@ -36,14 +36,16 @@ The engine and kit together form the platform. "Domain" means the PLE
 domain: the family of games the platform serves. The
 [PLE domain analysis](docs/PLE-DOMAIN.md) records the scope, terms and
 feature model; other files in `docs/` analyse single areas such as
-weapons and vehicles.
+weapons and vehicles. The [project plan](PLAN.md) links to the
+[engine](src/engine/PLAN.md), [kit](src/features/PLAN.md) and individual
+game plans.
 
 ## Engine design references
 
 Pocket Lab implements its own C++ engine. [Godot](https://godotengine.org/)
 inspires the scene tree, node lifecycle and signals. Erin Catto’s
 [Box2D v3.2.0](https://github.com/erincatto/box2d/tree/v3.2.0) is the
-design reference for [physics rollback](PLAN.md#co-op-town-sweep-rollback-and-selective-prediction).
+design reference for [physics rollback](games/town_sweep/PLAN.md#co-op-town-sweep-rollback-and-selective-prediction).
 We study how it restores a world, keeps collision data consistent when a
 game moves a body, and tests that simulation resumes correctly. Building
 Pocket Lab requires neither engine.

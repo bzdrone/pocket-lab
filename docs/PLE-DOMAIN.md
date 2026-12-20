@@ -22,8 +22,8 @@ genre-level knowledge. It does not ask for, use or record specifics from
 commercial games the user has worked on (their designs, numbers, code or
 internal practices); the games here are original.
 
-Decisions and the order of work stay in [PLAN.md](../PLAN.md) ("Product
-line direction"). [Product line scoping](PLE-SCOPING.md) maps games
+The [project plan](../PLAN.md) sets the order of work and links to
+engine, kit and game decisions. [Product line scoping](PLE-SCOPING.md) maps games
 and reference projects (drivers) to candidate platform features and
 game-owned policy.
 Focused analyses of single areas: [weapons](WEAPONS.md),

@@ -123,10 +123,9 @@ clears never bank time or submit records.
 - **Slice 2 (built):** Stage 1 → 8 progression, Time Bank, Service Park,
   checkpoint time boosts, limited retries with DNF results, and the local
   Top 10 on the results screen.
-- **Slice 3:** Race pacing (`3 - 2 - 1 - GO!`, upcoming-corner pace notes) and
-  rally audio exported from `video-toolkit/lib/time-to-spare/audio.ts`.
-- **Slice 4:** Title screen, economy/timer balance pass, and `handheld-arm64`
-  (SDL2) verification.
+
+See the [game plan](PLAN.md#first-playable) for the remaining slices and
+the [multiplayer proposal](PLAN.md#multiplayer) for four-player racing.
 
 ## Files
 

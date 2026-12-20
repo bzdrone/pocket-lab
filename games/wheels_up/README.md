@@ -131,5 +131,5 @@ the selected clip changes. Scene exit fades the active tracks.
 through boarding and flight. It also checks handoffs, takeoff, dispatch,
 jeep travel time, capture and retry. First-run guidance, chase balance,
 handling and handheld controls still need a hand playtest. See the
-[first playable plan](../../PLAN.md#wheels-up-2d--proposed-first-playable)
+[first playable plan](PLAN.md#first-playable)
 for the scope and open work.
