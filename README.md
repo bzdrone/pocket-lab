@@ -124,7 +124,12 @@ Pocket Lab is public, so a tagged release is public too. Pushing only the
 
 ### Workflow helper
 
-`scripts/pl` wraps the build, test, run and handheld workflows:
+`scripts/pl` works in MSYS2 and Git Bash. It finds UCRT64 under
+`/ucrt64/bin` in MSYS2 or in the default MSYS2 installation from Git Bash.
+For a custom installation in Git Bash, add its `ucrt64/bin` directory
+to `PATH`.
+
+The helper wraps the build, test, run and handheld workflows.
 
 ```sh
 scripts/pl help

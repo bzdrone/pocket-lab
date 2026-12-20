@@ -27,7 +27,14 @@ is_msys=0
 case "$(uname -s)" in
   MINGW*|MSYS*|CYGWIN*)
     is_msys=1
-    [ -d /ucrt64/bin ] && PATH="/ucrt64/bin:$PATH"
+    # Git Bash has its own /, so try the default MSYS2 install there too.
+    # GCC's helpers need the UCRT64 DLLs even when CMake cached the compiler.
+    for bin in /ucrt64/bin /c/msys64/ucrt64/bin; do
+      if [ -x "$bin/c++.exe" ]; then
+        PATH="$bin:$PATH"
+        break
+      fi
+    done
     DEFAULT_PRESET="windows-native"
     BIN_NAME="pocket_lab.exe"
     ;;
@@ -68,7 +75,7 @@ Verbs:
   help                   Show this help
 
 Optional local/pl.env variables:
-  PL_PRESET    Default CMake preset (MSYS2: windows-native, Linux: native-debug)
+  PL_PRESET    Default CMake preset (MSYS2/Git Bash: windows-native, Linux: native-debug)
   PL_SCENE     Default scene for `pl run` (default: menu)
   PL_LOCAL_URL Default --service-url for `pl run ... local-gs` (default: http://127.0.0.1:8080)
   PL_RG_HOST   Handheld Samba host used if PL_RG_PORTS is unset
@@ -201,9 +208,6 @@ cmd_package_windows() {
   if [ "$is_msys" -ne 1 ]; then
     echo "pl package windows: run on Windows, from MSYS2 or Git Bash." >&2
     return 1
-  fi
-  if ! command -v gcc >/dev/null && [ -d /c/msys64/ucrt64/bin ]; then
-    PATH="/c/msys64/ucrt64/bin:$PATH"
   fi
   cmd_build_preset windows-native
   local py=python3
