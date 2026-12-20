@@ -115,6 +115,9 @@ public:
     // Takes over an admitted slot's channel and sends it the session
     // welcome before any game message. Replaces that slot's old channel.
     virtual bool add_client(int slot, std::unique_ptr<Connection> conn) = 0;
+    // Names the member about to take `slot` in add_client, for games that
+    // keep a member's result across a reconnect.
+    virtual void set_member(int /*slot*/, const std::string& /*member_id*/) {}
     virtual bool is_client_connected(int slot) const = 0;
     virtual void step_tick() = 0;
 };
@@ -157,6 +160,9 @@ public:
 
     void enter_match(SceneTree& tree);
     void leave_match(SceneTree& tree);
+    // Leaves the match screen for the room's own next scene if it has one
+    // waiting, else the Room screen, or Servers once the room is gone.
+    void return_to_room(SceneTree& tree);
 
     bool is_active() const { return client_ != nullptr; }
     bool is_hosting() const { return host_ != nullptr; }

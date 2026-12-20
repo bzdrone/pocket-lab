@@ -12,9 +12,8 @@ development service. A DNF there remains untested.
 
 For [multiplayer](#multiplayer), the shared session is verified with
 Town Sweep, a stage holds [several cars](#several-cars-first) and
-[one networked stage](#one-networked-stage) runs with four virtual
-drivers. Next, a full eight-stage rally; it needs the Service Park
-deadline [open question](#open-questions) decided first.
+a [networked rally](#a-networked-rally) runs eight stages with virtual
+drivers. Next, play it on several windows and devices.
 
 ## First playable
 
@@ -88,10 +87,11 @@ until the next stage. Keep solo and practice unchanged for this slice.
   racing line and show who is still racing. A finish or timeout affects
   only that driver. Skip mid-stage retries in multiplayer.
 - **Service Park.** When every competing driver has finished, timed out
-  or left, let each driver shop independently. Ready locks in purchases.
-  Advance when all are ready or a visible deadline expires, keeping the
-  last confirmed setup (see [open questions](#open-questions)). After
-  stage eight go straight to results.
+  or left, let each driver shop independently. Each purchase is charged
+  to the bank at once and stays fitted. Advance when all are ready or a
+  visible deadline expires; Ready only advances sooner, and at the
+  deadline each car keeps what is fitted. After stage eight go straight
+  to results.
 
 ### Joining and running out of time
 
@@ -113,8 +113,13 @@ and gear. New arrivals start with the standard setup and zero bank.
 
 A disconnect removes that driver from the race and readiness checks.
 Keep their result by member ID so reconnecting cannot undo a timeout or
-duplicate a payout. End the rally if the host leaves (see
-[open questions](#open-questions)).
+duplicate a payout. If the host leaves, end the rally: show the standings
+so far from the last snapshot, then return to the room on a key press.
+
+Each device records its rally like any other session. The recording
+holds what its sockets received, so a driver's playback runs from the
+host's snapshots and the host's from every driver's inputs (see
+[replays](../../README.md#local-replay-experiment-sdl3)).
 
 ### Standings
 
@@ -157,9 +162,9 @@ Send all active cars and progress in snapshots. Predict the local car and
 correct it against host results, including impacts. Interpolate rivals.
 The host validates checkpoints, finishes and purchases.
 
-### One networked stage
+### A networked rally
 
-One stage runs over the [kit session](../../src/features/PLAN.md#multiplayer-sessions)
+The rally runs over the [kit session](../../src/features/PLAN.md#multiplayer-sessions)
 in [`rally_net.cpp`](rally_net.cpp) when a room with other members opens
 the rally:
 
@@ -186,8 +191,27 @@ touch without overlapping, and every driver agreeing with the host once
 the cars coast to a stop. A second run covers a starter who misses the
 loading deadline, a mid-stage join and a stale command.
 
-Not yet: Service Park, standings, the next stage, keeping a result by
-member ID across a reconnect, and a playtest on real devices.
+Once every ranked driver has finished or run out of time, the host opens
+the Service Park for 30 s. Each driver's purchases and refits go to the
+host, which charges the bank at once; Ready only ends the wait sooner.
+Then every loaded driver takes the next grid, ranked, with the front row
+rotated. After stage eight every driver sees the final standings by
+bank, equal banks sharing a place, and returns to the room on a key
+press. A networked rally saves no solo score and spends no retries. A
+member who leaves keeps their bank, gear and stages by member ID; back
+after GO, they drive the rest of that stage unranked, so a reconnect
+cannot undo a timeout or repeat a payout. If the host goes, a driver
+keeps the standings so far on screen until a key press: the room's
+scene change waits for it.
+
+A third `rally_net_tests` run drives eight stages with three drivers: a
+purchase that stands through a missed Ready and the deadline, a driver
+who times out each stage and still starts the next one ranked, a
+reconnect in stage three, a tie, the final standings on every device,
+no saves, and the standings kept after the host's channel closes.
+
+Not yet: a playtest on real devices (see
+[local multi-window sessions](../../src/features/PLAN.md#local-multi-window-sessions)).
 
 ### Timing and verification
 
@@ -221,14 +245,5 @@ from a past rally, stage or previous occupant of a slot.
   displayed award for finish order among ranked starters. Check whether
   it makes passing worth the risk and whether the leader can buy an
   unbeatable equipment advantage.
-- **Service Park deadline.** If a driver buys gear but has not pressed
-  Ready when the deadline expires, do those purchases stand, or does the
-  car keep its setup from before the visit? Decide whether the bank is
-  charged at each purchase or at Ready.
-- **Host leaving.** When the host leaves, do drivers see the standings so
-  far, or only return to the room?
 - **Handheld host.** Can a handheld host a rally, or only drive in one?
   Measure host frame time with four cars on the handheld before deciding.
-- **Replays.** Are multiplayer rallies recorded? A recording needs every
-  driver's inputs or the host's snapshots. If not, say that this slice
-  does not record them.

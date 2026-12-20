@@ -134,7 +134,7 @@ the [multiplayer proposal](PLAN.md#multiplayer) for four-player racing.
   a `RallyDriver` per car slot, `RallyHud`, 4×4 handling matrix, and
   registration.
 - `rally_net.cpp` (declared in `src/game/rally_net.h`): `RallyServer`,
-  `RallyClient` and `RallyNetSession`, one networked stage for up to four
+  `RallyClient` and `RallyNetSession`, a networked eight-stage rally for up to four
   drivers in a room.
 - `scenes/time_to_spare.scene`: multi-surface rally scene, copied into the
   executable's `scenes/` folder at build time.

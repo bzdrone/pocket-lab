@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <string>
 
+#include "engine/online/server_session.h"
 #include "engine/scene_file.h"
 #include "engine/state_buffer.h"
 #include "game/common.h"
@@ -22,9 +23,9 @@ constexpr size_t kMaxQueuedInputs = 120;
 
 // Rally game messages share each game channel with the kit's session
 // messages, numbered below kSessionMessageBase.
-enum class RallyMsg : uint8_t { Loaded = 1, Input = 2, Start = 3, Snapshot = 4 };
+enum class RallyMsg : uint8_t { Loaded = 1, Input = 2, Start = 3, Snapshot = 4, Shop = 5 };
 
-enum DriverFlags : uint8_t { kRanked = 1, kOnStage = 2 };
+enum DriverFlags : uint8_t { kRanked = 1, kOnStage = 2, kReady = 4, kOwnsEngine = 8 };
 
 void put_input(StateBuffer& out, const RallyInput& input) {
     out.put(input.steer);
@@ -102,10 +103,52 @@ RallyServer::ClientSlot* RallyServer::find_client(int slot) {
     return nullptr;
 }
 
+void RallyServer::set_member(int slot, const std::string& member_id) {
+    if (slot >= 0 && slot < slot_count_) members_[static_cast<size_t>(slot)] = member_id;
+}
+
+// A returning member gets back their bank, gear and stages, never this
+// stage's payout twice: after GO a reconnect drives unranked.
+void RallyServer::keep_result(int slot) {
+    RallyStage* rally = stage();
+    const RallyDriver* driver = rally ? rally->get_driver(slot) : nullptr;
+    const std::string& member = members_[static_cast<size_t>(slot)];
+    if (!driver || member.empty()) return;
+    std::erase_if(kept_, [&](const KeptResult& k) { return k.member_id == member; });
+    KeptResult kept{member, *driver, TyreKind::Street, false};
+    if (const RallyCar* car = find_rally_car(world_.get(), slot)) {
+        kept.tyre = car->get_tyre();
+        kept.engine = car->has_engine_upgrade();
+    }
+    kept_.push_back(std::move(kept));
+}
+
 bool RallyServer::add_client(int slot, std::unique_ptr<Connection> conn) {
     RallyStage* rally = stage();
     if (!rally || !conn || slot < 0 || slot >= slot_count_) return false;
     std::erase_if(clients_, [slot](const ClientSlot& c) { return c.slot == slot; });
+    // A new member starts with the standard setup and an empty bank.
+    RallyDriver driver;
+    TyreKind tyre = TyreKind::Street;
+    bool engine = false;
+    const std::string& member = members_[static_cast<size_t>(slot)];
+    for (auto it = kept_.begin(); it != kept_.end(); ++it) {
+        if (member.empty() || it->member_id != member) continue;
+        driver.bank = it->driver.bank;
+        driver.completed_stages = it->driver.completed_stages;
+        driver.owned_tyres = it->driver.owned_tyres;
+        driver.owns_engine_upgrade = it->driver.owns_engine_upgrade;
+        driver.ranked_starts = it->driver.ranked_starts;
+        tyre = it->tyre;
+        engine = it->engine;
+        kept_.erase(it);
+        break;
+    }
+    *rally->edit_driver(slot) = driver;
+    if (RallyCar* car = rally->spawn_car(slot)) {
+        car->set_tyre(tyre);
+        car->set_engine_upgraded(engine);
+    }
     rally->park_driver(slot);
     ClientSlot entry;
     entry.slot = slot;
@@ -170,6 +213,12 @@ void RallyServer::handle_message(ClientSlot& client, std::string_view raw) {
         else place_late_arrival(client);
         return;
     }
+    if (type == RallyMsg::Shop) {
+        uint8_t item = 0;
+        in.get(item);
+        if (in.ok()) stage()->host_shop(client.slot, item);
+        return;
+    }
     if (type == RallyMsg::Input) {
         TimedInput timed;
         in.get(timed.tick);
@@ -203,7 +252,11 @@ void RallyServer::settle_grid() {
 
 void RallyServer::place_late_arrival(ClientSlot& client) {
     RallyStage* rally = stage();
-    if (get_tick() < rally->get_go_tick()) {
+    if (rally->get_phase() != RallyStage::Phase::Racing) {
+        rally->place_in_service(client.slot);  // joins the next grid
+        return;
+    }
+    if (rally->get_go_tick() == 0 || get_tick() < rally->get_go_tick()) {
         // Still before GO: take the next free grid position.
         for (int grid = 0; grid < 4; ++grid) {
             if (!rally->is_grid_taken(grid)) {
@@ -230,6 +283,7 @@ void RallyServer::step_tick() {
     // A disconnect removes that driver from the race and the loading wait.
     for (const ClientSlot& client : clients_) {
         if (!client.conn || client.conn->get_state() == Connection::State::Closed) {
+            keep_result(client.slot);
             rally->park_driver(client.slot);
             gate_.drop_slot(client.slot);
         }
@@ -260,15 +314,29 @@ void RallyServer::step_tick() {
     }
 
     world_->step_physics();
+    // After service every loaded driver takes the next grid, ranked.
+    if (rally->take_next_stage() != 0) {
+        std::vector<int> slots;
+        for (const ClientSlot& client : clients_) slots.push_back(client.slot);
+        gate_.begin(slots, get_tick());
+        for (const ClientSlot& client : clients_) {
+            if (client.loaded) gate_.mark_ready(client.slot);
+        }
+        settle_grid();
+    }
     for (ClientSlot& client : clients_) send_snapshot(client, tick);
 }
 
 void RallyServer::send_snapshot(ClientSlot& client, uint64_t tick) {
     const RallyStage* rally = stage();
     StateBuffer msg;
+    const RallyCourse* course = find_rally_course(world_.get());
     msg.put(RallyMsg::Snapshot);
     msg.put(tick);
     msg.put(rally->get_go_tick());
+    msg.put(static_cast<uint8_t>(rally->get_phase()));
+    msg.put(static_cast<uint8_t>(course ? course->get_stage() : 1));
+    msg.put(rally->get_service_deadline());
     uint8_t count = 0;
     for (int slot = 0; slot < rally->get_driver_count(); ++slot) {
         const RallyDriver* driver = rally->get_driver(slot);
@@ -280,11 +348,15 @@ void RallyServer::send_snapshot(ClientSlot& client, uint64_t tick) {
         const RallyCar* car = find_rally_car(world_.get(), slot);
         if (!driver || !driver->present || !car) continue;
         msg.put(static_cast<uint8_t>(slot));
-        msg.put(static_cast<uint8_t>((driver->ranked ? kRanked : 0) | (driver->on_stage ? kOnStage : 0)));
+        msg.put(static_cast<uint8_t>((driver->ranked ? kRanked : 0) | (driver->on_stage ? kOnStage : 0) |
+                                     (driver->ready ? kReady : 0) | (driver->owns_engine_upgrade ? kOwnsEngine : 0)));
         msg.put(driver->time_remaining);
         msg.put(driver->time_to_spare);
         msg.put(static_cast<uint8_t>(driver->checkpoints_crossed));
         msg.put(driver->bank);
+        msg.put(static_cast<uint8_t>(driver->completed_stages));
+        msg.put(static_cast<uint8_t>(driver->owned_tyres));
+        msg.put(static_cast<uint8_t>(driver->ranked_starts));
         StateBuffer state;
         car->write_state(state);
         msg.put_bytes(state.as_string_view().data(), state.size());
@@ -297,6 +369,7 @@ void RallyServer::send_snapshot(ClientSlot& client, uint64_t tick) {
 RallyClient::RallyClient(std::unique_ptr<Connection> conn) : conn_(std::move(conn)) {}
 
 RallyClient::~RallyClient() = default;
+
 
 RallyClient::Rival& RallyClient::rival(int slot) {
     for (Rival& r : rivals_) {
@@ -320,6 +393,10 @@ void RallyClient::handle_welcome(SceneTree& client_tree, const SessionWelcome& w
     local_fresh_ = false;
     loaded_sent_ = false;
     if (RallyStage* rally = find_rally_stage(&client_tree)) rally->begin_client(slot_count_, local_slot_);
+    // A joined device keeps the rally on screen when the room moves on, so
+    // the standings can show first.
+    ServerSession* session = client_tree.server_session;
+    if (session && session->get_mode() == ServerSession::Mode::Joined) session->hold_scene_changes(true);
 }
 
 void RallyClient::poll_network(SceneTree& client_tree) {
@@ -359,11 +436,19 @@ void RallyClient::handle_snapshot(SceneTree& client_tree, StateBuffer& in) {
     if (!rally) return;
     uint64_t tick = 0;
     uint64_t go = 0;
+    uint8_t phase = 0;
+    uint8_t stage_number = 1;
+    uint64_t service_deadline = 0;
     uint8_t count = 0;
     in.get(tick);
     in.get(go);
+    in.get(phase);
+    in.get(stage_number);
+    in.get(service_deadline);
     in.get(count);
     if (!in.ok() || tick < server_tick_.get_last()) return;
+    if (phase > static_cast<uint8_t>(RallyStage::Phase::PracticeClear)) return;
+    rally->apply_host_phase(static_cast<RallyStage::Phase>(phase), stage_number, service_deadline);
     server_tick_.on_server_tick(tick);
     if (go != go_tick_) {
         go_tick_ = go;
@@ -376,12 +461,18 @@ void RallyClient::handle_snapshot(SceneTree& client_tree, StateBuffer& in) {
         uint8_t flags = 0;
         RallyDriver state;
         uint8_t checkpoints = 0;
+        uint8_t completed = 0;
+        uint8_t owned_tyres = 1;
+        uint8_t ranked_starts = 0;
         in.get(slot);
         in.get(flags);
         in.get(state.time_remaining);
         in.get(state.time_to_spare);
         in.get(checkpoints);
         in.get(state.bank);
+        in.get(completed);
+        in.get(owned_tyres);
+        in.get(ranked_starts);
         if (!in.ok() || slot >= rally->get_driver_count()) return;
         RallyDriver* driver = rally->edit_driver(slot);
         driver->present = true;
@@ -391,6 +482,11 @@ void RallyClient::handle_snapshot(SceneTree& client_tree, StateBuffer& in) {
         driver->time_to_spare = state.time_to_spare;
         driver->checkpoints_crossed = checkpoints;
         driver->bank = state.bank;
+        driver->ready = (flags & kReady) != 0;
+        driver->owns_engine_upgrade = (flags & kOwnsEngine) != 0;
+        driver->completed_stages = completed;
+        driver->owned_tyres = owned_tyres;
+        driver->ranked_starts = ranked_starts;
         seen.push_back(slot);
 
         StateBuffer car_state;
@@ -488,6 +584,21 @@ void RallyClient::advance_tick(SceneTree& client_tree) {
         loaded_sent_ = true;
     }
 
+    // The host has gone, or the room is taking this device elsewhere: show
+    // the standings so far first.
+    if (!rally->has_host_left() &&
+        ((conn_ && conn_->get_state() == Connection::State::Closed) ||
+         (client_tree.server_session && client_tree.server_session->has_held_scene_change()))) {
+        rally->show_host_left();
+    }
+    if (const int item = rally->take_shop_request(); item >= 0 && conn_ && conn_->is_connected() && occupant_ != 0) {
+        StateBuffer msg;
+        msg.put(RallyMsg::Shop);
+        msg.put(occupant_);
+        msg.put(static_cast<uint8_t>(item));
+        conn_->send(msg.as_string_view(), Delivery::Reliable);
+    }
+
     server_tick_.advance();
     // Stamp controls the same lead ahead of the host on every device.
     next_input_tick_ = std::max(next_input_tick_, server_tick_.get_estimate() + kRallyInputLead);
@@ -530,6 +641,10 @@ std::unique_ptr<MatchServer> RallyNetSession::create_server(const SceneTree& hos
 
 std::unique_ptr<MatchClient> RallyNetSession::create_client(std::unique_ptr<Connection> conn) {
     return std::make_unique<RallyClient>(std::move(conn));
+}
+
+void RallyNetSession::on_match_left(SceneTree& tree) {
+    if (tree.server_session) tree.server_session->hold_scene_changes(false);
 }
 
 RallyNetSession* find_rally_net_session(SceneTree* tree) {

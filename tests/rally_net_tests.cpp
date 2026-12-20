@@ -2,7 +2,9 @@
 // latency: the loading gate and its deadline, a two-by-two grid, the
 // countdown and a launch exactly on the GO tick, host-resolved contact that
 // every driver ends up agreeing with, unranked late arrivals and mid-stage
-// joins, and stale commands from a previous occupant.
+// joins, and stale commands from a previous occupant. Then a full rally:
+// eight stages with Service Park purchases and deadlines, a reconnect that
+// keeps its result, a tie in the standings and no solo score saved.
 
 #include <cmath>
 #include <cstdio>
@@ -12,6 +14,7 @@
 #include <vector>
 
 #include "engine/net/virtual_connection.h"
+#include "engine/save_data.h"
 #include "engine/scene_file.h"
 #include "engine/scene_tree.h"
 #include "engine/state_buffer.h"
@@ -105,8 +108,9 @@ struct Rally {
 
     bool start(int slots) { return server.start(host_tree, slots); }
 
-    Driver& join(int slot, uint64_t delay) {
+    Driver& join(int slot, uint64_t delay, SaveData* saves = nullptr) {
         auto pair = create_virtual_connection_pair();
+        server.set_member(slot, "member-" + std::to_string(slot));
         server.add_client(slot, std::move(pair.a));
         auto delayed = std::make_unique<DelayedConnection>(std::move(pair.b), delay);
         Driver driver;
@@ -115,6 +119,7 @@ struct Rally {
         driver.tree = std::make_unique<SceneTree>();
         driver.tree->registry = &registry;
         driver.tree->res_root = ".";
+        driver.tree->saves = saves;
         SceneError error;
         if (!driver.tree->change_scene_now("res://scenes/time_to_spare.scene", &error)) {
             std::printf("scene error: %s\n", error.to_string().c_str());
@@ -331,12 +336,175 @@ void test_late_loading_and_mid_stage_join() {
     CHECK(rally.server.get_stale_commands() == 1);
 }
 
+// Counts every save, which a networked rally must never make.
+class CountingSaves : public SaveData {
+public:
+    mutable int reads = 0;
+    int writes = 0;
+    std::string read_text(std::string_view, size_t) const override {
+        ++reads;
+        return {};
+    }
+    bool write_text(std::string_view, std::string_view) override {
+        ++writes;
+        return true;
+    }
+    std::string get_local_date() const override { return "2026-12-20"; }
+};
+
+// One press and release, a tick each.
+void tap(Rally& rally, Driver& driver, const char* action) {
+    driver.tree->input().press(action);
+    rally.tick();
+    driver.tree->input().release(action);
+    rally.tick();
+}
+
+Driver* driver_in(Rally& rally, int slot) {
+    Driver* found = nullptr;
+    for (Driver& driver : rally.drivers) {
+        if (driver.slot == slot) found = &driver;  // the newest, after a reconnect
+    }
+    return found;
+}
+
+void test_eight_stage_rally() {
+    const NodeRegistry reg = make_registry();
+    Rally rally(reg);
+    CountingSaves saves;
+    rally.host_tree.saves = &saves;
+    CHECK(rally.start(4));
+    const uint64_t delays[3] = {0, 2, 4};
+    for (int slot = 0; slot < 3; ++slot) rally.join(slot, delays[slot], &saves);
+    rally.drivers[0].steering = true;
+    rally.drivers[1].steering = true;  // slot 2 sits still and runs out of time
+    RallyStage* host = rally.server.stage();
+    SceneTree& world = rally.server.world();
+    const RallyCourse* course = find_rally_course(&world);
+    using Phase = RallyStage::Phase;
+
+    int64_t bank_before_reconnect = 0;
+    for (int stage = 1; stage <= RallyCourse::kStageCount; ++stage) {
+        for (int i = 0; i < 2000 && rally.server.get_go_tick() == 0; ++i) rally.tick();
+        const uint64_t go = rally.server.get_go_tick();
+        CHECK(go != 0 && course->get_stage() == stage);
+        while (rally.server.get_tick() <= go) rally.tick();
+        // Every connected driver starts each stage ranked, whatever happened before.
+        for (int slot = 0; slot < 3; ++slot) {
+            CHECK(host->get_driver(slot)->present && host->get_driver(slot)->ranked);
+            CHECK(host->get_driver(slot)->ranked_starts == stage);
+        }
+        // Long clocks for the two drivers, so they finish.
+        host->edit_driver(0)->time_remaining = 90;
+        host->edit_driver(1)->time_remaining = 90;
+
+        if (stage == 3) {
+            // Slot 1 drops mid-stage and comes back: same bank and stages,
+            // unranked for the rest of this stage.
+            for (int i = 0; i < 60; ++i) rally.tick();
+            bank_before_reconnect = host->get_driver(1)->bank;
+            const int stages_before = host->get_driver(1)->completed_stages;
+            driver_in(rally, 1)->conn->close();
+            for (int i = 0; i < 4; ++i) rally.tick();
+            CHECK(!host->get_driver(1)->present);
+            Driver& back = rally.join(1, 2, &saves);
+            back.steering = true;
+            for (int i = 0; i < 30 && !host->get_driver(1)->present; ++i) rally.tick();
+            CHECK(host->get_driver(1)->present && !host->get_driver(1)->ranked);
+            CHECK(host->get_driver(1)->bank == bank_before_reconnect);
+            CHECK(host->get_driver(1)->completed_stages == stages_before);
+            CHECK(host->get_driver(1)->ranked_starts == stage);
+        }
+
+        for (int i = 0; i < 12000 && host->get_phase() == Phase::Racing; ++i) rally.tick();
+        CHECK(host->get_phase() == (stage < RallyCourse::kStageCount ? Phase::ServicePark : Phase::Results));
+        // A timeout earns nothing for the stage and leaves the bank intact.
+        CHECK(host->get_driver(2)->completed_stages == 0 && host->get_driver(2)->bank == 0);
+        if (stage == 3) {
+            // No payout for the reconnected driver's stage.
+            CHECK(host->get_driver(1)->bank == bank_before_reconnect);
+        } else {
+            CHECK(host->get_driver(0)->completed_stages == stage);
+        }
+        if (stage == RallyCourse::kStageCount) break;
+
+        // Every driver sees the Service Park.
+        for (int i = 0; i < 40; ++i) rally.tick();
+        for (Driver& driver : rally.drivers) {
+            if (driver.conn->get_state() == Connection::State::Closed) continue;
+            CHECK(find_rally_stage(driver.tree.get())->get_phase() == Phase::ServicePark);
+        }
+        Driver& buyer = *driver_in(rally, 0);
+        if (stage == 1) {
+            // Gravel tyres: two rows down from READY. Charged at once and fitted.
+            const int64_t bank = host->get_driver(0)->bank;
+            CHECK(bank >= 40);
+            tap(rally, buyer, "move_down");
+            tap(rally, buyer, "move_down");
+            tap(rally, buyer, "ui_accept");
+            for (int i = 0; i < 10; ++i) rally.tick();
+            CHECK(host->get_driver(0)->bank == bank - 40);
+            CHECK(find_rally_car(&world, 0)->get_tyre() == TyreKind::Gravel);
+            // Drivers 0 and 1 are ready; driver 2 never presses Ready, so the
+            // grid waits for the deadline and the purchase stands.
+            tap(rally, buyer, "move_up");
+            tap(rally, buyer, "move_up");
+            tap(rally, buyer, "ui_accept");
+            tap(rally, *driver_in(rally, 1), "ui_accept");
+            const uint64_t deadline = host->get_service_deadline();
+            for (int i = 0; i < 2000 && host->get_phase() == Phase::ServicePark; ++i) rally.tick();
+            CHECK(rally.server.get_tick() >= deadline);
+            CHECK(find_rally_car(&world, 0)->get_tyre() == TyreKind::Gravel);
+            continue;
+        }
+        if (stage == 7) {
+            // A tie: equal banks share a place, for the host and every driver.
+            host->edit_driver(0)->bank = 500;
+            host->edit_driver(1)->bank = 500;
+            for (int i = 0; i < 10; ++i) rally.tick();
+            const auto standings = host->get_standings();
+            CHECK(standings.size() == 3);
+            CHECK(standings.size() == 3 && standings[0].place == 1 && standings[1].place == 1 &&
+                  standings[2].place == 3 && standings[2].slot == 2);
+            const auto seen = find_rally_stage(driver_in(rally, 2)->tree.get())->get_standings();
+            CHECK(seen.size() == 3 && seen[1].place == 1 && seen[2].place == 3);
+        }
+        // Everyone ready: the next grid comes at once.
+        for (int slot = 0; slot < 3; ++slot) tap(rally, *driver_in(rally, slot), "ui_accept");
+        for (int i = 0; i < 20 && host->get_phase() == Phase::ServicePark; ++i) rally.tick();
+        CHECK(host->get_phase() == Phase::Racing);
+    }
+
+    // The end: standings by bank, shown to every driver, and nothing saved.
+    for (int i = 0; i < 20; ++i) rally.tick();
+    CHECK(host->get_phase() == Phase::Results);
+    const auto standings = host->get_standings();
+    CHECK(standings.size() == 3 && standings.back().slot == 2);
+    for (int slot = 0; slot < 3; ++slot) {
+        const RallyStage* view = find_rally_stage(driver_in(rally, slot)->tree.get());
+        CHECK(view->get_phase() == Phase::Results && !view->has_host_left());
+        CHECK(view->get_standings().size() == 3);
+    }
+    CHECK(saves.writes == 0);
+    std::printf("rally net: eight stages, final banks %lld %lld %lld\n",
+                static_cast<long long>(host->get_driver(0)->bank), static_cast<long long>(host->get_driver(1)->bank),
+                static_cast<long long>(host->get_driver(2)->bank));
+
+    // The host's channel goes: the driver keeps the standings on screen.
+    Driver& last = *driver_in(rally, 2);
+    last.conn->close();
+    rally.tick();
+    CHECK(find_rally_stage(last.tree.get())->has_host_left());
+    CHECK(find_rally_stage(last.tree.get())->get_phase() == Phase::Results);
+}
+
 }  // namespace
 
 int main() {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     test_four_drivers_one_stage();
     test_late_loading_and_mid_stage_join();
+    test_eight_stage_rally();
     if (g_failures > 0) {
         std::printf("%d failures\n", g_failures);
         return 1;

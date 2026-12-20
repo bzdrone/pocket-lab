@@ -53,6 +53,11 @@ public:
     const std::string& get_status_message() const { return status_message_; }
 
     void set_host_scene(std::string_view scene_path);
+    // While held, scene changes the room asks for wait, so a game can show
+    // its result first. Releasing applies a waiting change and says so.
+    void hold_scene_changes(bool hold) { scene_hold_ = hold; }
+    bool has_held_scene_change() const { return scene_hold_ && !pending_scene_change_.empty(); }
+    bool release_scene_changes();
     std::string take_pending_scene_change();
     bool request_join_match();
     std::vector<std::string> take_join_match_requests();
@@ -162,6 +167,7 @@ private:
     std::string last_observed_scene_;
     std::string pulled_scene_;
     std::string pending_scene_change_;
+    bool scene_hold_ = false;
     std::vector<std::string> pending_join_match_peers_;
     std::shared_ptr<detail::GameChannelState> client_game_channel_;
     std::deque<std::string> client_pending_game_inbox_;

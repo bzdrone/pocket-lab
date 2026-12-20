@@ -648,8 +648,15 @@ std::vector<std::string> ServerSession::take_join_match_requests() {
     return out;
 }
 
+bool ServerSession::release_scene_changes() {
+    scene_hold_ = false;
+    if (pending_scene_change_.empty()) return false;
+    apply_pending_scene_change();
+    return true;
+}
+
 void ServerSession::apply_pending_scene_change() {
-    if (pending_scene_change_.empty()) return;
+    if (scene_hold_ || pending_scene_change_.empty()) return;
     if (SceneTree* tree = get_tree()) {
         tree->change_scene_to_file(pending_scene_change_);
         pending_scene_change_.clear();

@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "engine/camera_2d.h"
@@ -347,6 +348,9 @@ struct RallyDriver {
     // stage counts for them (late arrivals and timeouts drive unranked).
     bool present = true;
     bool ranked = true;
+    bool ready = false;     // done shopping at the Service Park
+    int ranked_starts = 0;  // stages started from the grid
+
 
     bool owns_tyre(TyreKind kind) const { return (owned_tyres & (1u << static_cast<unsigned>(kind))) != 0; }
 };
@@ -407,8 +411,37 @@ public:
     // An unranked start on the line, without contact.
     void place_unranked(int slot);
     // A driver's tick: countdown cues from the estimated server tick, the
-    // camera, effects and banners.
+    // camera, effects and banners, and Service Park choices.
     void step_client(uint64_t server_tick, double delta);
+
+    // --- Networked rally ---
+    // Ticks every driver has to shop before the next grid.
+    static constexpr uint64_t kServiceTicks = 1800;
+    struct Standing {
+        int slot = 0;
+        int place = 0;
+        int64_t bank = 0;
+    };
+    // Present drivers with a ranked start, by bank; equal banks share a place.
+    std::vector<Standing> get_standings() const;
+    uint64_t get_service_deadline() const { return service_deadline_; }
+    // The host's tick as this driver last estimated it.
+    uint64_t get_server_tick() const { return server_tick_seen_; }
+    // The host applies a driver's purchase, refit or Ready during service.
+    // Purchases are charged at once and stay fitted; Ready only ends the
+    // wait sooner.
+    void host_shop(int slot, int item);
+    // The stage the host has just moved on to, once; 0 otherwise.
+    int take_next_stage();
+    // A driver joining during service waits, unranked, for the next grid.
+    void place_in_service(int slot);
+    // A driver's view of the host's phase and stage.
+    void apply_host_phase(Phase phase, int stage_number, uint64_t service_deadline);
+    // The driver's Service Park choice for the host, once; -1 otherwise.
+    int take_shop_request() { return std::exchange(shop_request_, -1); }
+    // The host has gone: show the standings so far until a key press.
+    void show_host_left();
+    bool has_host_left() const { return host_left_; }
 
     Phase get_phase() const { return phase_; }
     bool is_practice() const { return practice_; }
@@ -456,6 +489,10 @@ private:
     void record_run();
     void process_service_park(const Input& input, bool tapped);
     void select_shop_item(int item);
+    void choose_shop_item(int item);
+    static bool apply_shop(RallyDriver& driver, RallyCar& car, int item);
+    void end_networked_stage(uint64_t tick);
+    void start_next_networked_stage();
     void sync_par_time();
     RallyDriver& local_driver() { return drivers_[static_cast<size_t>(local_slot_)]; }
     void step_host(double delta);
@@ -469,6 +506,12 @@ private:
     int countdown_cue_ = -1;
     real_t grid_start_ = 260;
     std::vector<int> grid_of_slot_;
+    uint64_t service_deadline_ = 0;
+    int next_stage_ = 0;
+    int shop_request_ = -1;
+    bool host_left_ = false;
+    bool client_pointer_down_ = false;
+    uint64_t server_tick_seen_ = 0;
     int shop_selection_ = 0;
     int retries_ = 3;
     LeaderboardStore leaderboard_{"time_to_spare-2", ScoreOrder::HigherIsBetter, kLeaderboardSize};

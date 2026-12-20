@@ -1626,7 +1626,7 @@ void RallyStage::_exit_tree() {
 
 bool RallyStage::is_held(uint64_t tick, int slot) const {
     if (net_role_ == NetRole::Solo) return false;
-    if (go_tick_ == 0 || tick < go_tick_) return true;
+    if (phase_ != Phase::Racing || go_tick_ == 0 || tick < go_tick_) return true;
     const RallyDriver* driver = get_driver(slot);
     return !driver || !driver->present;
 }
@@ -1733,6 +1733,8 @@ void RallyStage::place_on_grid(int slot, int grid) {
     driver->present = true;
     driver->ranked = true;
     driver->on_stage = true;
+    driver->ready = false;
+    ++driver->ranked_starts;
     driver->time_remaining = time_limit_;
     driver->time_to_spare = 0;
     driver->checkpoints_crossed = 0;
@@ -1764,6 +1766,7 @@ void RallyStage::place_unranked(int slot) {
 
 void RallyStage::step_client(uint64_t server_tick, double delta) {
     SceneTree* tree = get_tree();
+    server_tick_seen_ = server_tick;
     Match* match = find_match(tree);
     // 3 - 2 - 1 a second apart, then GO, from the estimated server tick.
     if (go_tick_ > 0) {
@@ -1781,13 +1784,150 @@ void RallyStage::step_client(uint64_t server_tick, double delta) {
     if (match) match->step_client(delta);
     if (RallyEffects* effects = find_rally_effects(tree)) effects->step(delta);
     for (Node* node : tree->get_nodes_in_group("rally_camera")) static_cast<RallyCamera*>(node)->step_follow(delta);
+
+    const Input& input = tree->input();
+    const bool pointer_down = input.pointer().down;
+    const bool tapped = pointer_down && !client_pointer_down_;
+    client_pointer_down_ = pointer_down;
+    if (phase_ == Phase::Racing) return;
+    ended_time_ += delta;
+    if (ended_time_ <= 0.6) return;
+    if (phase_ == Phase::ServicePark) {
+        if (!local().ready) process_service_park(input, tapped);
+        return;
+    }
+    // The final standings, or the standings so far after the host left.
+    if (input.is_action_just_pressed("ui_accept") || input.is_action_just_pressed("restart") || tapped) {
+        if (auto* net = static_cast<MultiplayerSession*>(first_in_group(tree, "rally_net_session"))) {
+            net->return_to_room(*tree);
+        }
+    }
+}
+
+std::vector<RallyStage::Standing> RallyStage::get_standings() const {
+    std::vector<Standing> standings;
+    for (int slot = 0; slot < get_driver_count(); ++slot) {
+        const RallyDriver& driver = drivers_[static_cast<size_t>(slot)];
+        if (driver.present && driver.ranked_starts > 0) standings.push_back({slot, 0, driver.bank});
+    }
+    std::stable_sort(standings.begin(), standings.end(),
+                     [](const Standing& a, const Standing& b) { return a.bank > b.bank; });
+    for (Standing& standing : standings) {
+        standing.place = 1;
+        for (const Standing& other : standings) {
+            if (other.bank > standing.bank) ++standing.place;
+        }
+    }
+    return standings;
+}
+
+void RallyStage::host_shop(int slot, int item) {
+    if (net_role_ != NetRole::Host || phase_ != Phase::ServicePark) return;
+    RallyDriver* driver = edit_driver(slot);
+    RallyCar* car = find_rally_car(get_tree(), slot);
+    if (!driver || !driver->present || driver->ready || !car) return;
+    if (item == kContinueItem) driver->ready = true;
+    else apply_shop(*driver, *car, item);
+}
+
+int RallyStage::take_next_stage() { return std::exchange(next_stage_, 0); }
+
+void RallyStage::place_in_service(int slot) {
+    RallyDriver* driver = edit_driver(slot);
+    RallyCar* car = spawn_car(slot);
+    if (!driver || !car) return;
+    driver->present = true;
+    driver->ranked = false;
+    driver->on_stage = false;
+    driver->ready = false;
+    grid_of_slot_[static_cast<size_t>(slot)] = -1;
+    car->set_start(grid_start_, 0);
+    car->reset_to_start();
+    car->set_contact(false);
+    car->visible = true;
+}
+
+void RallyStage::apply_host_phase(Phase phase, int stage_number, uint64_t service_deadline) {
+    SceneTree* tree = get_tree();
+    service_deadline_ = service_deadline;
+    if (host_left_) return;
+    RallyCourse* course = find_rally_course(tree);
+    if (course && stage_number != course->get_stage()) {
+        course->set_stage(stage_number);
+        sync_par_time();
+        countdown_cue_ = -1;
+        if (RallyEffects* effects = find_rally_effects(tree)) effects->clear();
+        for (Node* node : tree->get_nodes_in_group("rally_camera")) static_cast<RallyCamera*>(node)->snap();
+        if (Match* match = find_match(tree)) match->announce(course->get_stage_title(), 1.2);
+    }
+    if (phase == phase_) return;
+    phase_ = phase;
+    ended_time_ = 0;
+    if (phase == Phase::ServicePark) shop_selection_ = kContinueItem;
+}
+
+void RallyStage::show_host_left() {
+    host_left_ = true;
+    phase_ = Phase::Results;
+    ended_time_ = 0;
+}
+
+// Every ranked driver has finished or run out of time: service, or the end.
+void RallyStage::end_networked_stage(uint64_t tick) {
+    SceneTree* tree = get_tree();
+    for (int slot = 0; slot < get_driver_count(); ++slot) {
+        RallyDriver& driver = drivers_[static_cast<size_t>(slot)];
+        driver.on_stage = false;
+        driver.ready = false;
+        if (RallyCar* car = find_rally_car(tree, slot)) {
+            car->set_contact(false);
+            car->velocity = {};
+        }
+    }
+    const RallyCourse* course = find_rally_course(tree);
+    if (!course || course->get_stage() >= RallyCourse::kStageCount) {
+        phase_ = Phase::Results;
+        return;
+    }
+    phase_ = Phase::ServicePark;
+    service_deadline_ = tick + kServiceTicks;
+}
+
+// Everyone is ready or the deadline passed: the next course, waiting for a grid.
+void RallyStage::start_next_networked_stage() {
+    SceneTree* tree = get_tree();
+    RallyCourse* course = find_rally_course(tree);
+    if (!course) return;
+    course->set_stage(course->get_stage() + 1);
+    sync_par_time();
+    for (RallyDriver& driver : drivers_) {
+        driver.time_remaining = time_limit_;
+        driver.time_to_spare = 0;
+        driver.checkpoints_crossed = 0;
+        driver.on_stage = false;
+        driver.ready = false;
+    }
+    std::fill(grid_of_slot_.begin(), grid_of_slot_.end(), -1);
+    if (RallyEffects* effects = find_rally_effects(tree)) effects->clear();
+    go_tick_ = 0;
+    phase_ = Phase::Racing;
+    next_stage_ = course->get_stage();
 }
 
 // The host's stage: every placed driver's clock, checkpoints and finish,
 // together from GO. A finish or timeout only ends that driver's stage.
 void RallyStage::step_host(double delta) {
     SceneTree* tree = get_tree();
-    if (go_tick_ == 0 || tree->get_physics_tick() < go_tick_) return;
+    const uint64_t tick = tree->get_physics_tick();
+    if (phase_ == Phase::ServicePark) {
+        bool all_ready = true;
+        for (const RallyDriver& driver : drivers_) {
+            if (driver.present && !driver.ready) all_ready = false;
+        }
+        if (all_ready || tick >= service_deadline_) start_next_networked_stage();
+        return;
+    }
+    if (phase_ != Phase::Racing || go_tick_ == 0 || tick < go_tick_) return;
     const RallyCourse* course = find_rally_course(tree);
     for (int slot = 0; slot < get_driver_count(); ++slot) {
         RallyDriver& driver = drivers_[static_cast<size_t>(slot)];
@@ -1820,6 +1960,11 @@ void RallyStage::step_host(double delta) {
             driver.time_remaining += checkpoint_bonus_;
         }
     }
+    // Unranked drivers never hold up the end of a stage.
+    for (const RallyDriver& driver : drivers_) {
+        if (driver.present && driver.ranked && driver.on_stage) return;
+    }
+    end_networked_stage(tick);
 }
 
 void RallyStage::start_run() {
@@ -1906,25 +2051,35 @@ void RallyStage::select_shop_item(int item) {
         }
         return;
     }
-    RallyCar* car = get_local_car();
-    if (!car) return;
-    RallyDriver& driver = local_driver();
+    if (RallyCar* car = get_local_car()) apply_shop(local_driver(), *car, item);
+}
+
+// Buys gear once, charged to the bank at once, and fits or refits it.
+bool RallyStage::apply_shop(RallyDriver& driver, RallyCar& car, int item) {
+    if (item < 0 || item >= kContinueItem) return false;
     if (item == kEngineItem) {
         if (!driver.owns_engine_upgrade) {
-            if (driver.bank < kShopPrices[item]) return;
+            if (driver.bank < kShopPrices[item]) return false;
             driver.bank -= kShopPrices[item];
             driver.owns_engine_upgrade = true;
         }
-        car->set_engine_upgraded(!car->has_engine_upgrade());
-        return;
+        car.set_engine_upgraded(!car.has_engine_upgrade());
+        return true;
     }
     const auto tyre = static_cast<TyreKind>(item);
     if (!driver.owns_tyre(tyre)) {
-        if (driver.bank < kShopPrices[item]) return;
+        if (driver.bank < kShopPrices[item]) return false;
         driver.bank -= kShopPrices[item];
         driver.owned_tyres |= 1u << static_cast<unsigned>(item);
     }
-    car->set_tyre(tyre);
+    car.set_tyre(tyre);
+    return true;
+}
+
+// A driver's view sends the choice to the host; solo applies it.
+void RallyStage::choose_shop_item(int item) {
+    if (net_role_ == NetRole::Client) shop_request_ = item;
+    else select_shop_item(item);
 }
 
 void RallyStage::process_service_park(const Input& input, bool tapped) {
@@ -1934,13 +2089,13 @@ void RallyStage::process_service_park(const Input& input, bool tapped) {
         shop_selection_ = (shop_selection_ + 1) % kShopItemCount;
     }
     if (input.is_action_just_pressed("ui_accept")) {
-        select_shop_item(shop_selection_);
+        choose_shop_item(shop_selection_);
     } else if (tapped) {
         const Vec2 pos = input.pointer().position;
         if (pos.x >= kShopLeft && pos.x < kShopLeft + kShopWidth && pos.y >= kShopRowTop &&
             pos.y < kShopRowTop + kShopRowHeight * kShopItemCount) {
             shop_selection_ = static_cast<int>((pos.y - kShopRowTop) / kShopRowHeight);
-            select_shop_item(shop_selection_);
+            choose_shop_item(shop_selection_);
         }
     }
 }
@@ -2110,7 +2265,17 @@ void draw_service_park(Canvas& canvas, Vec2 screen, const RallyStage& stage, con
     canvas.draw_text({124, 116}, "EARNED " + format_bonus(to_bank_time(stage.get_time_to_spare())),
                      kIceCyan, 2);
     canvas.draw_text({374, 116}, "BANK " + format_time(stage.get_bank()), kIceCyan, 2);
-    canvas.draw_text({124, 146}, "BUY ONCE. REFIT OWNED GEAR FREE.", kHudMuted, 1);
+    const bool networked = stage.get_net_role() != RallyStage::NetRole::Solo;
+    const bool ready = networked && stage.local().ready;
+    if (networked) {
+        const uint64_t deadline = stage.get_service_deadline();
+        const uint64_t now = stage.get_server_tick();
+        const uint64_t left = deadline > now ? (deadline - now + 59) / 60 : 0;
+        canvas.draw_text({124, 146}, "BUY ONCE, CHARGED AT ONCE.  NEXT GRID IN " + std::to_string(left) + "s",
+                         kHudMuted, 1);
+    } else {
+        canvas.draw_text({124, 146}, "BUY ONCE. REFIT OWNED GEAR FREE.", kHudMuted, 1);
+    }
 
     for (int i = 0; i < kShopItemCount; ++i) {
         const real_t y = kShopRowTop + kShopRowHeight * static_cast<real_t>(i);
@@ -2119,7 +2284,7 @@ void draw_service_park(Canvas& canvas, Vec2 screen, const RallyStage& stage, con
         std::string detail;
         bool affordable = true;
         if (i == kContinueItem) {
-            label = "START NEXT STAGE";
+            label = networked ? (ready ? "READY - WAITING FOR OTHERS" : "READY") : "START NEXT STAGE";
         } else if (i == kEngineItem) {
             label = "ENGINE +15% ACCEL";
             if (car.has_engine_upgrade()) detail = "FITTED / REMOVE";
@@ -2148,6 +2313,15 @@ void draw_service_park(Canvas& canvas, Vec2 screen, const RallyStage& stage, con
         canvas.draw_text({pos.x + size.x - 12 - detail_width, y + 12}, detail,
                          affordable ? kIceCyan : kAmber, 1);
     }
+    if (networked) {
+        std::string line = "STANDINGS";
+        for (const auto& standing : stage.get_standings()) {
+            line += "   " + std::to_string(standing.place) + ". " +
+                    (standing.slot == stage.get_local_slot() ? std::string("YOU") : "CAR " + std::to_string(standing.slot + 1)) +
+                    " " + format_time(standing.bank);
+        }
+        canvas.draw_text({124, 388}, line.substr(0, 58), kSand, 1);
+    }
     if (device == InputDevice::Touch || device == InputDevice::Pen) {
         canvas.draw_text({124, 406}, "TAP A ROW TO SELECT", kHudMuted, 1);
     } else {
@@ -2174,6 +2348,30 @@ std::string format_online_report(const ScoreReport& report) {
         }
     }
     return {};
+}
+
+// The rally's standings: final, or so far once the host has left. Equal
+// banks share a place. Nothing is saved or posted from a networked rally.
+void draw_rally_standings(Canvas& canvas, Vec2 screen, const RallyStage& stage, InputDevice device) {
+    const bool left = stage.has_host_left();
+    draw_rally_modal(canvas, screen, left ? kAmber : kGreen);
+    canvas.draw_text({124, 43}, left ? "HOST LEFT" : "RALLY COMPLETE", left ? kAmber : kGreen, 3);
+    canvas.draw_text({124, 77}, left ? "STANDINGS SO FAR" : "FINAL STANDINGS", kSand, 2);
+    canvas.draw_text({136, 121}, "POS   DRIVER", kHudMuted, 1);
+    canvas.draw_text({508, 121}, "BANK", kHudMuted, 1);
+    canvas.fill_rect({124, 135}, {472, 1}, kHudBorder);
+    real_t y = 146;
+    for (const auto& standing : stage.get_standings()) {
+        const bool mine = standing.slot == stage.get_local_slot();
+        const Color color = mine ? kIceCyan : kSand;
+        canvas.draw_text({136, y}, std::to_string(standing.place), color, 2);
+        canvas.draw_text({184, y}, mine ? std::string("YOU") : "CAR " + std::to_string(standing.slot + 1), color, 2);
+        const std::string bank = format_time(standing.bank);
+        canvas.draw_text({596 - 16.0f * static_cast<real_t>(bank.size()), y}, bank, color, 2);
+        y += 34;
+    }
+    draw_prompt_line_centered(canvas, screen.x, 409, "", prompt_for_action("ui_accept", device),
+                              " BACK TO ROOM", 2, kHudMuted, kSand);
 }
 
 void draw_rally_results(Canvas& canvas, Vec2 screen, const RallyStage& stage, InputDevice device,
@@ -2227,7 +2425,8 @@ void RallyHud::_draw(Canvas& canvas) {
     const RallyCourse* course = find_rally_course(tree);
 
     if (stage && stage->get_phase() == RallyStage::Phase::Results) {
-        draw_rally_results(canvas, screen, *stage, device, tree->score_reports);
+        if (stage->get_net_role() != RallyStage::NetRole::Solo) draw_rally_standings(canvas, screen, *stage, device);
+        else draw_rally_results(canvas, screen, *stage, device, tree->score_reports);
         return;
     }
     if (stage && course && car && stage->get_phase() == RallyStage::Phase::ServicePark) {

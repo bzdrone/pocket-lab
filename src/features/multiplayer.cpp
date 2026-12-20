@@ -188,6 +188,7 @@ int MatchHost::admit(const std::string& member_id, std::unique_ptr<Connection> c
         send_session_refusal(*conn);
         return -1;  // dropping conn closes this member's game channel
     }
+    server_->set_member(slot, member_id);
     if (!server_->add_client(slot, std::move(conn))) {
         slots_.release_slot(slot);
         return -1;
@@ -250,6 +251,14 @@ void MultiplayerSession::enter_match(SceneTree& tree) {
         tree.tick_driver = this;
         on_match_entered(tree);
     }
+}
+
+void MultiplayerSession::return_to_room(SceneTree& tree) {
+    if (returning_to_room_) return;
+    returning_to_room_ = true;
+    ServerSession* room = tree.server_session;
+    if (room && room->release_scene_changes()) return;
+    tree.change_scene_to_file(room && room->is_in_room() ? kRoomScene : "res://scenes/servers.scene");
 }
 
 void MultiplayerSession::leave_match(SceneTree& tree) {

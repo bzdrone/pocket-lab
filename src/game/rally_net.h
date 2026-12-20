@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <deque>
 #include <memory>
+#include <string>
 #include <vector>
 
 #include "engine/net/connection.h"
@@ -34,6 +35,7 @@ public:
 
     bool start(const SceneTree& host_tree, int slot_count);
     bool add_client(int slot, std::unique_ptr<Connection> conn) override;
+    void set_member(int slot, const std::string& member_id) override;
     bool is_client_connected(int slot) const override;
     void step_tick() override;
 
@@ -60,7 +62,16 @@ private:
         uint64_t applied_tick = 0;  // newest input tick the host has used
     };
 
+    // A departed member's result, kept for their return.
+    struct KeptResult {
+        std::string member_id;
+        RallyDriver driver;
+        TyreKind tyre = TyreKind::Street;
+        bool engine = false;
+    };
+
     ClientSlot* find_client(int slot);
+    void keep_result(int slot);
     void handle_message(ClientSlot& client, std::string_view raw);
     void settle_grid();
     void place_late_arrival(ClientSlot& client);
@@ -69,6 +80,8 @@ private:
 
     std::unique_ptr<SceneTree> world_;
     std::vector<ClientSlot> clients_;
+    std::vector<std::string> members_ = std::vector<std::string>(RallyCar::kMaxSlots);
+    std::vector<KeptResult> kept_;
     ReadyGate gate_;
     bool gate_started_ = false;
     bool grid_settled_ = false;
@@ -158,6 +171,7 @@ public:
 protected:
     std::unique_ptr<MatchServer> create_server(const SceneTree& host_tree, int slot_count) override;
     std::unique_ptr<MatchClient> create_client(std::unique_ptr<Connection> conn) override;
+    void on_match_left(SceneTree& tree) override;
 };
 
 RallyNetSession* find_rally_net_session(SceneTree* tree);

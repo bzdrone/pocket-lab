@@ -41,18 +41,47 @@ only on `pocket_engine`), and Town Sweep's
 - **Time to Spare.** Keeps grid positions, collisions, driver eligibility,
   scoring and countdown cues in the [rally plan](../../games/time_to_spare/PLAN.md#multiplayer).
 
+- **Kit hooks.** `MatchServer::set_member` names the member about to take
+  a slot, for games that keep a result across a reconnect.
+  `MultiplayerSession::return_to_room` leaves a finished match, and
+  `ServerSession::hold_scene_changes` lets a game keep its result on
+  screen when the room moves on.
+
 `multiplayer_tests` covers four independent channels, a refused fifth
 join, duplicate joins, slot reuse after a disconnect and the loading
 deadline. `town_sweep_net` covers entry, exit and a third member refused
 without evicting the second seat.
 
 Time to Spare sends its own reliable GO tick and uses `ReadyGate` for
-its loading deadline (see the [rally plan](../../games/time_to_spare/PLAN.md#one-networked-stage)).
+its loading deadline (see the [rally plan](../../games/time_to_spare/PLAN.md#a-networked-rally)).
 Move the start-tick message into the kit when a second game needs one.
 
 **Open question.** Should a host be able to start a joinable session
 alone, before anyone else arrives? A rally host could then begin and let
 drivers join as late arrivals instead of waiting in the room.
+
+### Local multi-window sessions
+
+Today the drivers run as virtual clients inside one test process. A
+networked game needs a workflow that runs one host and up to three
+clients at once, each in its own window, and lets each window's run be
+played back and debugged on its own.
+
+- **Launch.** A `pl` command starts N windows. Each gets its own
+  `--save-dir` (its own guest sign-in and its own recordings), its own
+  `--server-port`, `--local-ip 127.0.0.1` and the same `--service-url`.
+- **Meet.** The first window hosts a room and the rest join it, with no
+  menu steps. This needs launch options to host a room and to join a
+  named room, and a reachable game service for the server list.
+- **Play back.** Every window records its session, including every
+  socket answer, so each device's recording plays back alone with
+  `--replay FILE`, under GDB, without the others running.
+- **Debug.** A frame watchdog in debug builds traps when a frame runs far
+  over budget, so GDB stops in the slow frame.
+
+**Open question.** Which service do local sessions use: a local instance
+of the game service, or the development service with one guest per
+window?
 
 ## Feature selection
 
