@@ -9,6 +9,7 @@
 #include "engine/node.h"
 #include "engine/node2d.h"
 #include "engine/physics/character_body_2d.h"
+#include "engine/state_buffer.h"
 #include "features/leaderboard.h"
 #include "game/common.h"
 
@@ -168,6 +169,8 @@ public:
     void add_track(Vec2 from, Vec2 to, Color color, real_t width);
     void spawn_spray(Vec2 pos, Vec2 vel, Color color, real_t radius, real_t life);
     void clear();
+    // Ages tracks and spray by one tick, for a client that does not step the scene.
+    void step(double delta) { _physics_process(delta); }
 
 protected:
     void _physics_process(double delta) override;
@@ -229,6 +232,19 @@ public:
     // Drive from commands instead of the local controls, one per tick.
     void set_command(const RallyInput& command);
     bool reads_local_input() const { return local_input_; }
+    // Where reset_to_start places the car: a course distance and an offset
+    // across the road, for grid positions.
+    void set_start(real_t distance, real_t lateral);
+    real_t get_start_distance() const { return start_distance_; }
+    // Contact with other cars that have it. Cars without contact pass
+    // through every car; a solo car keeps the scene's layers.
+    void set_contact(bool contact);
+    bool has_contact() const { return contact_; }
+    // Moves the car without simulating it, for showing a rival.
+    void set_pose(Vec2 pose_position, real_t heading);
+    // The car's simulation state, for snapshots and rewinds.
+    void write_state(StateBuffer& out) const;
+    bool read_state(StateBuffer& in);
 
     void set_tyre(TyreKind kind);
     void set_engine_upgraded(bool upgraded) { engine_upgraded_ = upgraded; }
@@ -260,6 +276,8 @@ private:
 
     int slot_ = 0;
     bool local_input_ = true;
+    bool contact_ = false;
+    real_t start_lateral_ = 0;
     RallyInput command_;
     bool engine_upgraded_ = false;
     TyreKind tyre_ = TyreKind::Street;
@@ -297,6 +315,8 @@ public:
     void set_slot(int slot) { slot_ = slot; }
     // Jump to the followed car and take the course's limits.
     void snap();
+    // One tick of following, for a client that does not step the scene.
+    void step_follow(double delta) { follow(delta, false); }
 
 protected:
     void _ready() override;
@@ -323,6 +343,10 @@ struct RallyDriver {
     bool owns_engine_upgrade = false;
     int retries_left = 3;
     bool dnf = false;
+    // Networked stages: a driver with a car on the course, and whether this
+    // stage counts for them (late arrivals and timeouts drive unranked).
+    bool present = true;
+    bool ranked = true;
 
     bool owns_tyre(TyreKind kind) const { return (owned_tyres & (1u << static_cast<unsigned>(kind))) != 0; }
 };
@@ -352,10 +376,39 @@ public:
     RallyStage();
 
     enum class Phase { Racing, ServicePark, TimeUp, Results, PracticeClear };
+    // Solo play, the host's authoritative stage, or a driver's view of it.
+    enum class NetRole { Solo, Host, Client };
     static constexpr size_t kLeaderboardSize = 10;
     static constexpr const char* kRuleset = "1";
 
     void reset_stage();
+
+    // --- Networked stages ---
+    // An authoritative stage for slot_count drivers with no local driver.
+    // Every car waits off the course until it is placed.
+    void begin_host(int slot_count);
+    // A driver's view: the scene's car becomes the local slot's.
+    void begin_client(int slot_count, int local_slot);
+    NetRole get_net_role() const { return net_role_; }
+    // The first tick that moves cars and runs clocks; 0 until scheduled.
+    void set_go_tick(uint64_t tick) { go_tick_ = tick; }
+    uint64_t get_go_tick() const { return go_tick_; }
+    // A car that may not move this tick: before GO, or off the course.
+    bool is_held(uint64_t tick, int slot) const;
+    RallyDriver* edit_driver(int slot);
+    // The car of a slot, created like the scene's car if needed.
+    RallyCar* spawn_car(int slot);
+    void remove_car(int slot);
+    // Takes a driver off the course.
+    void park_driver(int slot);
+    // A ranked start on grid position 0..3: two rows of two.
+    void place_on_grid(int slot, int grid);
+    bool is_grid_taken(int grid) const;
+    // An unranked start on the line, without contact.
+    void place_unranked(int slot);
+    // A driver's tick: countdown cues from the estimated server tick, the
+    // camera, effects and banners.
+    void step_client(uint64_t server_tick, double delta);
 
     Phase get_phase() const { return phase_; }
     bool is_practice() const { return practice_; }
@@ -391,6 +444,7 @@ public:
 
 protected:
     void _ready() override;
+    void _exit_tree() override;
     void _physics_process(double delta) override;
     bool _set(std::string_view key, const Value& value) override;
 
@@ -404,11 +458,17 @@ private:
     void select_shop_item(int item);
     void sync_par_time();
     RallyDriver& local_driver() { return drivers_[static_cast<size_t>(local_slot_)]; }
+    void step_host(double delta);
 
     Phase phase_ = Phase::Racing;
     bool practice_ = false;
     int local_slot_ = 0;
     std::vector<RallyDriver> drivers_{1};
+    NetRole net_role_ = NetRole::Solo;
+    uint64_t go_tick_ = 0;
+    int countdown_cue_ = -1;
+    real_t grid_start_ = 260;
+    std::vector<int> grid_of_slot_;
     int shop_selection_ = 0;
     int retries_ = 3;
     LeaderboardStore leaderboard_{"time_to_spare-2", ScoreOrder::HigherIsBetter, kLeaderboardSize};

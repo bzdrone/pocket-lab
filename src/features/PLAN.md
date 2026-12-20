@@ -46,8 +46,9 @@ join, duplicate joins, slot reuse after a disconnect and the loading
 deadline. `town_sweep_net` covers entry, exit and a third member refused
 without evicting the second seat.
 
-Next: a reliable future start-tick message for the rally countdown,
-added with the first networked rally stage.
+Time to Spare sends its own reliable GO tick and uses `ReadyGate` for
+its loading deadline (see the [rally plan](../../games/time_to_spare/PLAN.md#one-networked-stage)).
+Move the start-tick message into the kit when a second game needs one.
 
 **Open question.** Should a host be able to start a joinable session
 alone, before anyone else arrives? A rally host could then begin and let

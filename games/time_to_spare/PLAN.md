@@ -11,8 +11,10 @@ bonuses call for shorter pars. A signed-in finish has reached the
 development service. A DNF there remains untested.
 
 For [multiplayer](#multiplayer), the shared session is verified with
-Town Sweep and a stage holds [several cars](#several-cars-first). Next,
-try one stage with four drivers.
+Town Sweep, a stage holds [several cars](#several-cars-first) and
+[one networked stage](#one-networked-stage) runs with four virtual
+drivers. Next, a full eight-stage rally; it needs the Service Park
+deadline [open question](#open-questions) decided first.
 
 ## First playable
 
@@ -154,6 +156,38 @@ simulation. Bind the camera and HUD to the local slot.
 Send all active cars and progress in snapshots. Predict the local car and
 correct it against host results, including impacts. Interpolate rivals.
 The host validates checkpoints, finishes and purchases.
+
+### One networked stage
+
+One stage runs over the [kit session](../../src/features/PLAN.md#multiplayer-sessions)
+in [`rally_net.cpp`](rally_net.cpp) when a room with other members opens
+the rally:
+
+- `RallyServer` runs the stage in a world of its own. It waits for the
+  starters to report loaded, for at most 10 s, then places them on the
+  grid and sends a reliable GO tick 4 s ahead. Every car and clock waits
+  for that tick. It steps each car from its driver's stamped commands
+  (repeating the last when one is late), resolves contact between ranked
+  cars, validates checkpoints and finishes, and snapshots every car and
+  driver each tick. A finish banks the time and takes the car off the
+  racing line; a timeout leaves the driver in control, unranked.
+- A starter who misses the deadline, or a member who joins after GO,
+  drives at once from the start line, unranked and without contact. One
+  who loads before GO takes a free grid position. Commands stamped for a
+  previous occupant of a slot are ignored.
+- `RallyClient` stamps controls 12 ticks ahead of its estimate of the
+  host's tick, predicts the local car and rewinds it to each snapshot,
+  shows rivals between their two newest snapshots, and shows 3, 2, 1 and
+  GO from the estimated tick. The HUD marks an unranked driver.
+
+`rally_net_tests` runs four drivers with one-way delays of 0 to 5 ticks:
+no motion or clock loss before GO, every car launching on GO, cars that
+touch without overlapping, and every driver agreeing with the host once
+the cars coast to a stop. A second run covers a starter who misses the
+loading deadline, a mid-stage join and a stale command.
+
+Not yet: Service Park, standings, the next stage, keeping a result by
+member ID across a reconnect, and a playtest on real devices.
 
 ### Timing and verification
 

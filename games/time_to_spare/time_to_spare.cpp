@@ -16,6 +16,7 @@
 #include "engine/scene_tree.h"
 #include "engine/sprite_2d.h"
 #include "engine/value.h"
+#include "features/multiplayer.h"
 #include "game/scenes.h"
 
 namespace pocket {
@@ -1127,6 +1128,7 @@ void RallyCar::reset_to_start() {
     if (const RallyCourse* course = find_rally_course(get_tree())) {
         const RoutePose pose = course->sample_distance(start_distance_);
         position = pose.position;
+        if (start_lateral_ != 0) position += pose.normal * start_lateral_;
         heading_ = pose.heading;
         course_distance_ = start_distance_;
         max_distance_ = start_distance_;
@@ -1202,8 +1204,94 @@ void RallyCar::_physics_process(double delta) {
     step(local_input_ ? read_rally_input(get_tree()->input()) : command_, delta);
 }
 
+void RallyCar::set_start(real_t distance, real_t lateral) {
+    start_distance_ = distance;
+    start_lateral_ = lateral;
+}
+
+void RallyCar::set_contact(bool contact) {
+    contact_ = contact;
+    collision_layer = contact ? kLayerPlayer : 0;
+    collision_mask = contact ? (kLayerWorld | kLayerPlayer) : kLayerWorld;
+}
+
+void RallyCar::set_pose(Vec2 pose_position, real_t heading) {
+    position = pose_position;
+    heading_ = heading;
+    sync_sprite();
+}
+
+namespace {
+enum CarFlags : uint8_t {
+    kBraking = 1,
+    kHandbraking = 2,
+    kOffRoad = 4,
+    kEngine = 8,
+    kContact = 16,
+    kVisible = 32,
+};
+}  // namespace
+
+void RallyCar::write_state(StateBuffer& out) const {
+    out.put(position.x);
+    out.put(position.y);
+    out.put(velocity.x);
+    out.put(velocity.y);
+    out.put(heading_);
+    out.put(angular_velocity_);
+    out.put(slip_ratio_);
+    out.put(course_distance_);
+    out.put(max_distance_);
+    out.put(shake_trauma_);
+    out.put(static_cast<uint8_t>((braking_ ? kBraking : 0) | (handbraking_ ? kHandbraking : 0) |
+                                 (off_road_ ? kOffRoad : 0) | (engine_upgraded_ ? kEngine : 0) |
+                                 (contact_ ? kContact : 0) | (visible ? kVisible : 0)));
+    out.put(static_cast<uint8_t>(tyre_));
+    out.put(static_cast<uint8_t>(current_material_));
+}
+
+bool RallyCar::read_state(StateBuffer& in) {
+    real_t values[10]{};
+    uint8_t flags = 0;
+    uint8_t tyre = 0;
+    uint8_t material = 0;
+    for (real_t& v : values) in.get(v);
+    in.get(flags);
+    in.get(tyre);
+    in.get(material);
+    if (!in.ok() || tyre > static_cast<uint8_t>(TyreKind::Spiked) ||
+        material > static_cast<uint8_t>(TerrainMaterial::HardBank)) {
+        return false;
+    }
+    for (real_t v : values) {
+        if (!std::isfinite(v)) return false;
+    }
+    position = {values[0], values[1]};
+    velocity = {values[2], values[3]};
+    heading_ = values[4];
+    angular_velocity_ = values[5];
+    slip_ratio_ = values[6];
+    course_distance_ = values[7];
+    max_distance_ = values[8];
+    shake_trauma_ = values[9];
+    braking_ = (flags & kBraking) != 0;
+    handbraking_ = (flags & kHandbraking) != 0;
+    off_road_ = (flags & kOffRoad) != 0;
+    engine_upgraded_ = (flags & kEngine) != 0;
+    visible = (flags & kVisible) != 0;
+    set_contact((flags & kContact) != 0);
+    tyre_ = static_cast<TyreKind>(tyre);
+    current_material_ = static_cast<TerrainMaterial>(material);
+    sync_sprite();
+    return true;
+}
+
 void RallyCar::step(const RallyInput& command, double delta) {
     SceneTree* tree = get_tree();
+    // A networked car stays put until GO, and while it is off the course.
+    if (const RallyStage* stage = find_rally_stage(tree); stage && stage->is_held(tree->get_physics_tick(), slot_)) {
+        return;
+    }
     const real_t dt = static_cast<real_t>(delta);
     const RallyCourse* course = find_rally_course(tree);
     if (course) {
@@ -1326,7 +1414,8 @@ void RallyCar::step(const RallyInput& command, double delta) {
     const Vec2 rear_center = position - new_fwd * 12.0f;
     const Vec2 rear_left = rear_center - new_right * 8.0f;
     const Vec2 rear_right = rear_center + new_right * 8.0f;
-    RallyEffects* effects = find_rally_effects(tree);
+    // Re-predicted ticks leave no tracks or spray.
+    RallyEffects* effects = tree->allows(Feedback::Responsive) ? find_rally_effects(tree) : nullptr;
     if (effects) {
         if (has_prev_wheels_ && post_speed > 20.0f) {
             if (current_material_ == TerrainMaterial::Tarmac) {
@@ -1521,6 +1610,216 @@ void RallyStage::_ready() {
     size_drivers();
     if (practice_) reset_stage();
     else start_run();
+    // A room with other members races this stage together.
+    if (!practice_) {
+        if (auto* net = static_cast<MultiplayerSession*>(first_in_group(get_tree(), "rally_net_session"))) {
+            net->enter_match(*get_tree());
+        }
+    }
+}
+
+void RallyStage::_exit_tree() {
+    if (auto* net = static_cast<MultiplayerSession*>(first_in_group(get_tree(), "rally_net_session"))) {
+        net->leave_match(*get_tree());
+    }
+}
+
+bool RallyStage::is_held(uint64_t tick, int slot) const {
+    if (net_role_ == NetRole::Solo) return false;
+    if (go_tick_ == 0 || tick < go_tick_) return true;
+    const RallyDriver* driver = get_driver(slot);
+    return !driver || !driver->present;
+}
+
+RallyDriver* RallyStage::edit_driver(int slot) {
+    if (slot < 0 || slot >= get_driver_count()) return nullptr;
+    return &drivers_[static_cast<size_t>(slot)];
+}
+
+void RallyStage::begin_host(int slot_count) {
+    SceneTree* tree = get_tree();
+    net_role_ = NetRole::Host;
+    go_tick_ = 0;
+    if (RallyCar* first = find_rally_car(tree)) grid_start_ = first->get_start_distance();
+    drivers_.assign(static_cast<size_t>(std::clamp(slot_count, 1, RallyCar::kMaxSlots)), RallyDriver{});
+    grid_of_slot_.assign(drivers_.size(), -1);
+    for (int slot = 0; slot < get_driver_count(); ++slot) park_driver(slot);
+    phase_ = Phase::Racing;
+    if (Match* match = find_match(tree)) match->reset();
+}
+
+void RallyStage::begin_client(int slot_count, int local_slot) {
+    SceneTree* tree = get_tree();
+    net_role_ = NetRole::Client;
+    go_tick_ = 0;
+    countdown_cue_ = -1;
+    drivers_.assign(static_cast<size_t>(std::clamp(slot_count, 1, RallyCar::kMaxSlots)), RallyDriver{});
+    for (RallyDriver& driver : drivers_) driver.present = false;
+    grid_of_slot_.assign(drivers_.size(), -1);
+    local_slot_ = std::clamp(local_slot, 0, get_driver_count() - 1);
+    if (RallyCar* car = find_rally_car(tree)) {
+        grid_start_ = car->get_start_distance();
+        car->set_slot(local_slot_);
+        car->set_command({});
+    }
+    for (Node* node : tree->get_nodes_in_group("rally_camera")) {
+        auto* cam = static_cast<RallyCamera*>(node);
+        cam->set_slot(local_slot_);
+        cam->snap();
+    }
+    phase_ = Phase::Racing;
+    if (Match* match = find_match(tree)) match->reset();
+}
+
+RallyCar* RallyStage::spawn_car(int slot) {
+    SceneTree* tree = get_tree();
+    if (RallyCar* car = find_rally_car(tree, slot)) return car;
+    RallyCar* model = find_rally_car(tree);
+    Node* parent = model ? model->get_parent() : get_parent();
+    if (!parent) return nullptr;
+    auto car = std::make_unique<RallyCar>();
+    car->set_name("Car" + std::to_string(slot + 1));
+    car->set_slot(slot);
+    car->set_command({});
+    car->set_start(grid_start_, 0);
+    if (model) {
+        Node* s = model->get_node("Sprite");
+        if (const Sprite2D* sprite = s ? s->as_sprite2d() : nullptr) {
+            auto* copy = car->add_child<Sprite2D>();
+            copy->set_name("Sprite");
+            copy->texture = sprite->texture;
+            copy->hframes = sprite->hframes;
+            copy->vframes = sprite->vframes;
+            static constexpr Color kTints[] = {{255, 255, 255, 255}, {255, 178, 150, 255},
+                                               {160, 205, 255, 255}, {196, 255, 168, 255}};
+            copy->modulate = kTints[slot % 4];
+        }
+    }
+    auto* added = static_cast<RallyCar*>(parent->add_child(std::move(car)));
+    if (net_role_ == NetRole::Host) park_driver(slot);
+    return added;
+}
+
+void RallyStage::remove_car(int slot) {
+    RallyCar* car = find_rally_car(get_tree(), slot);
+    if (car && car != find_rally_car(get_tree())) car->queue_free();
+    else if (car) car->visible = false;
+}
+
+void RallyStage::park_driver(int slot) {
+    RallyDriver* driver = edit_driver(slot);
+    if (!driver) return;
+    driver->present = false;
+    driver->on_stage = false;
+    if (static_cast<size_t>(slot) < grid_of_slot_.size()) grid_of_slot_[static_cast<size_t>(slot)] = -1;
+    if (RallyCar* car = find_rally_car(get_tree(), slot)) {
+        car->set_contact(false);
+        car->visible = false;
+        car->velocity = {};
+    }
+}
+
+bool RallyStage::is_grid_taken(int grid) const {
+    for (size_t slot = 0; slot < grid_of_slot_.size(); ++slot) {
+        if (grid_of_slot_[slot] == grid && drivers_[slot].present) return true;
+    }
+    return false;
+}
+
+void RallyStage::place_on_grid(int slot, int grid) {
+    RallyDriver* driver = edit_driver(slot);
+    RallyCar* car = spawn_car(slot);
+    if (!driver || !car) return;
+    driver->present = true;
+    driver->ranked = true;
+    driver->on_stage = true;
+    driver->time_remaining = time_limit_;
+    driver->time_to_spare = 0;
+    driver->checkpoints_crossed = 0;
+    grid_of_slot_[static_cast<size_t>(slot)] = grid;
+    // Two rows of two: 104 units of road, 28-unit cars 44 apart, rows 48 apart.
+    const real_t row = static_cast<real_t>(grid / 2);
+    car->set_start(grid_start_ - row * 48.0f, (grid % 2) == 0 ? -22.0f : 22.0f);
+    car->reset_to_start();
+    car->set_contact(true);
+    car->visible = true;
+}
+
+void RallyStage::place_unranked(int slot) {
+    RallyDriver* driver = edit_driver(slot);
+    RallyCar* car = spawn_car(slot);
+    if (!driver || !car) return;
+    driver->present = true;
+    driver->ranked = false;
+    driver->on_stage = true;
+    driver->time_remaining = time_limit_;
+    driver->time_to_spare = 0;
+    driver->checkpoints_crossed = 0;
+    grid_of_slot_[static_cast<size_t>(slot)] = -1;
+    car->set_start(grid_start_, 0);
+    car->reset_to_start();
+    car->set_contact(false);
+    car->visible = true;
+}
+
+void RallyStage::step_client(uint64_t server_tick, double delta) {
+    SceneTree* tree = get_tree();
+    Match* match = find_match(tree);
+    // 3 - 2 - 1 a second apart, then GO, from the estimated server tick.
+    if (go_tick_ > 0) {
+        int cue = 4;
+        for (int n = 3; n >= 0; --n) {
+            const uint64_t at = go_tick_ - std::min<uint64_t>(go_tick_, static_cast<uint64_t>(n) * 60);
+            if (server_tick >= at) cue = n;
+        }
+        if (cue < 4 && cue != countdown_cue_) {
+            countdown_cue_ = cue;
+            // Each number stays up until the next replaces it.
+            if (match) match->announce(cue == 0 ? "GO!" : std::to_string(cue), cue == 0 ? 0.9 : 1.1);
+        }
+    }
+    if (match) match->step_client(delta);
+    if (RallyEffects* effects = find_rally_effects(tree)) effects->step(delta);
+    for (Node* node : tree->get_nodes_in_group("rally_camera")) static_cast<RallyCamera*>(node)->step_follow(delta);
+}
+
+// The host's stage: every placed driver's clock, checkpoints and finish,
+// together from GO. A finish or timeout only ends that driver's stage.
+void RallyStage::step_host(double delta) {
+    SceneTree* tree = get_tree();
+    if (go_tick_ == 0 || tree->get_physics_tick() < go_tick_) return;
+    const RallyCourse* course = find_rally_course(tree);
+    for (int slot = 0; slot < get_driver_count(); ++slot) {
+        RallyDriver& driver = drivers_[static_cast<size_t>(slot)];
+        RallyCar* car = find_rally_car(tree, slot);
+        if (!driver.present || !driver.on_stage || !car || !course) continue;
+        driver.time_remaining = std::max(0.0f, driver.time_remaining - static_cast<real_t>(delta));
+        if (driver.time_remaining <= 0.0f) {
+            // Timed out: keep driving, unranked, and no longer in anyone's way.
+            driver.on_stage = false;
+            driver.ranked = false;
+            car->set_contact(false);
+            continue;
+        }
+        const real_t distance = car->get_course_distance();
+        const int checkpoints = course->get_checkpoint_count();
+        if (driver.checkpoints_crossed == checkpoints && distance >= course->get_finish_distance()) {
+            driver.on_stage = false;
+            driver.time_to_spare = driver.time_remaining;
+            if (driver.ranked) {
+                driver.bank = std::min(driver.bank + to_bank_time(driver.time_to_spare), kRallyMaxBank);
+                ++driver.completed_stages;
+            }
+            car->set_contact(false);  // off the racing line
+            continue;
+        }
+        if (driver.checkpoints_crossed < checkpoints &&
+            distance >= course->get_checkpoint_distance(driver.checkpoints_crossed) &&
+            distance < course->get_finish_distance()) {
+            ++driver.checkpoints_crossed;
+            driver.time_remaining += checkpoint_bonus_;
+        }
+    }
 }
 
 void RallyStage::start_run() {
@@ -1647,6 +1946,11 @@ void RallyStage::process_service_park(const Input& input, bool tapped) {
 }
 
 void RallyStage::_physics_process(double delta) {
+    if (net_role_ == NetRole::Host) {
+        step_host(delta);
+        return;
+    }
+    if (net_role_ == NetRole::Client) return;  // the client steps the view itself
     SceneTree* tree = get_tree();
     const Input& input = tree->input();
     Match* match = find_match(tree);
@@ -1966,6 +2270,13 @@ void RallyHud::_draw(Canvas& canvas) {
     const Color clock_col = rem <= 4.0f ? kRed : (rem <= 8.0f ? kAmber : kSand);
     draw_panel({screen.x * 0.5f - 62.0f, 10}, {124, 44});
     canvas.draw_text({screen.x * 0.5f - 48.0f, 20}, clock_buf, clock_col, 3);
+    // A networked driver who arrived late or ran out of time scores nothing here.
+    if (stage && stage->get_net_role() != RallyStage::NetRole::Solo && !stage->local().ranked) {
+        // Below the banner pill (y 62 to 92), which can show at the same time.
+        draw_panel({screen.x * 0.5f - 80.0f, 98}, {160, 36});
+        canvas.draw_text({screen.x * 0.5f - 64.0f, 103}, "UNRANKED", kAmber, 2);
+        canvas.draw_text({screen.x * 0.5f - 72.0f, 122}, "SCORING AT NEXT GO", kHudMuted, 1);
+    }
 
     // Top-right: Minimap.
     const Vec2 map_pos{screen.x - 154.0f, 10};
