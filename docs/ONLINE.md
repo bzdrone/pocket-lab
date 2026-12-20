@@ -27,9 +27,10 @@ concerns, each changing for different reasons:
 1. **Account state.** One account per installation, shared by every game:
    signed out, or signed in as a player with a display name. Games read it;
    only the Online screen changes it.
-2. **Transport.** HTTPS requests behind the platform boundary. Some builds
-   have it (Windows, with libcurl); some do not yet (the handheld). Being
-   offline is normal, not an error.
+2. **Transport.** HTTPS requests behind the platform boundary. Windows uses
+   static libcurl with Schannel; the handheld build (and opt-in Linux builds)
+   use static libcurl with static mbedTLS 3.6.8 (LTS) and the system CA bundle.
+   Being offline is normal, not an error.
 3. **Credentials.** A long-lived refresh token is the whole guest identity.
    It is stored apart from scores and settings, never shown or logged, and
    can be prepared on one device and moved to another.
@@ -47,7 +48,7 @@ concerns, each changing for different reasons:
 |---|---|---|
 | **Time to Spare** (Stage 8 results, local Top 10) | Post finished runs to an online board when signed in; show the local board either way. | Optional login (ON1); scoreboard variants (ON6); local-first records with an outbox (ON5). |
 | **Town Sweep** | Same as Time to Spare, later. | One account shared by every game (ON2). |
-| **Handheld (RG34XXSP, Knulli)** | No browser, no keyboard, slow CPU, often no network; no HTTPS transport in the build yet. | Sign in on Windows and move the credential (ON8); offline as a normal state (ON3, ON5). |
+| **Handheld (RG34XXSP, Knulli)** | No browser, no keyboard, slow CPU, often no network; static libcurl + mbedTLS HTTPS transport built in. | Sign in on a computer and move the credential (ON8), or verify/post/browse on-device; offline as a normal state (ON3, ON5). |
 | **Windows build** | Has a network and a keyboard; HTTPS through libcurl. | Where sign-in happens first. |
 | **Future multiplayer games** | Find servers and join them; schedule a match. | Online uses stay separate from the account (concern 4); see [server browser](SERVER-BROWSER.md). |
 
@@ -122,8 +123,9 @@ starting ruleset 2. The backend raised ruleset 1's bounds to
   (for example, an invalid score or closed board) stops retrying; the
   local record remains.
 - Headless and screenshot runs do not post or drain the outbox. The
-  handheld has no HTTPS transport yet: it queues signed-in finishes
-  locally, and `pl copy login` moves only credentials, not scores.
+  handheld uses static libcurl + mbedTLS to post queued finishes when online
+  and keeps them locally when offline; `pl copy login` moves only credentials,
+  not scores.
 
 The response reports whether the run improved the player's best, the best
 score, and its rank if in the public top 100. The results screen shows this
@@ -131,26 +133,43 @@ beside the independent local Top 10. The game does not fetch the online list.
 
 ## Handheld sign-in
 
-The handheld has no browser or keyboard, its CPU makes the sign-up proof of
-work slow, and its build has no HTTPS transport yet. So sign-in is done on
-the Windows build and the credential is moved to the handheld.
-The backend's own plan also starts handhelds this way: sign in on a
-computer, then copy the credentials.
+The handheld has no browser or keyboard, and its CPU makes the sign-up proof of
+work slow. It now ships static libcurl + mbedTLS for HTTPS (checking, score
+posting, and server browsing work on-device), while preparing sign-in on a
+computer remains convenient. The backend's own plan also starts handhelds this
+way: sign in on a computer, then copy the credentials.
 
 ### How the credential moves
 
-1. On Windows, the player signs in on the Online screen, which saves
-   `online-credential` in the save directory.
-2. `scripts/pl copy login` copies `online-credential` from this computer's
-   save directory to the handheld's `pocketlab/save/` folder and checks
-   the copy (keeping the computer's saved sign-in intact). It refuses to
-   replace a sign-in for a different player on the handheld unless given
-   `--replace`, and never prints the token. It is separate from
-   `pl copy`, so a build package never contains a credential.
-3. On start, the handheld reads `pocketlab/save/online-credential` and
-   shows "signed in as Pilot 4821". Until it has a transport, its runs
-   wait in the outbox, and the scoreboard says they cannot be posted from
-   this device yet.
+1. **Separate guest (for multiplayer between PC and handheld):** run
+   `scripts/pl create login handheld` (backed by `scripts/online_login.py`).
+   It solves the sign-up proof of work on the computer and saves a fresh
+   `online-credential` atomically in the local staging folder
+   (`<save_dir>/handheld/online-credential`), leaving the computer's saved
+   sign-in untouched and without requiring the handheld to be online. It
+   refuses to overwrite an existing staged credential unless given `--replace`.
+   Once the handheld's share is reachable, run `scripts/pl copy login handheld`
+   to copy the staged credential to `pocketlab/save/` and verify the written
+   bytes (add `--replace` to overwrite a different player on the device). Use
+   `scripts/pl create login local-gs [profile]` to mint a guest against a local
+   backend (`PL_LOCAL_URL`).
+2. **Shared guest:** on Windows, sign in on the Online screen (or run
+   `scripts/pl create login pc`), which saves `online-credential` in the save
+   directory. Then run `scripts/pl copy login` (or `scripts/pl copy login pc`).
+   It copies `online-credential` to the handheld's `pocketlab/save/` folder
+   and verifies the copy (keeping the computer's saved sign-in intact). It
+   refuses to replace a sign-in for a different player on the handheld unless
+   given `--replace`, and notes when PC and handheld share the same
+   `player_id`. It is separate from `pl copy`, so a build package never
+   contains a credential.
+3. Run `scripts/pl show login` to inspect PC, staged handheld and device
+   sign-ins locally (no network requests, never prints tokens), or
+   `scripts/pl check login` to verify via `POST /v1/sessions` and `GET /v1/me`
+   and refresh changed display names.
+4. On start, the handheld reads `pocketlab/save/online-credential` and
+   shows "signed in as Pilot 4821". When online it can check the sign-in,
+   post queued scores, and browse/join rooms directly; when offline, runs
+   wait in the local outbox.
 
 `pocketlab/save/` is outside the files `pl copy` replaces, so updating the
 game keeps the sign-in and the scores.
@@ -190,8 +209,10 @@ file proves too awkward.
   - the credential file and result outbox (`ScoreReporter`);
   - the save directory, chosen by the entry point and overridable for
     tests.
-- **Platform:** the transport implementation. libcurl on Windows, with
-  Windows' own TLS (Schannel); none on the handheld yet.
+- **Platform:** the transport implementation. Static libcurl everywhere
+  online is enabled: Schannel on Windows, static mbedTLS 3.6.8 (LTS) with the
+  system CA bundle (`/etc/ssl/certs/ca-certificates.crt`, overridable via
+  `CURL_CA_BUNDLE` or `SSL_CERT_FILE`) on the handheld and opt-in Linux builds.
 - **Kit (later):** online board browsing once a game needs the full list.
 - **Game:** decides which runs qualify, formats scores, and chooses which
   scoreboard variant to show.
@@ -217,8 +238,6 @@ file proves too awkward.
 
 ## Open questions
 
-- When does the handheld get a transport, and which: libcurl with a TLS
-  library such as mbedTLS, or one the firmware already ships?
 - Should the Online screen offer renaming? It needs text entry, which the
   handheld lacks; generated names may be enough.
 - Should the Online screen offer deleting the player, or only signing out?

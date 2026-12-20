@@ -67,11 +67,21 @@ Verbs:
   package [retro | windows]
                          Package a build (default: retro; windows zips
                          windows-native with license notices into build/package/)
-  copy    [game | login] [args...]
+  copy    [game | login [handheld | pc]] [args...]
                          `game` (default): copy the packaged handheld port to
                          PL_RG_PORTS (`pl copy [ports_dir]`).
-                         `login`: copy this computer's saved ONLINE sign-in
-                         to the handheld (`pl copy login [--replace] [ports_dir]`).
+                         `login handheld`: copy the staged handheld sign-in to
+                         the handheld's pocketlab/save/.
+                         `login [pc]`: copy this computer's saved ONLINE sign-in
+                         to the handheld (`pl copy login [pc] [--from-dir DIR] [--replace] [ports_dir]`).
+  create  login [handheld | pc | local-gs [profile]] [args...]
+                         Mint a new guest sign-in locally via scripts/online_login.py.
+                         `handheld` (default) stages under <save_dir>/handheld.
+  show    login [all | pc | handheld] [--save-dir DIR] [--ports DIR]
+                         Show saved sign-ins locally (no network, never prints tokens).
+  check   login [all | pc | handheld] [--save-dir DIR] [--ports DIR]
+                         Verify saved sign-ins against the service and refresh
+                         changed display names.
   help                   Show this help
 
 Optional local/pl.env variables:
@@ -204,14 +214,35 @@ cmd_run() {
   "$ROOT/build/$PL_PRESET/$BIN_NAME" "${extra[@]}" "$@"
 }
 
+find_python() {
+  local candidate
+  for candidate in python3 python; do
+    if command -v "$candidate" >/dev/null 2>&1 &&
+       "$candidate" -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 9) else 1)' >/dev/null 2>&1; then
+      printf '%s\n' "$candidate"
+      return 0
+    fi
+  done
+  echo "pl: Python 3.9 or later is required." >&2
+  return 1
+}
+
+win_path() {
+  if [ "$is_msys" -eq 1 ] && command -v cygpath >/dev/null 2>&1; then
+    cygpath -w "$1"
+  else
+    printf '%s\n' "$1"
+  fi
+}
+
 cmd_package_windows() {
   if [ "$is_msys" -ne 1 ]; then
     echo "pl package windows: run on Windows, from MSYS2 or Git Bash." >&2
     return 1
   fi
   cmd_build_preset windows-native
-  local py=python3
-  command -v "$py" >/dev/null || py=python
+  local py
+  py="$(find_python)"
   "$py" "$ROOT/scripts/package_windows.py" "$@"
 }
 
@@ -276,84 +307,114 @@ cmd_copy() {
   esac
 }
 
-# This computer's save directory, as pocket_lab's default_save_dir().
-save_dir() {
-  if [ -n "${PL_SAVE_DIR-}" ]; then
-    printf '%s\n' "$PL_SAVE_DIR"
-  elif [ "$is_msys" -eq 1 ] && [ -n "${APPDATA-}" ]; then
-    printf '%s/PocketLab\n' "$(cygpath -u "$APPDATA")"
-  elif [ -n "${XDG_DATA_HOME-}" ]; then
-    printf '%s/PocketLab\n' "$XDG_DATA_HOME"
-  else
-    printf '%s/.local/share/PocketLab\n' "$HOME"
-  fi
-}
+run_online_login() {
+  local py
+  py="$(find_python)"
+  local script="$ROOT/scripts/online_login.py"
+  script="$(win_path "$script")"
 
-# Prints one field of a credential file. Never used for the token.
-credential_field() {
-  sed -n "s/^$2 = //p" "$1" | tr -d '\r' | head -n 1
+  local translated=()
+  local subcmd=""
+  local pos_count=0
+  local copy_source=""
+  local expect_path=0
+  local arg
+  for arg in "$@"; do
+    if [ "$expect_path" -eq 1 ]; then
+      translated+=("$(win_path "$arg")")
+      expect_path=0
+      continue
+    fi
+    case "$arg" in
+      --save-dir|--from-dir|--ports)
+        translated+=("$arg")
+        expect_path=1
+        continue
+        ;;
+      --save-dir=*|--from-dir=*|--ports=*)
+        local flag="${arg%%=*}"
+        local val="${arg#*=}"
+        translated+=("${flag}=$(win_path "$val")")
+        continue
+        ;;
+      -*)
+        translated+=("$arg")
+        continue
+        ;;
+    esac
+    if [ -z "$subcmd" ]; then
+      subcmd="$arg"
+      translated+=("$arg")
+    elif [ "$subcmd" = "copy" ] && [ "$pos_count" -eq 0 ]; then
+      pos_count=1
+      if [ "$arg" = "handheld" ] || [ "$arg" = "pc" ]; then
+        copy_source="$arg"
+        translated+=("$arg")
+      else
+        translated+=("$(win_path "$arg")")
+      fi
+    elif [ "$subcmd" = "copy" ] && [ "$pos_count" -eq 1 ] && [ -n "$copy_source" ]; then
+      pos_count=2
+      translated+=("$(win_path "$arg")")
+    else
+      pos_count=$((pos_count + 1))
+      translated+=("$arg")
+    fi
+  done
+
+  if [ -n "${PL_RG_HOST-}" ]; then
+    export PL_RG_HOST
+  fi
+  if [ -n "${PL_RG_PORTS-}" ]; then
+    PL_RG_PORTS="$(win_path "$PL_RG_PORTS")"
+    export PL_RG_PORTS
+  fi
+  if [ -n "${PL_SAVE_DIR-}" ]; then
+    PL_SAVE_DIR="$(win_path "$PL_SAVE_DIR")"
+    export PL_SAVE_DIR
+  fi
+  if [ -n "${PL_LOCAL_URL-}" ]; then
+    export PL_LOCAL_URL
+  fi
+
+  "$py" -B "$script" ${translated[@]+"${translated[@]}"}
 }
 
 # Copies this computer's saved ONLINE sign-in to the handheld's
-# pocketlab/save/ (docs/ONLINE.md, "Handheld sign-in"). The file holds
-# the guest's whole identity: it is never printed, and this computer keeps
-# its own copy.
+# pocketlab/save/ (docs/ONLINE.md, "Handheld sign-in"). Delegates to
+# scripts/online_login.py so validation and atomic copy live in one place.
 cmd_copy_login() {
-  local replace=0
-  local ports_arg=""
-  while [ $# -gt 0 ]; do
-    case "$1" in
-      --replace) replace=1 ;;
-      *) ports_arg="$1" ;;
-    esac
-    shift
-  done
-  local src save
-  save="$(save_dir)"
-  src="$save/online-credential"
-  if [ ! -f "$src" ]; then
-    echo "pl copy login: no saved sign-in at $src." >&2
-    echo "Sign in on this computer's ONLINE screen first." >&2
-    return 1
-  fi
-  if [ "$(head -n 1 "$src" | tr -d '\r')" != "pocket-lab-credential 1" ]; then
-    echo "pl copy login: $src is not a Pocket Lab sign-in." >&2
-    return 1
-  fi
+  run_online_login copy "$@"
+}
 
-  local ports game dest_dir dest
-  ports="$(resolve_ports "$ports_arg")"
-  game="$ports/pocketlab"
-  if [ ! -f "$game/pocket_lab" ]; then
-    echo "pl copy login: Pocket Lab is not installed in $ports; run pl copy first." >&2
-    return 1
+cmd_create() {
+  local target="${1-}"
+  if [ "$target" != "login" ]; then
+    echo "pl create: unknown target '${target}' (expected login)" >&2
+    exit 2
   fi
-  dest_dir="$game/save"
-  dest="$dest_dir/online-credential"
+  shift
+  run_online_login create "$@"
+}
 
-  local name player
-  name="$(credential_field "$src" display_name)"
-  player="$(credential_field "$src" player_id)"
-  if [ -f "$dest" ] && [ "$replace" -eq 0 ]; then
-    local old_player old_name
-    old_player="$(credential_field "$dest" player_id)"
-    old_name="$(credential_field "$dest" display_name)"
-    if [ "$old_player" != "$player" ]; then
-      echo "pl copy login: the handheld is already signed in as ${old_name:-another player}." >&2
-      echo "Replacing it loses that guest unless another device still has it; rerun with --replace to do so." >&2
-      return 1
-    fi
+cmd_show() {
+  local target="${1-}"
+  if [ "$target" != "login" ]; then
+    echo "pl show: unknown target '${target}' (expected login)" >&2
+    exit 2
   fi
+  shift
+  run_online_login show "$@"
+}
 
-  mkdir -p "$dest_dir"
-  cp "$src" "$dest.tmp"
-  if ! cmp -s "$src" "$dest.tmp"; then
-    rm -f "$dest.tmp"
-    echo "pl copy login: the copy on the handheld did not match; nothing changed." >&2
-    return 1
+cmd_check() {
+  local target="${1-}"
+  if [ "$target" != "login" ]; then
+    echo "pl check: unknown target '${target}' (expected login)" >&2
+    exit 2
   fi
-  mv -f "$dest.tmp" "$dest"
-  echo "The handheld is signed in as $name."
+  shift
+  run_online_login check "$@"
 }
 
 cmd="${1:-help}"
@@ -365,6 +426,9 @@ case "$cmd" in
   run)     cmd_run "$@" ;;
   package) cmd_package "$@" ;;
   copy)    cmd_copy "$@" ;;
+  create)  cmd_create "$@" ;;
+  show)    cmd_show "$@" ;;
+  check)   cmd_check "$@" ;;
   help|-h|--help) usage ;;
   *)
     echo "pl: unknown command '$cmd'" >&2

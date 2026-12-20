@@ -5,8 +5,8 @@
 namespace pocket {
 
 // HTTPS through libcurl. On Windows it uses the system's TLS (Schannel) and
-// certificate store, so there is no CA bundle to ship. Create one before
-// starting threads that use it.
+// certificate store; on Linux and the handheld it uses mbedTLS with the
+// system CA bundle. Create one before starting threads that use it.
 class CurlTransport : public HttpTransport {
 public:
     CurlTransport();

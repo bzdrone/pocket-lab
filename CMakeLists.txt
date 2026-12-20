@@ -215,8 +215,9 @@ else()
 endif()
 
 # HTTPS for online features (docs/ONLINE.md). On by default on Windows,
-# where curl uses the system's TLS (Schannel); other builds have no
-# transport yet, and a saved sign-in still loads without one.
+# where curl uses the system's TLS (Schannel). On Linux and the handheld,
+# enable -DPOCKET_WITH_CURL=ON to build static libcurl with static mbedTLS
+# 3.6 LTS and the device's system CA bundle.
 if(WIN32)
     set(POCKET_CURL_DEFAULT ON)
 else()
@@ -224,25 +225,60 @@ else()
 endif()
 option(POCKET_WITH_CURL "Build HTTPS for online features (downloads curl)" ${POCKET_CURL_DEFAULT})
 if(POCKET_WITH_CURL)
-    if(NOT WIN32)
-        message(FATAL_ERROR "POCKET_WITH_CURL needs a TLS choice off Windows; only Schannel is set up")
-    endif()
     include(FetchContent)
+    if(WIN32)
+        set(CURL_USE_SCHANNEL ON CACHE STRING "Pocket Lab: curl TLS on" FORCE)
+        set(CURL_USE_MBEDTLS OFF CACHE STRING "Pocket Lab: curl TLS off" FORCE)
+    else()
+        # Static mbedTLS 3.6.8 (LTS, Apache-2.0) for curl on Linux/handheld.
+        foreach(off ENABLE_TESTING ENABLE_PROGRAMS USE_SHARED_MBEDTLS_LIBRARY
+                MBEDTLS_FATAL_WARNINGS INSTALL_MBEDTLS_HEADERS
+                DISABLE_PACKAGE_CONFIG_AND_INSTALL ENABLE_ZLIB_SUPPORT GEN_FILES)
+            set(${off} OFF CACHE BOOL "Pocket Lab: mbedTLS setting off" FORCE)
+        endforeach()
+        set(USE_STATIC_MBEDTLS_LIBRARY ON CACHE BOOL "Pocket Lab: mbedTLS static on" FORCE)
+        FetchContent_Declare(pocket_mbedtls
+            URL https://github.com/Mbed-TLS/mbedtls/releases/download/mbedtls-3.6.8/mbedtls-3.6.8.tar.bz2
+            URL_HASH SHA256=bc54b818e87f49c0b3281dd85d24adaede0e63b4e822e3fbd49c005a38b9595b
+            DOWNLOAD_EXTRACT_TIMESTAMP ON)
+        FetchContent_MakeAvailable(pocket_mbedtls)
+
+        # Bridge in-tree mbedTLS targets into curl's FindMbedTLS.cmake without
+        # searching the host or running link tests against unbuilt archives.
+        set(MBEDTLS_INCLUDE_DIR "${pocket_mbedtls_SOURCE_DIR}/include" CACHE PATH "Pocket Lab: mbedTLS include" FORCE)
+        set(MBEDTLS_LIBRARY mbedtls CACHE STRING "Pocket Lab: mbedTLS library" FORCE)
+        set(MBEDX509_LIBRARY mbedx509 CACHE STRING "Pocket Lab: mbedx509 library" FORCE)
+        set(MBEDCRYPTO_LIBRARY mbedcrypto CACHE STRING "Pocket Lab: mbedcrypto library" FORCE)
+        if(NOT TARGET CURL::mbedtls)
+            add_library(CURL::mbedtls INTERFACE IMPORTED)
+            set_target_properties(CURL::mbedtls PROPERTIES
+                INTERFACE_SYSTEM_INCLUDE_DIRECTORIES "${pocket_mbedtls_SOURCE_DIR}/include"
+                INTERFACE_INCLUDE_DIRECTORIES "${pocket_mbedtls_SOURCE_DIR}/include"
+                INTERFACE_LINK_LIBRARIES "mbedtls;mbedx509;mbedcrypto")
+        endif()
+        set(HAVE_MBEDTLS_DES_CRYPT_ECB 0 CACHE INTERNAL "Pocket Lab: skip link test during configure")
+
+        set(CURL_USE_SCHANNEL OFF CACHE STRING "Pocket Lab: curl TLS off" FORCE)
+        set(CURL_USE_MBEDTLS ON CACHE STRING "Pocket Lab: curl TLS on" FORCE)
+        set(CURL_USE_CMAKECONFIG OFF CACHE STRING "Pocket Lab: curl config search off" FORCE)
+        set(CURL_CA_BUNDLE "/etc/ssl/certs/ca-certificates.crt" CACHE STRING "Pocket Lab: Linux CA bundle" FORCE)
+        set(CURL_CA_PATH "none" CACHE STRING "Pocket Lab: Linux CA path" FORCE)
+    endif()
     # Static libcurl, HTTP and HTTPS only, no optional libraries, so nothing
-    # on the build machine (such as MSYS2's zlib or Kerberos) is picked up by
+    # on the build machine (such as system zlib or Kerberos) is picked up by
     # accident. Forced into the cache: curl's own CMake would otherwise
     # replace plain variables with its defaults.
     foreach(off BUILD_CURL_EXE BUILD_SHARED_LIBS BUILD_TESTING BUILD_EXAMPLES
             BUILD_LIBCURL_DOCS BUILD_MISC_DOCS ENABLE_CURL_MANUAL CURL_USE_PKGCONFIG
-            CURL_USE_OPENSSL CURL_USE_MBEDTLS CURL_USE_WOLFSSL CURL_USE_GNUTLS CURL_USE_RUSTLS
+            CURL_USE_OPENSSL CURL_USE_WOLFSSL CURL_USE_GNUTLS CURL_USE_RUSTLS
             CURL_USE_LIBPSL CURL_USE_LIBSSH2 CURL_USE_LIBSSH CURL_USE_GSSAPI CURL_WINDOWS_SSPI
             CURL_ZLIB CURL_BROTLI CURL_ZSTD USE_NGHTTP2 USE_NGTCP2 USE_QUICHE USE_LIBIDN2
             USE_WIN32_IDN ENABLE_ARES ENABLE_UNIX_SOCKETS)
         set(${off} OFF CACHE STRING "Pocket Lab: curl feature off" FORCE)
     endforeach()
-    # Schannel needs Windows' SSPI, which curl also uses for Kerberos and
+    # Schannel (on Windows) needs SSPI, which curl also uses for Kerberos and
     # Negotiate; those two are turned off below.
-    foreach(on BUILD_STATIC_LIBS CURL_ENABLE_SSL CURL_USE_SCHANNEL CURL_DISABLE_INSTALL
+    foreach(on BUILD_STATIC_LIBS CURL_ENABLE_SSL CURL_DISABLE_INSTALL
             CURL_DISABLE_DICT CURL_DISABLE_FILE CURL_DISABLE_FTP CURL_DISABLE_GOPHER
             CURL_DISABLE_IMAP CURL_DISABLE_IPFS CURL_DISABLE_LDAP CURL_DISABLE_LDAPS
             CURL_DISABLE_MQTT CURL_DISABLE_POP3 CURL_DISABLE_RTSP CURL_DISABLE_SMTP

@@ -56,7 +56,7 @@ _pl_complete() {
   COMPREPLY=()
 
   if (( COMP_CWORD == 1 )); then
-    COMPREPLY=( $(compgen -W "build test run package copy help" -- "$cur") )
+    COMPREPLY=( $(compgen -W "build test run package copy create show check help" -- "$cur") )
     return
   fi
 
@@ -84,13 +84,76 @@ _pl_complete() {
           COMPREPLY=( $(compgen -W "game login" -- "$cur") )
         fi
       elif [[ "${COMP_WORDS[2]-}" == "login" ]]; then
-        if [[ "$cur" == -* ]]; then
-          COMPREPLY=( $(compgen -W "--replace" -- "$cur") )
+        case "$prev" in
+          --from-dir|--ports)
+            COMPREPLY=( $(compgen -d -- "$cur") )
+            return
+            ;;
+        esac
+        if (( COMP_CWORD == 3 )); then
+          if [[ "$cur" == -* ]]; then
+            COMPREPLY=( $(compgen -W "--from-dir --ports --replace" -- "$cur") )
+          elif [[ "$cur" == /* || "$cur" == .* ]]; then
+            COMPREPLY=( $(compgen -d -- "$cur") )
+          else
+            COMPREPLY=( $(compgen -W "handheld pc" -- "$cur") )
+          fi
+        elif [[ "$cur" == -* ]]; then
+          COMPREPLY=( $(compgen -W "--from-dir --ports --replace" -- "$cur") )
         else
           COMPREPLY=( $(compgen -d -- "$cur") )
         fi
       else
         COMPREPLY=( $(compgen -d -- "$cur") )
+      fi
+      ;;
+    create)
+      if (( COMP_CWORD == 2 )); then
+        COMPREPLY=( $(compgen -W "login" -- "$cur") )
+        return
+      fi
+      if [[ "${COMP_WORDS[2]-}" == "login" ]]; then
+        case "$prev" in
+          --save-dir)
+            COMPREPLY=( $(compgen -d -- "$cur") )
+            return
+            ;;
+          --service-url)
+            COMPREPLY=( $(compgen -W "http://127.0.0.1:8080" -- "$cur") )
+            _pl_trim_colon "$cur"
+            return
+            ;;
+          local-gs)
+            if [[ "$cur" != -* ]]; then
+              COMPREPLY=( $(compgen -W "$(_pl_local_profiles)" -- "$cur") )
+              return
+            fi
+            ;;
+        esac
+        if (( COMP_CWORD == 3 )) && [[ "$cur" != -* ]]; then
+          COMPREPLY=( $(compgen -W "handheld pc local-gs" -- "$cur") )
+        else
+          COMPREPLY=( $(compgen -W "--local-gs --service-url --save-dir --replace" -- "$cur") )
+        fi
+      fi
+      ;;
+    show|check)
+      if (( COMP_CWORD == 2 )); then
+        COMPREPLY=( $(compgen -W "login" -- "$cur") )
+        return
+      fi
+      if [[ "${COMP_WORDS[2]-}" == "login" ]]; then
+        case "$prev" in
+          --save-dir|--ports)
+            COMPREPLY=( $(compgen -d -- "$cur") )
+            return
+            ;;
+        esac
+        if (( COMP_CWORD == 3 )) && [[ "$cur" != -* ]]; then
+          COMPREPLY=( $(compgen -W "all pc handheld" -- "$cur") )
+        else
+          COMPREPLY=( $(compgen -W "--save-dir --ports" -- "$cur") )
+        fi
       fi
       ;;
     run)

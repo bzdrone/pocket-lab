@@ -120,18 +120,20 @@ configuration, validation and the steps for sharing features.
   [docs/LEADERBOARDS.md](docs/LEADERBOARDS.md)).
   The [Time to Spare plan](games/time_to_spare/PLAN.md#solo-score-reporting)
   records the solo scoring rules and reporting checks.
-- **Optional online sign-in (decided 2026-12-11):** login is optional and
-  every game plays the same signed out; games read the one shared account
-  (`SceneTree::online`) so scoreboards can differ when signed in. Windows
-  signs in as a game services guest through libcurl (Schannel) on the
-  `ONLINE` screen; handheld sign-in is prepared on Windows and copied. See
-  [docs/ONLINE.md](docs/ONLINE.md), the online domain analysis.
+- **Optional online sign-in (decided 2026-12-11, handheld HTTPS 2026-12-19):**
+  login is optional and every game plays the same signed out; games read the
+  one shared account (`SceneTree::online`) so scoreboards can differ when
+  signed in. Windows uses static libcurl (Schannel); the handheld build
+  (`handheld-arm64`) uses static libcurl with static mbedTLS 3.6.8 (LTS) and
+  the device's system CA bundle. Handheld sign-in can still be prepared on a
+  computer and copied so the slower CPU doesn't have to solve the sign-up
+  puzzle. See [docs/ONLINE.md](docs/ONLINE.md), the online domain analysis.
 
 ## Open
 
-- **Online follow-ups:** a handheld HTTPS transport and cross-device save
-  sync, browsing the online board, player/device identity changes, and replay
-  verification are open. See [docs/ONLINE.md](docs/ONLINE.md#open-questions).
+- **Online follow-ups:** cross-device save sync, browsing the online board,
+  player/device identity changes, and replay verification are open. See
+  [docs/ONLINE.md](docs/ONLINE.md#open-questions).
 - **Art:** code-rendered, hand-drawn, or mixed.
 - **Public or private:** public since 2026-12-12, after the publication
   review passed; it is also a companion lab for the author's multiplayer

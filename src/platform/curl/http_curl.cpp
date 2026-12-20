@@ -4,6 +4,12 @@
 
 #include <string>
 
+#ifndef _WIN32
+#include <cstdlib>
+#include <filesystem>
+#include <system_error>
+#endif
+
 namespace pocket {
 
 namespace {
@@ -18,6 +24,27 @@ size_t append_body(char* data, size_t size, size_t count, void* user) {
     body->append(data, bytes);
     return bytes;
 }
+
+#ifndef _WIN32
+std::string find_ca_bundle() {
+    auto exists = [](const char* path) {
+        if (!path || !*path) return false;
+        std::error_code ec;
+        return std::filesystem::is_regular_file(path, ec) && !ec;
+    };
+    const char* candidates[] = {
+        std::getenv("CURL_CA_BUNDLE"),
+        std::getenv("SSL_CERT_FILE"),
+        "/etc/ssl/certs/ca-certificates.crt",  // Knulli / Buildroot / Debian / Ubuntu
+        "/etc/ssl/cert.pem",                   // Alpine / BSD
+        "/etc/pki/tls/certs/ca-bundle.crt",    // Fedora / RHEL
+    };
+    for (const char* path : candidates) {
+        if (exists(path)) return path;
+    }
+    return {};
+}
+#endif
 
 }  // namespace
 
@@ -46,6 +73,10 @@ HttpResponse CurlTransport::send(const HttpRequest& request) {
     curl_easy_setopt(curl, CURLOPT_URL, request.url.c_str());
     curl_easy_setopt(curl, CURLOPT_PROTOCOLS_STR, "https,http");  // http only reaches the local test server
     curl_easy_setopt(curl, CURLOPT_IPRESOLVE, CURL_IPRESOLVE_V4);
+#ifndef _WIN32
+    const std::string ca_bundle = find_ca_bundle();
+    if (!ca_bundle.empty()) curl_easy_setopt(curl, CURLOPT_CAINFO, ca_bundle.c_str());
+#endif
     curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 0L);
     curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);  // called off the main thread
     curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 10L);

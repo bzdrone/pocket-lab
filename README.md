@@ -143,7 +143,11 @@ scripts/pl build retro
 scripts/pl package retro
 scripts/pl package windows
 scripts/pl copy //host/share/roms/ports
+scripts/pl create login handheld
+scripts/pl copy login handheld
 scripts/pl copy login
+scripts/pl show login
+scripts/pl check login
 ```
 
 `copy` packages the existing handheld build and overwrites matching files
@@ -152,9 +156,12 @@ at the destination; it does not rebuild first. Optional `PL_PRESET`,
 be set in an ignored `local/pl.env` or the environment. The local file is
 sourced as shell code, so use only a trusted file. For Bash tab
 completion, source `scripts/pl-completion.bash` in the current shell or
-in `~/.bashrc`. `copy login` copies this computer's saved `ONLINE`
-sign-in to the handheld (see [Online sign-in](#online-sign-in));
-`PL_SAVE_DIR` overrides the computer's save directory it reads from.
+in `~/.bashrc`. `create login`, `copy login`, `show login` and
+`check login` wrap [scripts/online_login.py](scripts/online_login.py)
+(standard-library Python 3.9+) to mint, copy, inspect locally and verify
+saved `ONLINE` sign-ins (see [Online sign-in](#online-sign-in)).
+`PL_SAVE_DIR` overrides the computer's save directory used by these
+commands.
 
 ### Handheld build (RG34XXSP, Knulli)
 
@@ -228,15 +235,19 @@ a BMP.
 | SDL3 | [libsdl-org/SDL, `release-3.4.2`](https://github.com/libsdl-org/SDL/releases/tag/release-3.4.2) | `683181b47cfabd293e3ea409f838915b8297a4fd` | [SDL security advisories](https://github.com/libsdl-org/SDL/security/advisories) |
 | SDL2 (handheld) | [libsdl-org/SDL, `release-2.30.12`](https://github.com/libsdl-org/SDL/releases/tag/release-2.30.12) | `8236e01a9f758d15927624925c6043f84d8a261f` | [SDL security advisories](https://github.com/libsdl-org/SDL/security/advisories) |
 | stb_image (handheld) | [nothings/stb, `stb_image.h` v2.34](https://github.com/nothings/stb/blob/6b5799bae8a1fe3792691ef4b72ae26434c3e799/stb_image.h) (no releases) | `6b5799bae8a1fe3792691ef4b72ae26434c3e799` | [Upstream advisories](https://github.com/nothings/stb/security/advisories), [GHSL-2023 reports](https://github.com/nothings/stb/issues?q=GHSL) |
-| curl (Windows) | [curl/curl, `curl-8_24_0`](https://github.com/curl/curl/releases/tag/curl-8_24_0) | `e84766b621302deca6061aa5687a24e73bfaabbe` | [curl security advisories](https://curl.se/docs/security.html) |
+| curl (Windows, handheld / Linux) | [curl/curl, `curl-8_24_0`](https://github.com/curl/curl/releases/tag/curl-8_24_0) | `e84766b621302deca6061aa5687a24e73bfaabbe` | [curl security advisories](https://curl.se/docs/security.html) |
+| mbedTLS (handheld / Linux) | [Mbed-TLS/mbedtls, `mbedtls-3.6.8`](https://github.com/Mbed-TLS/mbedtls/releases/tag/mbedtls-3.6.8) | `82e69999f91126589a28b70dd75b69fbcabe2711` | [Mbed TLS security advisories](https://mbed-tls.readthedocs.io/en/latest/security-advisories/) |
 | actions/checkout (CI) | [actions/checkout, `v7.0.1`](https://github.com/actions/checkout/releases/tag/v7.0.1) | `3d3c42e5aac5ba805825da76410c181273ba90b1` | [Upstream advisories](https://github.com/actions/checkout/security/advisories) |
 | msys2/setup-msys2 (CI) | [msys2/setup-msys2, `v2.34.0`](https://github.com/msys2/setup-msys2/releases/tag/v2.34.0) | `3c51bf698df1e37b2261f53cb67797b97761185c` | [Upstream advisories](https://github.com/msys2/setup-msys2/security/advisories) |
 | actions/upload-artifact (CI) | [actions/upload-artifact, `v7.0.2`](https://github.com/actions/upload-artifact/releases/tag/v7.0.2) | `cf430e030ddbb5b0abf93d22962f4752f3646cd9` | [Upstream advisories](https://github.com/actions/upload-artifact/security/advisories) |
 | yaml-cpp (opt-in) | [jbeder/yaml-cpp, fix after `yaml-cpp-0.9.0`](https://github.com/jbeder/yaml-cpp/commit/8b2e6ba3288de15ed7a61d5c89cde2ed47327c1e) | `8b2e6ba3288de15ed7a61d5c89cde2ed47327c1e` | [Upstream advisories](https://github.com/jbeder/yaml-cpp/security/advisories), [CVE-2026-75432](https://security-tracker.debian.org/tracker/CVE-2026-75432) |
 
-curl is built only on Windows, statically, with Windows' own TLS
-(Schannel) and certificate store, HTTP and HTTPS only, and no optional
-libraries (no zlib, brotli, zstd, HTTP/2 or IDN). Its release archive's
+curl is built statically, HTTP and HTTPS only, and with no optional libraries
+(no zlib, brotli, zstd, HTTP/2 or IDN). On Windows it uses Windows' own TLS
+(Schannel) and certificate store; on the handheld (and opt-in Linux builds via
+`-DPOCKET_WITH_CURL=ON`) it uses static mbedTLS 3.6.8 (LTS) and the system CA
+bundle (`/etc/ssl/certs/ca-certificates.crt`, overridable via `CURL_CA_BUNDLE`
+or `SSL_CERT_FILE`). Its release archive's
 signature was verified against Daniel Stenberg's key
 `27EDEAF22F3ABCEB50DB9A125CC908FDB71E12C2`, and its SHA-256 matches the
 digest GitHub publishes for the release. OSV returned no matches for the
@@ -244,8 +255,14 @@ tag's commit (2026-12-11); 8.24.0 fixes the Schannel advisories published
 with it. **License:** the curl license, an MIT-style license that allows
 commercial use. Two files (`inet_ntop.c`, `inet_pton.c`) are ISC, also
 permissive. Both require keeping their copyright and permission notices
-with every copy, so any Windows build given to others must ship curl's
+with every copy, so any build shipping curl to others must ship curl's
 `COPYING` file; the authors' names may not be used to promote the game.
+
+mbedTLS 3.6.8's archive SHA-256 matches both `mbedtls-3.6.8-sha256sum.txt`
+and the digest GitHub publishes for the release. OSV returned no matches for
+the tag's commit, and GitHub lists no published advisories for it (2026-12-19).
+**License:** dual-licensed under Apache-2.0 or GPL-2.0-or-later; Pocket Lab
+uses it under Apache-2.0.
 
 The SDL3 and SDL2 archives, stb_image and their SHA-256 pins are in
 [CMakeLists.txt](CMakeLists.txt). The SDL2 archive's release signature
@@ -473,8 +490,9 @@ directory: `%APPDATA%\PocketLab` on Windows, `pocketlab/save/` on the
 handheld (its launcher passes `--save-dir`), `~/.local/share/PocketLab`
 elsewhere, or `--save-dir DIR`. That file is the whole guest identity:
 anyone holding it can play as that player, and deleting it (or `SIGN OUT`)
-loses the guest for good. Only Windows builds can reach the service so far;
-other builds still read a copied sign-in.
+loses the guest for good. Windows (Schannel) and handheld builds (static
+mbedTLS 3.6.8 with the device's system CA bundle) can both reach the service;
+Linux desktop builds can enable it with `-DPOCKET_WITH_CURL=ON`.
 
 If you finish Time to Spare signed in, or run out of retries (a DNF),
 Pocket Lab also queues the score for the public online board. The
@@ -486,11 +504,28 @@ to end on 2026-12-12. DNFs post the same way but have been tested
 only against the local service.
 See [docs/ONLINE.md](docs/ONLINE.md).
 
-To sign in the handheld, sign in on Windows on the `ONLINE` screen, then run
-`scripts/pl copy login` (with the handheld's share reachable, as for
-`pl copy`). It copies the saved sign-in to the handheld's `pocketlab/save/`.
-Both devices then share the computer's guest: for now both hold the same
-token, so signing out on one device does not sign out the other.
+To give the handheld a guest sign-in:
+
+- **Separate guest (recommended when both devices play multiplayer):**
+  1. Run `scripts/pl create login handheld`. It solves the sign-up puzzle on
+     this computer and stages a fresh guest `online-credential` locally under
+     `<save_dir>/handheld/` (no handheld connection needed yet), leaving this
+     computer's sign-in untouched.
+  2. When the handheld's share is reachable (as for `pl copy`), run
+     `scripts/pl copy login handheld` to copy that staged guest to the
+     handheld's `pocketlab/save/` (add `--replace` to overwrite a different
+     guest).
+- **Share this computer's guest:** sign in on Windows on the `ONLINE` screen
+  (or run `scripts/pl create login pc`), then run `scripts/pl copy login` (or
+  `scripts/pl copy login pc`). Both devices then hold the same player ID and
+  refresh token, so signing out on one device does not sign out the other, and
+  both cannot join the same multiplayer room together.
+
+Use `scripts/pl show login` to inspect PC, staged handheld and handheld-device
+logins locally without network requests or printing tokens, and
+`scripts/pl check login` to verify them against the service (and refresh
+changed display names). `scripts/pl create login local-gs [profile]` mints a
+guest against `PL_LOCAL_URL` under `build/local-saves/<profile>`.
 
 SDL chooses X11 on the Chromebook by default. To try Wayland:
 `SDL_VIDEO_DRIVER=wayland ./build/native-release/pocket_lab`.
@@ -504,7 +539,7 @@ SDL chooses X11 on the Chromebook by default. To try Wayland:
 | `src/platform/sdl3/` | The SDL3 platform: window, input, drawing |
 | `src/platform/sdl2/` | The SDL2 platform for the Knulli handheld: window, keys and gamepad, drawing |
 | `src/engine/online/` | The online account, the game services client, the credential file, JSON and SHA-256 |
-| `src/platform/curl/` | HTTPS through libcurl (Windows builds) |
+| `src/platform/curl/` | HTTPS through static libcurl (Schannel on Windows, mbedTLS on handheld/Linux) |
 | `src/features/` | Vehicle combat, teams, weapons, healing, damage attribution, and graph navigation |
 | `src/game/` | Lab entry point, menu picker, common game nodes, and side and input scene code |
 | `games/town_sweep/` | Town Sweep's streets, wave rules, powerups, scenes, and runtime configuration files |
