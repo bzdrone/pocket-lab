@@ -134,9 +134,16 @@ bool TownReplication::receive(SceneTree& client, const StateBuffer& snapshot, co
         if (r->intent.valid) in.get(r->intent.goal);
         in.get(r->intent.target);
     }
+    const uint64_t previous = r->received;
     r->received = tick;
     r->updated = true;
     r->body->apply_update(in);
+    // Shells are never predicted, so lower health is the first sign of a hit.
+    const int health = r->body->get_health();
+    if (change != Change::Create && health > 0 && health < r->received_health) {
+        r->body->show_received_hit(previous, tick);
+    }
+    r->received_health = health;
     r->received_position = r->body->position;
     r->latest.clear();
     r->body->save_prediction(r->latest);
@@ -149,7 +156,7 @@ bool TownReplication::send(SceneTree& client, uint64_t tick) {
     if (!started_ || town_index(*server_) != town_) {
         town_ = town_index(*server_);
         if (auto* layer = static_cast<CosmeticLayer*>(client.cosmetic_root)) {
-            layer->forget_shots_before(UINT64_MAX);
+            layer->forget_before(UINT64_MAX);
             while (layer->get_child_count()) layer->remove_child(layer->get_child(0));
         }
         replicas_.clear();
@@ -291,7 +298,7 @@ bool TownReplication::send(SceneTree& client, uint64_t tick) {
     }
     shot_count_ = 0;
     shots_.clear();
-    if (layer) layer->forget_shots_before(tick);
+    if (layer) layer->forget_before(tick);
     stats_.restore_us += micros(receive_start);
     return true;
 }

@@ -1786,16 +1786,17 @@ void RallyStage::place_unranked(int slot) {
     car->visible = true;
 }
 
-void RallyStage::step_client(uint64_t server_tick, double delta) {
+void RallyStage::step_client(uint64_t server_tick, uint64_t present_tick, double delta) {
     SceneTree* tree = get_tree();
     server_tick_seen_ = server_tick;
     Match* match = find_match(tree);
-    // 3 - 2 - 1 a second apart, then GO, from the estimated server tick.
+    // 3 - 2 - 1 a second apart, then GO, on the tick the local car is shown
+    // at, so the car moves off on GO and controls held then count from GO.
     if (go_tick_ > 0) {
         int cue = 4;
         for (int n = 3; n >= 0; --n) {
             const uint64_t at = go_tick_ - std::min<uint64_t>(go_tick_, static_cast<uint64_t>(n) * 60);
-            if (server_tick >= at) cue = n;
+            if (present_tick >= at) cue = n;
         }
         if (cue < 4 && cue != countdown_cue_) {
             countdown_cue_ = cue;

@@ -33,6 +33,8 @@ public:
 
     ServerSession(OnlineAccount& account, LocalIpProvider* local_ip,
                   ConnectionFactory* connections = nullptr);
+    // Detaches any game channel that outlives the session.
+    ~ServerSession() override { close_room_connections(nullptr); }
 
     bool can_use() const;
     Mode get_mode() const { return mode_; }
@@ -62,7 +64,11 @@ public:
     bool request_join_match();
     std::vector<std::string> take_join_match_requests();
 
+    // The host's end of a member's game channel; nullptr for a member who
+    // has left the match or hasn't joined it yet.
     std::unique_ptr<Connection> open_peer_game_connection(const std::string& player_id);
+    // A member's end. Asks to join unless the host already expects this
+    // member; closing it tells the host they have left the match.
     std::unique_ptr<Connection> open_host_game_connection();
     void pump_connections();
 
@@ -103,6 +109,7 @@ private:
         std::unique_ptr<Connection> conn;
         bool admitted = false;
         double unadmitted_seconds = 0;
+        bool out_of_match = false;  // in the room, but not in its running match
         std::string player_id;
         std::string display_name;
         std::shared_ptr<detail::GameChannelState> game_channel;
@@ -172,6 +179,7 @@ private:
     bool scene_hold_ = false;
     std::string host_room_name_;
     std::vector<std::string> pending_join_match_peers_;
+    bool match_expected_ = false;  // the host expects this member in the match
     std::shared_ptr<detail::GameChannelState> client_game_channel_;
     std::deque<std::string> client_pending_game_inbox_;
 };

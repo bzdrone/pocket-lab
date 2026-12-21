@@ -105,6 +105,8 @@ public:
     bool is_welcomed() const { return welcomed_; }
     int get_local_slot() const { return local_slot_; }
     uint64_t get_estimated_server_tick() const { return server_tick_.get_estimate(); }
+    // The tick the local car is shown at: ahead of the host by the input lead.
+    uint64_t get_present_tick() const { return next_input_tick_ > 0 ? next_input_tick_ - 1 : 0; }
     uint64_t get_go_tick() const { return go_tick_; }
     int get_corrections() const { return corrections_; }
     // Holds back the loaded report, as a slow device would.

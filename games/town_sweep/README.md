@@ -73,7 +73,10 @@ Predicted ticks never add or remove nodes. Shots, sparks and explosions
 are cosmetic: shown on the local clock and never rolled back. Shots, hits
 and pickup sounds play when first predicted; deaths, explosions, pickup
 removal, lost lives and waves wait until agreed. A dying enemy or a
-collected pickup stays on screen until then.
+collected pickup stays on screen until then. A close-range shell can hit
+before its shot is agreed, so no predicted tick shows the hit: its flash
+and sound then play when the hit is agreed. With `--replicate`, and in a
+networked match, they play when the lower health arrives.
 
 There is no network connection, save, or SDL replay recording in these
 runs. Without any of these options the usual solo tour is unchanged.

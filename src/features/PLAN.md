@@ -46,6 +46,12 @@ only on `pocket_engine`), and Town Sweep's
   `MultiplayerSession::return_to_room` leaves a finished match, and
   `ServerSession::hold_scene_changes` lets a game keep its result on
   screen when the room moves on.
+- **Leaving a match.** Closing a member's game channel sends the host a
+  `leave_match` room message, so the host frees the slot while the member
+  stays in the room. The message names the room's scene number, so a late
+  one can't close the channel of the next match. The host steps the match
+  before it admits new requests, and opens channels only for members it
+  pulled in or who asked to join.
 
 `multiplayer_tests` covers four independent channels, a refused fifth
 join, duplicate joins, slot reuse after a disconnect and the loading

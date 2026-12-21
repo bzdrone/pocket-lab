@@ -63,6 +63,12 @@ std::string make_scene_json(uint64_t seq, const std::string& scene) {
            ",\"scene\":" + quote_json(scene) + "}";
 }
 
+// Names the scene the member was in, so that leaving one match late can't
+// close the channel of the next.
+std::string make_leave_match_json(uint64_t scene_seq) {
+    return "{\"type\":\"leave_match\",\"scene_seq\":" + std::to_string(scene_seq) + "}";
+}
+
 std::string encode_roster_json(const std::string& room_name, int max_players,
                                const std::vector<RoomMember>& members,
                                const std::string& active_scene, uint64_t scene_seq) {
@@ -132,6 +138,7 @@ struct GameChannelState {
     std::deque<std::string> incoming;
     bool transport_closed = false;
     bool client_closed = false;
+    std::string close_notice;  // room message sent when this end closes
 };
 }  // namespace detail
 
@@ -173,8 +180,11 @@ public:
     }
 
     void close() override {
-        if (!state_) return;
+        if (!state_ || state_->client_closed) return;
         state_->client_closed = true;
+        if (!state_->close_notice.empty() && state_->transport && state_->transport->is_connected()) {
+            state_->transport->send(state_->close_notice, Delivery::Reliable);
+        }
         state_->incoming.clear();
     }
 
@@ -560,12 +570,25 @@ void ServerSession::pump_host_room(double elapsed) {
                 peer.admitted = true;
                 peer.player_id = pid;
                 peer.display_name = pname;
+                peer.out_of_match = !active_room_scene_.empty();
                 membership_changed = true;
             } else if (type == "leave" && peer.admitted) {
                 peer.conn->close();
                 membership_changed = true;
                 break;
+            } else if (type == "leave_match" && peer.admitted) {
+                if (msg.get_number("scene_seq", -1) != static_cast<double>(room_scene_seq_)) continue;
+                peer.out_of_match = true;
+                std::erase(pending_join_match_peers_, peer.player_id);
+                peer.pending_game_inbox.clear();
+                if (peer.game_channel) {
+                    // The match still reads what was sent before leaving.
+                    peer.game_channel->transport = nullptr;
+                    peer.game_channel->transport_closed = true;
+                    peer.game_channel.reset();
+                }
             } else if (type == "join_match" && peer.admitted && !active_room_scene_.empty()) {
+                peer.out_of_match = false;
                 if (std::find(pending_join_match_peers_.begin(), pending_join_match_peers_.end(),
                               peer.player_id) == pending_join_match_peers_.end()) {
                     pending_join_match_peers_.push_back(peer.player_id);
@@ -620,6 +643,7 @@ void ServerSession::set_host_scene(std::string_view scene_path) {
     if (canonical != active_room_scene_) {
         active_room_scene_ = canonical;
         ++room_scene_seq_;
+        for (auto& peer : peers_) peer.out_of_match = false;  // the scene pulls everyone in
         broadcast_room_scene();
     }
 }
@@ -635,7 +659,16 @@ bool ServerSession::request_join_match() {
         !client_conn_ || !client_conn_->is_connected()) {
         return false;
     }
+    // Leave any match still open first, so the host sees the two in order.
+    if (client_game_channel_ && !client_game_channel_->client_closed) {
+        client_conn_->send(client_game_channel_->close_notice, Delivery::Reliable);
+        client_game_channel_->transport = nullptr;
+        client_game_channel_->transport_closed = true;
+        client_game_channel_.reset();
+    }
     if (!client_conn_->send("{\"type\":\"join_match\"}", Delivery::Reliable)) return false;
+    client_pending_game_inbox_.clear();  // left over from an earlier channel
+    match_expected_ = true;
     pulled_scene_ = active_room_scene_;
     pending_scene_change_ = active_room_scene_;
     apply_pending_scene_change();
@@ -675,7 +708,7 @@ void ServerSession::broadcast_room_scene() {
 std::unique_ptr<Connection> ServerSession::open_peer_game_connection(const std::string& player_id) {
     if (mode_ != Mode::Hosting) return nullptr;
     for (auto& peer : peers_) {
-        if (!peer.admitted || peer.player_id != player_id || !peer.conn ||
+        if (!peer.admitted || peer.out_of_match || peer.player_id != player_id || !peer.conn ||
             peer.conn->get_state() == Connection::State::Closed) {
             continue;
         }
@@ -704,8 +737,14 @@ std::unique_ptr<Connection> ServerSession::open_host_game_connection() {
         client_game_channel_->transport_closed = true;
         client_game_channel_.reset();
     }
+    if (!match_expected_ && !active_room_scene_.empty()) {
+        client_conn_->send("{\"type\":\"join_match\"}", Delivery::Reliable);
+        client_pending_game_inbox_.clear();
+    }
+    match_expected_ = false;
     auto state = std::make_shared<detail::GameChannelState>();
     state->transport = client_conn_.get();
+    state->close_notice = make_leave_match_json(room_scene_seq_);
     state->incoming = std::move(client_pending_game_inbox_);
     client_pending_game_inbox_.clear();
     client_game_channel_ = state;
@@ -787,6 +826,7 @@ void ServerSession::pump_client_room() {
                 if (!scene.empty()) {
                     pulled_scene_ = scene;
                     pending_scene_change_ = scene;
+                    match_expected_ = true;
                 } else {
                     const bool still_in_pulled =
                         !pulled_scene_.empty() &&
@@ -796,6 +836,7 @@ void ServerSession::pump_client_room() {
                     }
                     pulled_scene_.clear();
                     client_pending_game_inbox_.clear();
+                    match_expected_ = false;
                 }
             }
         } else if (type == "reject") {
@@ -901,6 +942,7 @@ void ServerSession::close_room_connections(const char* notify_type) {
         client_game_channel_.reset();
     }
     client_pending_game_inbox_.clear();
+    match_expected_ = false;
     if (client_conn_) {
         client_conn_->close();
         client_conn_.reset();

@@ -81,6 +81,9 @@ public:
     void restore_prediction(StateBuffer& in) { _load_state(in); }
     virtual void save_update(StateBuffer& out) const = 0;
     virtual void apply_update(StateBuffer& in) = 0;
+    // Shows a hit known only from received health: it happened after server
+    // tick `after` and by `through`. Skipped if a prediction already showed it.
+    virtual void show_received_hit(uint64_t after, uint64_t through) = 0;
     virtual const Node2D* nearest_opponent() const = 0;
     virtual real_t shown(real_t heading) const = 0;
     virtual int get_team() const = 0;
@@ -198,7 +201,8 @@ private:
 // explosions on the local clock. It is SceneTree::cosmetic_root, drawn
 // over the world and under the HUD. While it exists, real shells aren't
 // drawn; each shot shown is a cosmetic shell, and an agreed shot that was
-// never shown gets one where it would be by now.
+// never shown gets one where it would be by now. It also remembers which
+// hits were shown, so one that no present tick saw is shown when agreed.
 class CosmeticLayer : public CanvasLayer {
 public:
     CosmeticLayer();
@@ -208,7 +212,11 @@ public:
     void add_burst(Vec2 at, real_t size);
     void record_shot(const void* shooter, uint64_t tick) { shown_.push_back({shooter, tick}); }
     bool was_shown(const void* shooter, uint64_t tick) const;
-    void forget_shots_before(uint64_t tick);
+    void record_hit(const void* target, uint64_t tick) { shown_hits_.push_back({target, tick}); }
+    // Whether a hit on `target` was shown from tick `first` to `last`, or
+    // near enough that a correction could have moved it.
+    bool was_hit_shown(const void* target, uint64_t first, uint64_t last) const;
+    void forget_before(uint64_t tick);
 
     int presented_shots = 0;  // shown at the present tick
     int late_shots = 0;       // shown only when agreed
@@ -220,10 +228,11 @@ protected:
 
 private:
     struct Shown {
-        const void* shooter;
+        const void* vehicle;
         uint64_t tick;
     };
     std::vector<Shown> shown_;
+    std::vector<Shown> shown_hits_;
 };
 
 void register_vehicle_combat_types(NodeRegistry& registry);

@@ -29,6 +29,7 @@
 #include "game/town_net.h"
 #include "game/town_session.h"
 #include "engine/trace.h"
+#include "tests/room_rig.h"
 
 using namespace pocket;
 
@@ -1359,6 +1360,74 @@ struct CoopRun {
     }
 };
 
+// Puts an enemy tank straight ahead of P1's tank in a Town Sweep world.
+ControlledVehicle* add_enemy_tank_ahead(SceneTree& world, real_t distance) {
+    const char* path = "res://scenes/units/enemy_tank.scene";
+    const auto arenas = world.get_nodes_in_group("vehicle_world");
+    auto* shooter = arenas.empty() ? nullptr : as_controlled_vehicle(arenas.front()->get_node("Crew/You/Tank"));
+    SceneError error;
+    auto unit = world.instantiate(path, &error);
+    CHECK(shooter && unit);
+    if (!shooter || !unit) return nullptr;
+    const real_t heading = shooter->shown(shooter->heading);
+    const Vec2 at = shooter->position + Vec2{std::cos(heading), std::sin(heading)} * distance;
+    CHECK(unit->set("position", Value::of(at)));
+    auto* body = as_controlled_vehicle(arenas.front()->add_child(std::move(unit))->get_node("Body"));
+    CHECK(body != nullptr);
+    if (body) body->unit_scene = path;
+    return body;
+}
+
+// Runs a co-op tour where P1 fires one shell at an enemy tank `distance`
+// ahead, and counts the frames P1 heard it hit.
+struct OneHit {
+    int heard = 0;
+    int health = 0;
+};
+
+OneHit fire_one_hit(const char* resources, unsigned delay, real_t distance, bool replicate) {
+    std::vector<TownInputs> tape(80);
+    tape[1][0].fire = true;
+    ReplicationOptions options;
+    options.delay = delay;
+    CoopRun co(resources, AgreedStep::Fixed, true, tape, false, false, replicate ? &options : nullptr);
+    OneHit result;
+    if (replicate) co.advance();  // creates the server
+    SceneTree& authority = replicate ? co.session->replication()->server() : co.tree;
+    ControlledVehicle* target = add_enemy_tank_ahead(authority, distance);
+    if (!target) return result;
+    for (int frame = 0; frame < 70; ++frame) {
+        co.tree.audio().clear_pending();
+        co.advance();
+        if (has_sound(co.tree, "res://assets/sfx/armour-hit.wav")) ++result.heard;
+    }
+    result.health = target->get_health();
+    co.check_rollback();
+    return result;
+}
+
+// A shell that hits inside the delay window never reaches a present tick,
+// so its flash and sound come when the hit is agreed. One that was already
+// shown isn't shown again, and a replicated client, which has no real
+// shells, shows a hit when the lower health arrives.
+void test_each_hit_is_shown_once(const char* resources) {
+    for (const bool replicate : {false, true}) {
+        for (const unsigned delay : {4u, 16u}) {
+            if (!replicate && delay != 4) continue;  // --predict has one delay
+            for (const real_t distance : {60.0f, 90.0f, 200.0f}) {
+                const OneHit hit = fire_one_hit(resources, delay, distance, replicate);
+                if (hit.heard != 1 || hit.health != 3) {
+                    std::printf("%s delay %u distance %.0f: heard %d, health %d\n",
+                                replicate ? "replicate" : "predict", delay, static_cast<double>(distance),
+                                hit.heard, hit.health);
+                }
+                CHECK(hit.health == 3);
+                CHECK(hit.heard == 1);
+            }
+        }
+    }
+}
+
 void test_coop_commands(const char* resources) {
     constexpr int ticks = 360;  // full cycles of the six-step jitter pattern
     struct Mode {
@@ -2019,91 +2088,9 @@ void run_town_net_tests(const char* resources) {
 
     // Test C: Full ServerSession + TownNetSession room -> match -> return lifecycle.
     {
-        struct StubRoomHttp final : HttpTransport {
-            HttpResponse send(const HttpRequest& req) override {
-                if (req.url.find("/servers") == std::string::npos) {
-                    return {200, R"({"access_token":"tok","expires_in":900})", ""};
-                }
-                if (req.method == "GET") {
-                    return {200,
-                            R"({"service":"pocketlab.1","servers":[{"server_id":"s_1","display_name":"Host Room","address":"192.168.1.10","port":6869,"reach":"lan","players":1,"max_players":4}]})",
-                            ""};
-                }
-                if (req.method == "POST") {
-                    return {200,
-                            R"({"server_id":"s_1","service":"pocketlab.1","reach":"lan","lan_address":"192.168.1.10","port":6869,"expires_at":"2026-12-16T18:00:00Z","refresh_after":60})",
-                            ""};
-                }
-                if (req.method == "DELETE") return {204, "", ""};
-                return {503, "", ""};
-            }
-        };
-
-        struct StubRoomScreen final : Node {
-            StubRoomScreen() : Node("Room") {}
-            bool _set(std::string_view key, const Value&) override { return key == "servers_scene"; }
-        };
-
-        class TestConnFactory final : public ConnectionFactory {
-        public:
-            std::unique_ptr<ConnectionListener> listen(uint16_t port) override {
-                auto& slot = state_->listeners[port];
-                if (slot.open) return std::make_unique<Listener>(state_, port, false);
-                slot.open = true;
-                slot.pending.clear();
-                return std::make_unique<Listener>(state_, port, true);
-            }
-            std::unique_ptr<Connection> connect(std::string_view, uint16_t port) override {
-                auto it = state_->listeners.find(port);
-                if (it == state_->listeners.end() || !it->second.open) {
-                    auto dead = create_virtual_connection_pair();
-                    dead.a->close();
-                    return std::move(dead.b);
-                }
-                ConnectionPair pair = create_virtual_connection_pair();
-                it->second.pending.push_back(std::move(pair.a));
-                return std::move(pair.b);
-            }
-
-        private:
-            struct State {
-                struct Slot {
-                    bool open = false;
-                    std::deque<std::unique_ptr<Connection>> pending;
-                };
-                std::map<uint16_t, Slot> listeners;
-            };
-            class Listener final : public ConnectionListener {
-            public:
-                Listener(std::shared_ptr<State> s, uint16_t p, bool open)
-                    : state_(std::move(s)), port_(p), open_(open) {}
-                ~Listener() override { close(); }
-                bool is_open() const override { return open_; }
-                uint16_t get_port() const override { return port_; }
-                std::unique_ptr<Connection> accept() override {
-                    if (!open_ || !state_) return nullptr;
-                    auto it = state_->listeners.find(port_);
-                    if (it == state_->listeners.end() || it->second.pending.empty()) return nullptr;
-                    auto c = std::move(it->second.pending.front());
-                    it->second.pending.pop_front();
-                    return c;
-                }
-                void close() override {
-                    if (open_ && state_) state_->listeners[port_].open = false;
-                    open_ = false;
-                }
-
-            private:
-                std::shared_ptr<State> state_;
-                uint16_t port_ = 0;
-                bool open_ = false;
-            };
-            std::shared_ptr<State> state_ = std::make_shared<State>();
-        };
-
         NodeRegistry net_reg = make_registry();
         register_menu_types(net_reg);
-        net_reg.add<StubRoomScreen>("RoomScreen");
+        net_reg.add<RoomScreenStub>("RoomScreen");
 
         const std::filesystem::path dir = std::filesystem::path(resources) / "test-tmp/town-net-lifecycle";
         std::error_code ec;
@@ -2116,7 +2103,7 @@ void run_town_net_tests(const char* resources) {
         CHECK(write_credential(c2_cred, Credential{"https://service.test", "p_c2", "ClientTwo", "p_c2.r.s.t"}));
         CHECK(write_credential(c3_cred, Credential{"https://service.test", "p_c3", "ClientThree", "p_c3.r.s.t"}));
 
-        StubRoomHttp host_http, c2_http, c3_http;
+        RoomHttp host_http, c2_http, c3_http;
         OnlineAccount host_acc(&host_http, host_cred);
         OnlineAccount c2_acc(&c2_http, c2_cred);
         OnlineAccount c3_acc(&c3_http, c3_cred);
@@ -2124,7 +2111,7 @@ void run_town_net_tests(const char* resources) {
         c2_acc.load();
         c3_acc.load();
         FixedLocalIpProvider ip("192.168.1.10");
-        TestConnFactory factory;
+        RoomConnections factory;
 
         SceneTree host_tree;
         host_tree.registry = &net_reg;
@@ -2249,6 +2236,34 @@ void run_town_net_tests(const char* resources) {
         c2_acc.wait();
         c3_acc.wait();
         std::filesystem::remove_all(dir, ec);
+    }
+
+    // Test C2: a networked client shows a hit it only knows from a snapshot.
+    {
+        ReplicationOptions opts;
+        TownServer server(opts);
+        ConnectionPair pair = create_virtual_connection_pair();
+        SceneTree view;
+        view.registry = &reg;
+        view.res_root = resources;
+        view.get_root()->add_child<TownCoopConfig>(2, false);
+        view.get_root()->add_child<CosmeticLayer>();
+        SceneError err;
+        CHECK(view.change_scene_now("res://scenes/townsweep.scene", &err));
+        CHECK(server.start(view, 2));
+        CHECK(server.add_client(0, std::move(pair.a)));
+        TownClient client(std::move(pair.b), opts);
+        ControlledVehicle* target = add_enemy_tank_ahead(server.world(), 90.0f);
+        int heard = 0;
+        for (int i = 0; i < 60; ++i) {
+            view.input().set_action_strength("fire", i == 5 ? 1.0f : 0.0f);
+            view.audio().clear_pending();
+            server.step_tick();
+            client.advance_tick(view);
+            if (has_sound(view, "res://assets/sfx/armour-hit.wav")) ++heard;
+        }
+        CHECK(target && target->get_health() == 3);
+        CHECK(heard == 1);
     }
 
     // Test D: Late-Join Equivalence Test (Town 1 cleared -> Town 2 pickup removed -> Client B joins mid-match).
@@ -2421,6 +2436,7 @@ int main(int argc, char** argv) {
     }
     if (argc == 3 && std::string_view(argv[1]) == "--town-coop") {
         test_coop_commands(argv[2]);
+        test_each_hit_is_shown_once(argv[2]);
         test_live_stall(argv[2]);
         test_rollback_undoes_wrong_guesses(argv[2]);
         test_friendly_collision_correction(argv[2]);

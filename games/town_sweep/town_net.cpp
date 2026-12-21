@@ -513,9 +513,16 @@ bool TownClient::apply_record(SceneTree& client_tree, StateBuffer& in, uint64_t 
         if (r->intent.valid) in.get(r->intent.goal);
         in.get(r->intent.target);
     }
+    const uint64_t previous = r->received;
     r->received = tick;
     r->updated = true;
     r->body->apply_update(in);
+    // Shells are never predicted, so lower health is the first sign of a hit.
+    const int health = r->body->get_health();
+    if (change != Change::Create && health > 0 && health < r->received_health) {
+        r->body->show_received_hit(previous, tick);
+    }
+    r->received_health = health;
     r->received_position = r->body->position;
     r->latest.clear();
     r->body->save_prediction(r->latest);
@@ -546,7 +553,7 @@ bool TownClient::handle_snapshot(SceneTree& client_tree, StateBuffer& in) {
         if (town_index(client_tree) != next_town) {
             replicas_.clear();
             if (auto* layer = static_cast<CosmeticLayer*>(client_tree.cosmetic_root)) {
-                layer->forget_shots_before(UINT64_MAX);
+                layer->forget_before(UINT64_MAX);
                 while (layer->get_child_count()) layer->remove_child(layer->get_child(0));
             }
         }
@@ -598,7 +605,7 @@ bool TownClient::handle_snapshot(SceneTree& client_tree, StateBuffer& in) {
     }
 
     if (auto* layer = static_cast<CosmeticLayer*>(client_tree.cosmetic_root)) {
-        layer->forget_shots_before(server_tick);
+        layer->forget_before(server_tick);
     }
 
     server_tick_.on_server_tick(server_tick);
@@ -644,7 +651,7 @@ void TownClient::poll_network(SceneTree& client_tree) {
             local_acked_tick_ = 0;
             local_predicted_through_ = 0;
             if (auto* layer = static_cast<CosmeticLayer*>(client_tree.cosmetic_root)) {
-                layer->forget_shots_before(UINT64_MAX);
+                layer->forget_before(UINT64_MAX);
                 while (layer->get_child_count()) layer->remove_child(layer->get_child(0));
             }
             clear_town_results(client_tree);

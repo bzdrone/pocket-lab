@@ -4,16 +4,22 @@
 // every driver ends up agreeing with, unranked late arrivals and mid-stage
 // joins, and stale commands from a previous occupant. Then a full rally:
 // eight stages with Service Park purchases and deadlines, a reconnect that
-// keeps its result, a tie in the standings and no solo score saved.
+// keeps its result, a tie in the standings and no solo score saved. And
+// through a real room: leaving a rally and coming back.
 
 #include <cmath>
 #include <cstdio>
 #include <deque>
+#include <filesystem>
 #include <memory>
 #include <string>
 #include <vector>
 
 #include "engine/net/virtual_connection.h"
+#include "engine/online/credential.h"
+#include "engine/online/local_ip.h"
+#include "engine/online/online_account.h"
+#include "engine/online/server_session.h"
 #include "engine/save_data.h"
 #include "engine/scene_file.h"
 #include "engine/scene_tree.h"
@@ -22,6 +28,7 @@
 #include "game/rally_net.h"
 #include "game/scenes.h"
 #include "games/time_to_spare/time_to_spare.h"
+#include "tests/room_rig.h"
 
 using namespace pocket;
 
@@ -204,6 +211,9 @@ void test_four_drivers_one_stage() {
     bool held = true;
     bool counted_down = true;
     int cues_seen = 0;
+    bool stayed_on_grid = true;
+    int launched_on_go = 0;
+    bool seen_go[4] = {};
     while (rally.server.get_tick() < go) {
         rally.tick();
         for (int slot = 0; slot < 4; ++slot) {
@@ -211,23 +221,34 @@ void test_four_drivers_one_stage() {
             held = held && car->position.x == grid[slot].x && car->position.y == grid[slot].y &&
                    host->get_driver(slot)->time_remaining == host->get_time_limit();
         }
-        // Each driver sees 3, 2 and 1 a second apart, from its estimate of the host's tick.
+        // Each driver sees 3, 2 and 1 a second apart, on the clock their own car is shown at.
         for (Driver& driver : rally.drivers) {
-            const uint64_t estimate = driver.client->get_estimated_server_tick();
+            const uint64_t present = driver.client->get_present_tick();
             const std::string& banner = find_match(driver.tree.get())->banner();
             const char* expected = nullptr;
-            if (estimate >= go - 180 + 2 && estimate < go - 120) expected = "3";
-            if (estimate >= go - 120 + 2 && estimate < go - 60) expected = "2";
-            if (estimate >= go - 60 + 2 && estimate < go - 1) expected = "1";
+            if (present >= go - 180 && present < go - 120) expected = "3";
+            if (present >= go - 120 && present < go - 60) expected = "2";
+            if (present >= go - 60 && present < go) expected = "1";
             if (expected) {
                 ++cues_seen;
                 counted_down = counted_down && banner == expected;
+            }
+            // With the throttle held, the car they see waits for the GO they see.
+            const RallyCar* shown = find_rally_car(driver.tree.get(), driver.slot);
+            if (banner == "3" || banner == "2" || banner == "1") {
+                stayed_on_grid = stayed_on_grid && shown && shown->position.x == grid[driver.slot].x &&
+                                 shown->position.y == grid[driver.slot].y && shown->get_speed() == 0.0f;
+            } else if (banner == "GO!" && !seen_go[driver.slot]) {
+                seen_go[driver.slot] = true;
+                if (shown && shown->get_speed() > 0.0f) ++launched_on_go;
             }
         }
     }
     // No motion or clock loss through GO - 1, then every car launches on GO.
     CHECK(held);
     CHECK(counted_down);
+    CHECK(stayed_on_grid);
+    CHECK(launched_on_go == 4);
     CHECK(cues_seen > 4 * 150);
     CHECK(rally.server.get_tick() == go);
     rally.tick();
@@ -498,13 +519,180 @@ void test_eight_stage_rally() {
     CHECK(find_rally_stage(last.tree.get())->get_phase() == Phase::Results);
 }
 
+// One device in a room: an account, a room session and a rally.
+struct RoomDevice {
+    RoomDevice(const NodeRegistry& registry, RoomConnections& connections, const std::string& id)
+        : account(&http, write_account(id)), ip("192.168.1.10") {
+        account.load();
+        tree.registry = &registry;
+        tree.res_root = ".";
+        tree.online = &account;
+        room = tree.get_root()->add_child<ServerSession>(account, &ip, &connections);
+        tree.server_session = room;
+        net = tree.get_root()->add_child<RallyNetSession>();
+        go("res://scenes/room.scene");
+    }
+
+    static std::string write_account(const std::string& id) {
+        const std::filesystem::path dir = "test-tmp/rally-room";
+        std::error_code ec;
+        std::filesystem::create_directories(dir, ec);
+        const std::string path = (dir / id).string();
+        CHECK(write_credential(path, Credential{"https://service.test", id, id, id + ".r.s.t"}));
+        return path;
+    }
+
+    void go(const char* scene) {
+        SceneError error;
+        CHECK(tree.change_scene_now(scene, &error));
+    }
+    void advance() { tree.advance(tree.get_physics_delta()); }
+
+    RoomHttp http;
+    OnlineAccount account;
+    FixedLocalIpProvider ip;
+    SceneTree tree;
+    ServerSession* room = nullptr;
+    RallyNetSession* net = nullptr;
+};
+
+// Through the real room: a driver who leaves the rally but stays in the
+// room frees their slot, holds nobody up and gets back in at the first try.
+void test_leave_and_rejoin_through_the_room() {
+    constexpr const char* kRally = "res://scenes/time_to_spare.scene";
+    constexpr const char* kRoom = "res://scenes/room.scene";
+    NodeRegistry reg = make_registry();
+    reg.add<RoomScreenStub>("RoomScreen");
+    RoomConnections connections;
+    RoomDevice host(reg, connections, "p_host");
+    RoomDevice guest(reg, connections, "p_guest");
+    auto run = [&](int ticks) {
+        for (int i = 0; i < ticks; ++i) {
+            host.advance();
+            guest.advance();
+        }
+    };
+
+    host.room->start_hosting(4);
+    host.advance();
+    host.account.wait();
+    host.advance();
+    guest.room->refresh_servers();
+    guest.advance();
+    guest.account.wait();
+    guest.advance();
+    CHECK(guest.room->join_server(0));
+    run(4);
+    CHECK(host.room->get_members().size() == 2);
+
+    host.go(kRally);
+    run(20);
+    RallyServer* server = host.net->server();
+    CHECK(server && guest.net->is_active());
+    if (!server) return;
+    RallyStage* stage = server->stage();
+    while (server->get_go_tick() == 0 || server->get_tick() < server->get_go_tick() + 30) run(1);
+    CHECK(stage->get_driver(1)->present && stage->get_driver(1)->ranked);
+
+    // Something to lose: a bank, an engine and gravel tyres.
+    stage->edit_driver(1)->bank = 55;
+    stage->edit_driver(1)->owns_engine_upgrade = true;
+    stage->edit_driver(1)->owned_tyres |= 1u << static_cast<unsigned>(TyreKind::Gravel);
+    find_rally_car(&server->world(), 1)->set_engine_upgraded(true);
+    find_rally_car(&server->world(), 1)->set_tyre(TyreKind::Gravel);
+
+    auto check_gone = [&] {
+        CHECK(guest.room->is_in_room() && host.room->get_members().size() == 2);
+        CHECK(!stage->get_driver(1)->present);
+        CHECK(!server->is_client_connected(1));
+        CHECK(host.net->host()->slots().get_member(1).empty());
+    };
+    auto check_back = [&] {
+        CHECK(guest.tree.get_current_scene_path() == kRally);
+        CHECK(guest.net->client() && guest.net->client()->is_welcomed());
+        CHECK(host.net->host()->slots().get_member(1) == "p_guest");
+        const RallyDriver* driver = stage->get_driver(1);
+        CHECK(driver->present && !driver->ranked);
+        CHECK(driver->bank == 55 && driver->owns_engine_upgrade && driver->owns_tyre(TyreKind::Gravel));
+        const RallyCar* car = find_rally_car(&server->world(), 1);
+        CHECK(car && car->has_engine_upgrade() && car->get_tyre() == TyreKind::Gravel);
+    };
+
+    // Away for longer than the room buffers messages for, then back.
+    guest.go(kRoom);
+    run(4);
+    check_gone();
+    run(300);
+    CHECK(guest.room->request_join_match());
+    run(12);
+    check_back();
+
+    // Out and in again before the host has heard about either.
+    guest.go(kRoom);
+    CHECK(guest.room->request_join_match());
+    run(12);
+    check_back();
+
+    // Two presses of Join: the second doesn't cost the driver their result.
+    guest.go(kRoom);
+    run(4);
+    CHECK(guest.room->request_join_match());
+    guest.advance();
+    host.advance();
+    CHECK(guest.room->request_join_match());
+    run(12);
+    check_back();
+
+    // Back in by opening the rally itself, without the Room screen's Join.
+    guest.go(kRoom);
+    run(4);
+    check_gone();
+    guest.go(kRally);
+    run(12);
+    check_back();
+
+    // Gone for good: neither the stage nor the Service Park waits.
+    guest.go(kRoom);
+    run(4);
+    check_gone();
+    stage->edit_driver(0)->time_remaining = 0.01f;
+    run(4);
+    CHECK(stage->get_phase() == RallyStage::Phase::ServicePark);
+    stage->edit_driver(0)->ready = true;
+    run(4);
+    CHECK(stage->get_phase() == RallyStage::Phase::Racing);
+
+    // The host restarts the rally: a driver who left isn't given a slot.
+    host.go(kRally);
+    run(4);
+    CHECK(host.net->host() && host.net->host()->slots().get_member(1).empty());
+
+    host.room->shutdown();
+    guest.room->shutdown();
+    host.account.wait();
+    guest.account.wait();
+}
+
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
-    test_four_drivers_one_stage();
-    test_late_loading_and_mid_stage_join();
-    test_eight_stage_rally();
+    // One part by name, or all of them.
+    const std::string part = argc > 1 ? argv[1] : "all";
+    bool ran = false;
+    auto run = [&](const char* name, void (*test)()) {
+        if (part != "all" && part != name) return;
+        ran = true;
+        test();
+    };
+    run("stage", test_four_drivers_one_stage);
+    run("joins", test_late_loading_and_mid_stage_join);
+    run("room", test_leave_and_rejoin_through_the_room);
+    run("eight_stages", test_eight_stage_rally);
+    if (!ran) {
+        std::printf("unknown part: %s\n", part.c_str());
+        return 2;
+    }
     if (g_failures > 0) {
         std::printf("%d failures\n", g_failures);
         return 1;

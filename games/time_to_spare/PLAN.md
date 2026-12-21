@@ -183,10 +183,13 @@ the rally:
 - `RallyClient` stamps controls 12 ticks ahead of its estimate of the
   host's tick, predicts the local car and rewinds it to each snapshot,
   shows rivals between their two newest snapshots, and shows 3, 2, 1 and
-  GO from the estimated tick. The HUD marks an unranked driver.
+  GO on the tick the local car is shown at. The car a driver sees leaves
+  the grid on the GO they see, and controls held then count from GO. The
+  HUD marks an unranked driver.
 
 `rally_net_tests` runs four drivers with one-way delays of 0 to 5 ticks:
-no motion or clock loss before GO, every car launching on GO, cars that
+no motion or clock loss before GO, on the host or on any driver's screen,
+every car launching on GO with the throttle held, cars that
 touch without overlapping, and every driver agreeing with the host once
 the cars coast to a stop. A second run covers a starter who misses the
 loading deadline, a mid-stage join and a stale command.
@@ -210,14 +213,20 @@ who times out each stage and still starts the next one ranked, a
 reconnect in stage three, a tie, the final standings on every device,
 no saves, and the standings kept after the host's channel closes.
 
+A driver who leaves the rally but stays in the room is out at once:
+neither the stage nor the Service Park waits for them. They get back in
+at the first try, from the Room screen or by opening the rally. The
+`room` part of `rally_net_tests` checks this through a real room session.
+
 Not yet: a playtest on real devices (see
 [local multi-window sessions](../../src/features/PLAN.md#local-multi-window-sessions)).
 
 ### Timing and verification
 
 Send a reliable future GO tick with enough lead for three full seconds.
-At 60 Hz with GO at tick 780, show 3 at 600, 2 at 660 and 1 at 720. Derive
-cues from the estimated server tick. Keep networking and input live.
+At 60 Hz with GO at tick 780, show 3 at 600, 2 at 660 and 1 at 720. Take
+those ticks from the clock the local car is predicted on, the input lead
+ahead of the estimated server tick. Keep networking and input live.
 Accept held controls for tick 780 in advance. Gate movement, contacts,
 checkpoints and the first clock deduction together before stepping any
 car. Use the same input lead for host and peers. Reject stale commands

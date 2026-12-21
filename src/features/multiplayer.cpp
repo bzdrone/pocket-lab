@@ -272,12 +272,14 @@ void MultiplayerSession::leave_match(SceneTree& tree) {
 
 void MultiplayerSession::advance_input_tick(SceneTree& tree) {
     if (tree.server_session) tree.server_session->pump_connections();
+    // Free the slots of members who left before admitting new requests, so
+    // someone who leaves and comes straight back finds their slot free.
+    if (host_) host_->step_tick();
     if (host_ && tree.server_session) {
         for (const std::string& pid : tree.server_session->take_join_match_requests()) {
             if (auto conn = tree.server_session->open_peer_game_connection(pid)) host_->admit(pid, std::move(conn));
         }
     }
-    if (host_) host_->step_tick();
     if (client_) {
         client_->advance_tick(tree);
         if (client_->is_refused() && !returning_to_room_) {

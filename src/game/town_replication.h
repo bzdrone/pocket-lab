@@ -65,6 +65,7 @@ private:
         StateBuffer latest;
         uint64_t received = 0, through = 0;
         Vec2 received_position{};
+        int received_health = 0;
         unsigned rate = 0;
         bool updated = false;
         PlayerInput input{};

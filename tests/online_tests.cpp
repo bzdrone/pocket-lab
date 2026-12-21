@@ -1126,6 +1126,27 @@ void test_room_game_channel_multiplexing() {
     host.pump(0);
     c1.pump(0);
     CHECK(c1.is_room_connected() && host.get_members().size() == 2);
+    // The host hears that its end closed, and doesn't reopen it unasked.
+    CHECK(host_game->get_state() == Connection::State::Closed);
+    CHECK(host.open_peer_game_connection("p_c1") == nullptr);
+
+    // A new match pulls the client in again and gets a new channel.
+    host.set_host_scene("res://scenes/townsweep.scene");
+    host_game = host.open_peer_game_connection("p_c1");
+    CHECK(host_game && host_game->is_connected());
+    c1.pump(0);
+    auto town_game = c1.open_host_game_connection();
+    host.pump(0);
+    CHECK(host.take_join_match_requests().empty());  // the host invited it
+
+    // Leaving that match late must not close the channel of the next one.
+    host.set_host_scene("res://scenes/menu.scene");
+    host.set_host_scene("res://scenes/townsweep.scene");
+    host_game = host.open_peer_game_connection("p_c1");
+    town_game->close();
+    host.pump(0);
+    CHECK(host_game && host_game->is_connected());
+    c1.pump(0);
 
     // Stopping the room closes open game channels on host/client.
     auto c1_game2 = c1.open_host_game_connection();

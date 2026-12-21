@@ -104,7 +104,10 @@ RallyServer::ClientSlot* RallyServer::find_client(int slot) {
 }
 
 void RallyServer::set_member(int slot, const std::string& member_id) {
-    if (slot >= 0 && slot < slot_count_) members_[static_cast<size_t>(slot)] = member_id;
+    if (slot < 0 || slot >= slot_count_) return;
+    // The new channel replaces this one before a tick could notice.
+    if (find_client(slot)) keep_result(slot);
+    members_[static_cast<size_t>(slot)] = member_id;
 }
 
 // A returning member gets back their bank, gear and stages, never this
@@ -392,6 +395,7 @@ void RallyClient::handle_welcome(SceneTree& client_tree, const SessionWelcome& w
     local_known_ = false;
     local_fresh_ = false;
     loaded_sent_ = false;
+    occupant_ = 0;  // the next Start names it
     if (RallyStage* rally = find_rally_stage(&client_tree)) rally->begin_client(slot_count_, local_slot_);
     // A joined device keeps the rally on screen when the room moves on, so
     // the standings can show first.
@@ -617,7 +621,7 @@ void RallyClient::advance_tick(SceneTree& client_tree) {
 
     if (local_known_) predict_local(client_tree);
     show_rivals(client_tree);
-    rally->step_client(server_tick_.get_estimate(), client_tree.get_physics_delta());
+    rally->step_client(server_tick_.get_estimate(), get_present_tick(), client_tree.get_physics_delta());
     client_tree.finish_client_tick();
 }
 

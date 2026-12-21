@@ -338,6 +338,7 @@ add_executable(combat_tests
     games/town_sweep/town_sweep.cpp
     games/town_sweep/town_replication.cpp
     games/town_sweep/town_net.cpp)
+target_include_directories(combat_tests PRIVATE ${CMAKE_SOURCE_DIR})
 target_link_libraries(combat_tests PRIVATE pocket_game_common pocket_vehicle_combat pocket_multiplayer)
 add_dependencies(combat_tests pocket_scenes)
 add_test(NAME combat_tests COMMAND combat_tests)
@@ -363,7 +364,10 @@ add_executable(rally_net_tests
     games/time_to_spare/rally_net.cpp)
 target_include_directories(rally_net_tests PRIVATE ${CMAKE_SOURCE_DIR})
 target_link_libraries(rally_net_tests PRIVATE pocket_game_common pocket_leaderboard pocket_multiplayer pocket_navigation)
-add_test(NAME rally_net_tests COMMAND rally_net_tests)
+# Each part is independent, so ctest -j can run them side by side.
+foreach(part stage joins room eight_stages)
+    add_test(NAME rally_net_${part} COMMAND rally_net_tests ${part})
+endforeach()
 add_executable(wheels_up_tests
     tests/wheels_up_tests.cpp
     games/wheels_up/flight.cpp games/wheels_up/escape.cpp games/wheels_up/pursuit.cpp)

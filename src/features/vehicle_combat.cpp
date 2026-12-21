@@ -27,6 +27,10 @@ namespace pocket {
 namespace {
 
 constexpr real_t kPi = 3.14159265f;
+constexpr double kFlashSeconds = 0.12;
+// A correction can move a hit by a few ticks. Within this many, about as
+// long as the flash lasts, it counts as the same hit.
+constexpr uint64_t kHitTickSlack = 6;
 
 Vec2 direction(real_t heading) { return {std::cos(heading), std::sin(heading)}; }
 
@@ -217,6 +221,11 @@ public:
         bool boosted = false;
         in.get(boosted);
         if (boosted) load_mount(mount_, in);
+    }
+
+    void show_received_hit(uint64_t after, uint64_t through) override {
+        auto* cosmetics = static_cast<CosmeticLayer*>(get_tree()->cosmetic_root);
+        if (!cosmetics || !cosmetics->was_hit_shown(this, after, through)) play_hit();
     }
 
     virtual void take_damage(const Hit& hit) = 0;
@@ -438,17 +447,24 @@ protected:
         load_mount(mount_, in);
     }
 
-    // Feedback for a hit that isn't fatal; a predicted tick shows it once.
-    void show_hit(const char* sound, real_t gain) {
-        if (!get_tree()->allows(Feedback::Responsive)) return;
-        start_flash();
-        get_tree()->audio().play(sound, gain);
+    // Feedback for a hit that isn't fatal, shown once: at the present tick,
+    // or when agreed if no present tick saw it (a shell that lands inside
+    // the delay window).
+    void show_hit() {
+        SceneTree* tree = get_tree();
+        auto* cosmetics = static_cast<CosmeticLayer*>(tree->cosmetic_root);
+        const uint64_t tick = tree->get_physics_tick();
+        const bool missed = cosmetics && tree->tick_role == TickRole::Agreed &&
+                            !cosmetics->was_hit_shown(this, tick, tick);
+        if (!tree->allows(Feedback::Responsive) && !missed) return;
+        if (cosmetics) cosmetics->record_hit(this, tick);
+        play_hit();
     }
 
     // Sets the alpha the sprites are drawn with (for blinking).
     virtual uint8_t tint_alpha() const { return 255; }
 
-    void start_flash() { flash_ = 0.12; }
+    void start_flash() { flash_ = kFlashSeconds; }
 
     // Turns the vehicle's collision (body and any "Hitbox" area) on or off.
     void set_active(bool active) {
@@ -497,8 +513,15 @@ protected:
     bool predicted_dead_ = false;
     std::string shot_sfx_;
     real_t shot_sfx_gain_ = 1.0f;
+    std::string hit_sfx_;
+    real_t hit_sfx_gain_ = 1.0f;
 
 private:
+    void play_hit() {
+        start_flash();
+        if (!hit_sfx_.empty()) get_tree()->audio().play(hit_sfx_, hit_sfx_gain_);
+    }
+
     // Turns (-1 to 1, as a share of turn_speed) and drives (-1 to 1, as a
     // share of speed) for one tick.
     void steer(real_t turn, real_t drive, real_t dt) {
@@ -640,6 +663,8 @@ public:
         mount_.weapon.shot_interval = 0.34;
         shot_sfx_ = "res://assets/sfx/player-shot.wav";
         shot_sfx_gain_ = 0.30f;
+        hit_sfx_ = "res://assets/sfx/shield-hit.wav";
+        hit_sfx_gain_ = 0.45f;
     }
 
     void save_update(StateBuffer& out) const override {
@@ -675,7 +700,7 @@ public:
             clear_weapon_boosts();
             clear_temporary_weapon();
         } else {
-            show_hit("res://assets/sfx/shield-hit.wav", 0.45f);
+            show_hit();
         }
         report_health();
     }
@@ -757,13 +782,15 @@ public:
         mount_.weapon.shot_interval = 2.0;
         shot_sfx_ = "res://assets/sfx/enemy-shot.wav";
         shot_sfx_gain_ = 0.40f;
+        hit_sfx_ = "res://assets/sfx/armour-hit.wav";
+        hit_sfx_gain_ = 0.25f;
     }
 
     void take_damage(const Hit& hit) override {
         if (dead_ || predicted_dead_) return;
         health -= hit.amount;
         if (health > 0) {
-            show_hit("res://assets/sfx/armour-hit.wav", 0.25f);
+            show_hit();
             return;
         }
         if (get_tree()->is_predicting()) {
@@ -1288,11 +1315,18 @@ void CosmeticLayer::add_burst(Vec2 at, real_t size) { add_child<Explosion>(at, s
 
 bool CosmeticLayer::was_shown(const void* shooter, uint64_t tick) const {
     return std::any_of(shown_.begin(), shown_.end(),
-                       [&](const Shown& s) { return s.shooter == shooter && s.tick == tick; });
+                       [&](const Shown& s) { return s.vehicle == shooter && s.tick == tick; });
 }
 
-void CosmeticLayer::forget_shots_before(uint64_t tick) {
+bool CosmeticLayer::was_hit_shown(const void* target, uint64_t first, uint64_t last) const {
+    return std::any_of(shown_hits_.begin(), shown_hits_.end(), [&](const Shown& s) {
+        return s.vehicle == target && s.tick + kHitTickSlack >= first && s.tick <= last + kHitTickSlack;
+    });
+}
+
+void CosmeticLayer::forget_before(uint64_t tick) {
     std::erase_if(shown_, [tick](const Shown& s) { return s.tick < tick; });
+    std::erase_if(shown_hits_, [tick](const Shown& s) { return s.tick + kHitTickSlack < tick; });
 }
 
 bool BotVehicleController::_set(std::string_view key, const Value& value) {

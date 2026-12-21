@@ -1307,7 +1307,7 @@ void TownSession::advance_input_tick(SceneTree& tree) {
         return;
     }
     if (auto* cosmetics = static_cast<CosmeticLayer*>(tree.cosmetic_root)) {
-        cosmetics->forget_shots_before(tree.get_physics_tick());
+        cosmetics->forget_before(tree.get_physics_tick());
     }
     checkpoint_.clear();
     tree.save_state(checkpoint_);

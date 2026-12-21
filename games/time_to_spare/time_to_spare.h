@@ -414,7 +414,7 @@ public:
     void place_unranked(int slot);
     // A driver's tick: countdown cues from the estimated server tick, the
     // camera, effects and banners, and Service Park choices.
-    void step_client(uint64_t server_tick, double delta);
+    void step_client(uint64_t server_tick, uint64_t present_tick, double delta);
 
     // --- Networked rally ---
     // Ticks every driver has to shop before the next grid.
