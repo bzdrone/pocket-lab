@@ -25,13 +25,17 @@ VisualPose difference(const VisualPose& to, const VisualPose& from) {
 
 }  // namespace
 
+VisualPose blend(const VisualPose& from, const VisualPose& to, real_t t) {
+    return advance(from, difference(to, from), t);
+}
+
 void VisualSmoother::reach(uint64_t tick, const VisualPose& pose) {
     if (decay_rate <= 0) return;
     if (shown_.valid && !resolved_ && tick >= shown_.tick) {
         if (reached_.valid && tick > shown_.tick) {
             // A reduced-rate step jumped over the tick that was shown.
             const real_t t = static_cast<real_t>(shown_.tick - reached_.tick) / static_cast<real_t>(tick - reached_.tick);
-            correct(shown_.pose, advance(reached_.pose, difference(pose, reached_.pose), t));
+            correct(shown_.pose, blend(reached_.pose, pose, t));
         } else {
             correct(advance(shown_.pose, motion_, static_cast<real_t>(tick - shown_.tick)), pose);
         }
@@ -59,10 +63,25 @@ void VisualSmoother::correct(const VisualPose& expected, const VisualPose& corre
     if (snapped_) return;
     const VisualPose error = difference(expected, corrected);
     last_correction_ = error.position.length();
+    add_offset(error);
+}
+
+void VisualSmoother::add_offset(const VisualPose& error) {
     offset_ = advance(offset_, error, 1);
     offset_.heading = wrap(offset_.heading);
     offset_.turret_heading = wrap(offset_.turret_heading);
     if (offset_.position.length() > snap_distance) offset_ = {};
+}
+
+void VisualSmoother::carry(const VisualPose& from, const VisualPose& to) {
+    if (decay_rate > 0) add_offset(difference(from, to));
+}
+
+void VisualSmoother::stop_tracking() {
+    shown_.valid = false;
+    reached_.valid = false;
+    snapped_ = false;
+    last_correction_ = 0;
 }
 
 void VisualSmoother::snap() {

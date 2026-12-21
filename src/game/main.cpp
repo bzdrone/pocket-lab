@@ -266,6 +266,16 @@ int main(int argc, char** argv) {
             }
         } else if (std::strcmp(argv[i], "--predict") == 0) {
             predict = true;
+        } else if (std::strcmp(argv[i], "--interp-remotes") == 0) {
+            tuned = options.interpolate = true;
+        } else if (std::strcmp(argv[i], "--interp-delay") == 0 && i + 1 < argc) {
+            const char* arg = argv[++i];
+            const auto parsed = std::from_chars(arg, arg + std::strlen(arg), options.interp_delay);
+            if (parsed.ec != std::errc{} || *parsed.ptr || options.interp_delay < 1 || options.interp_delay > 60) {
+                std::fprintf(stderr, "--interp-delay takes 1 to 60 ticks\n");
+                return 2;
+            }
+            tuned = options.interpolate = true;
         } else if (std::strcmp(argv[i], "--smooth") == 0) {
             smoothing.on = true;
         } else if (std::strcmp(argv[i], "--smooth-rate") == 0 && i + 1 < argc) {
@@ -361,7 +371,7 @@ int main(int argc, char** argv) {
             std::fprintf(stderr,
                          "usage: %s [--scene NAME|PATH] [--headless | --screenshot FILE] [--frames N]"
                          " [--wingman] [--agreed-step normal|fixed|jitter] [--predict | --replicate full|p1|distance|reduced]"
-                         " [--smooth] [--smooth-rate N] [--send-hz N] [--budget BYTES] [--delay TICKS] [--rewind-all] [--repeat-inputs]"
+                         " [--smooth] [--smooth-rate N] [--send-hz N] [--budget BYTES] [--delay TICKS] [--interp-remotes] [--interp-delay TICKS] [--rewind-all] [--repeat-inputs]"
                          " [--save-dir DIR] [--service-url URL] [--server-port PORT] [--wan-port PORT] [--local-ip IP]"
                          " [--host-room NAME [--players N] | --join-room NAME] [--room-scene NAME] [--autoplay]"
                          " [--no-auto-record] [--record FILE | --replay FILE]"
@@ -467,12 +477,13 @@ int main(int argc, char** argv) {
         if (experiment) {
             const auto& s = experiment->replication()->stats();
             std::printf("replication: packets=%llu bytes=%llu peak=%zu deferred=%llu creates=%llu removes=%llu "
-                        "rewinds=%llu steps=%llu half=%llu orders=%llu checkpoint=%zu pack_us=%.1f restore_us=%.1f predict_us=%.1f worst_rollback_us=%.1f worst_us=%.1f\n",
+                        "rewinds=%llu steps=%llu half=%llu orders=%llu views=%llu held=%llu checkpoint=%zu pack_us=%.1f restore_us=%.1f predict_us=%.1f worst_rollback_us=%.1f worst_us=%.1f\n",
                         static_cast<unsigned long long>(s.packets), static_cast<unsigned long long>(s.bytes),
                         s.peak_packet, static_cast<unsigned long long>(s.deferred),
                         static_cast<unsigned long long>(s.creates), static_cast<unsigned long long>(s.removes),
                         static_cast<unsigned long long>(s.rewinds), static_cast<unsigned long long>(s.steps),
                         static_cast<unsigned long long>(s.half_steps), static_cast<unsigned long long>(s.orders),
+                        static_cast<unsigned long long>(s.views), static_cast<unsigned long long>(s.held_views),
                         s.checkpoint_bytes, s.save_us, s.restore_us, s.predict_us, s.worst_rollback_us, s.worst_us);
         }
         return result;

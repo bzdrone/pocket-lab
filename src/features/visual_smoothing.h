@@ -12,6 +12,9 @@ struct VisualPose {
     real_t turret_heading = 0;
 };
 
+// `from` moved toward `to` by `t` (0 to 1), turning the short way round.
+VisualPose blend(const VisualPose& from, const VisualPose& to, real_t t);
+
 // Hides prediction corrections. When the simulation is corrected, the
 // vehicle is still drawn where it was, and the difference fades out. Only
 // drawing reads the offset: it is not simulation state, isn't saved and
@@ -36,6 +39,12 @@ public:
     void finish(uint64_t tick, const VisualPose& pose);
     // The vehicle moved on purpose (a respawn): show it there at once.
     void snap();
+    // The vehicle is now drawn from another source: it was drawn at `from`
+    // and would be at `to`. Glide across like a correction.
+    void carry(const VisualPose& from, const VisualPose& to);
+    // The vehicle isn't predicted for now. Forgets the timeline, so the next
+    // prediction isn't compared with a stale one. The offset keeps fading.
+    void stop_tracking();
     void decay(double delta);
 
     const VisualPose& get_offset() const { return offset_; }
@@ -43,6 +52,7 @@ public:
     real_t get_last_correction() const { return last_correction_; }
 
 private:
+    void add_offset(const VisualPose& error);
     void correct(const VisualPose& expected, const VisualPose& corrected);
 
     struct Sample {

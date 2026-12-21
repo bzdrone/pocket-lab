@@ -7,6 +7,7 @@
 
 #include "engine/scene_tree.h"
 #include "engine/state_buffer.h"
+#include "features/snapshot_buffer.h"
 #include "features/vehicle_combat.h"
 
 namespace pocket {
@@ -21,11 +22,16 @@ struct ReplicationOptions {
     real_t radius = 240;
     bool rewind_all = false;
     bool use_intent = true;
+    // Draw vehicles the client doesn't predict between received poses, this
+    // many ticks behind the newest it can count on (0: two send intervals).
+    bool interpolate = false;
+    unsigned interp_delay = 0;
 };
 
 struct ReplicationStats {
     uint64_t packets = 0, bytes = 0, deferred = 0, creates = 0, removes = 0;
     uint64_t steps = 0, half_steps = 0, rewinds = 0, orders = 0;
+    uint64_t views = 0, held_views = 0;  // drawn from received poses, and out of them
     size_t checkpoint_bytes = 0, peak_packet = 0;
     double worst_us = 0, worst_rollback_us = 0, save_us = 0, restore_us = 0, predict_us = 0;
 };
@@ -55,6 +61,11 @@ public:
     explicit TownReplication(ReplicationOptions options) : options_(options) {}
     bool start(SceneTree& client, bool wingman);
     void advance(SceneTree& client, TownSession& session);
+    // Chooses where each vehicle is drawn. Called every frame, also between
+    // ticks. `present` ticks are complete.
+    void present(SceneTree& client, uint64_t present);
+    // The server tick at which vehicles that aren't predicted are drawn.
+    double get_view_tick() const { return view_tick_; }
     const ReplicationStats& stats() const { return stats_; }
     SceneTree& server() { return *server_; }
     unsigned delay() const { return options_.delay; }
@@ -80,6 +91,9 @@ private:
         bool updated = false;
         PlayerInput input{};
         MovementIntent intent;
+        SnapshotBuffer poses;
+        VisualPose drawn_from{};  // last frame, before smoothing
+        bool drawn = false;
     };
     struct Record {
         size_t offset, length;
@@ -91,6 +105,7 @@ private:
     bool receive(SceneTree& client, const StateBuffer& snapshot, const Record& record, uint64_t tick);
     void predict(SceneTree& client, uint64_t present, const SmoothingOptions& smoothing);
     Replica* lookup(uint32_t id);
+    bool is_interpolated(const Replica& r) const { return options_.interpolate && r.rate == 0; }
     uint32_t identity(int owner) const;
     ReplicationOptions options_;
     ReplicationStats stats_;
@@ -103,6 +118,8 @@ private:
     MovementIntent agreed_order_;
     size_t town_ = 0;
     unsigned send_phase_ = 0;
+    uint64_t lag_ = 0;  // most ticks a snapshot has arrived behind the present
+    double view_tick_ = 0;
     uint64_t credit_ = 0, debt_ = 0;
     StateBuffer last_status_, shots_;
     unsigned shot_count_ = 0;

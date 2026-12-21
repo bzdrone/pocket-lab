@@ -1226,6 +1226,14 @@ void TownSession::_ready() {
     if (predict_ || replication_) get_tree()->get_root()->add_child<CosmeticLayer>();
 }
 
+// The session comes before the scene under the root, so vehicles are placed
+// before they pick their sprites. A frame can come between a scene change
+// and the tick that restarts replication.
+void TownSession::_process(double) {
+    SceneTree& tree = *get_tree();
+    if (replication_ && client_scene_ == tree.get_current_scene()) replication_->present(tree, local_tick_);
+}
+
 void TownSession::_exit_tree() { get_tree()->tick_driver = nullptr; }
 
 PlayerInput TownSession::collect_local() {

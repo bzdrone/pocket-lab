@@ -54,6 +54,7 @@ protected:
     virtual TownInputs guess_inputs(const TownInputs& queued) const { return {queued[0], last_agreed_[1]}; }
 
     void _ready() override;
+    void _process(double delta) override;
     void _exit_tree() override;
 
 private:

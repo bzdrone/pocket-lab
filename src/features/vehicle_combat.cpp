@@ -678,7 +678,8 @@ public:
         const double before = safe_time_;
         in.get(safe_time_);
         // Only a respawn makes a tank safe for this much longer.
-        if (safe_time_ > before + kHitSafe) smoother.snap();
+        respawned = safe_time_ > before + kHitSafe;
+        if (respawned) smoother.snap();
         report_health();
     }
 

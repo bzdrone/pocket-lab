@@ -1,5 +1,6 @@
 #pragma once
 
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -79,10 +80,16 @@ public:
 
     // Drawing only: hides prediction corrections when a session turns it on.
     VisualSmoother smoother;
+    // Drawing only: shown instead of the simulated pose when set.
+    std::optional<VisualPose> view_pose;
+    // The last update applied was a respawn, not movement.
+    bool respawned = false;
     VisualPose get_pose() const { return {position, heading, turret_heading}; }
     VisualPose get_drawn_pose() const {
+        const VisualPose base = view_pose.value_or(get_pose());
         const VisualPose& offset = smoother.get_offset();
-        return {position + offset.position, heading + offset.heading, turret_heading + offset.turret_heading};
+        return {base.position + offset.position, base.heading + offset.heading,
+                base.turret_heading + offset.turret_heading};
     }
     Transform2D get_draw_transform() const override {
         return Transform2D::from(get_drawn_pose().position, rotation, scale);

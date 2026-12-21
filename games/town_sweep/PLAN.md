@@ -12,8 +12,8 @@
   are ready for writing. Optional playtests cover narrow-road corrections,
   P2 jitter and reduced-rate contacts.
 - The [smoothing and interpolation slices](#visual-smoothing-snapshot-interpolation-and-render-interpolation)
-  continue with Slice 2 (`--interp-remotes`). Slice 1 (`--smooth`) needs a
-  hand playtest.
+  continue with Slice 3 (`--render-interp`). Slices 1 (`--smooth`) and 2
+  (`--interp-remotes`) need a hand playtest.
 
 When extracting [multiplayer sessions](../../src/features/PLAN.md#multiplayer-sessions),
 check the live two-player game and late entry separately from the
@@ -529,19 +529,22 @@ conditions tested. The article can leave the choice of policy open.
      the headless runs barely exercise because P1 is almost never corrected.
      Networked matches (`TownClient`) don't use smoothing yet.
 2. **Slice 2 — Snapshot interpolation for non-predicted remotes (`--interp-remotes`):**
-   - Small timestamped pose ring buffer on `TownReplication::Replica` for
-     `r.rate == 0` vehicles (`--replicate p1` and distant enemies under
-     `--replicate distance`).
-   - Sample continuously at `latest_server_time - interp_delay` inside
-     `_process(elapsed)` (bypassing fixed-tick render interpolation to avoid
-     double-buffering), with hold (and optional bounded extrapolation) when
-     `render_time` outruns the buffer.
-   - Policy-boundary handoff under `--replicate distance`: fold
-     `old_drawn - new_drawn` into Slice 1's visual offset when an enemy enters
-     or leaves `radius` so crossing the boundary glides instead of popping.
-   - **Checks:** CTest confirms `sim_trace` unchanged; headless metrics compare
-     single-frame visual jump of `r.rate == 0` enemies before/after and check
-     radius-crossing continuity.
+   - Implemented in `src/features/snapshot_buffer.{h,cpp}` and
+     `TownReplication::present()`; see
+     [the game guide](README.md#interpolating-snapshots) for the behaviour.
+   - The view tick comes from the client's tick count and frame fraction, less
+     the largest arrival lag seen and the interpolation delay. It has no clock
+     of its own to drift. One very late snapshot would hold the view back for
+     good, so a real connection needs a better lag estimate.
+   - An interpolated vehicle has no prediction error, so it is never
+     smoothed. The offset is used only when an enemy crosses the `distance`
+     radius.
+   - It holds rather than extrapolating when snapshots run out.
+   - The default delay of two send intervals covers a steady 512 B budget. At
+     160 B some vehicles wait longer for an update; 12 ticks or more is needed.
+   - **Open:** a hand playtest, including shells that start ahead of a drawn
+     tank. An enemy leaving the radius can drift backward for a few frames as
+     it moves from the present to the past.
 3. **Slice 3 — Fixed-timestep render interpolation under rollback (`--render-interp` + `--sim-hz`):**
    - Presentation-only `(prev, curr)` pose capture blended by
      `SceneTree::get_physics_interpolation_fraction()` (see

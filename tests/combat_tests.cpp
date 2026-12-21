@@ -1814,6 +1814,251 @@ void print_smoothing_rates(const char* resources) {
     }
 }
 
+void test_snapshot_buffer() {
+    const auto at = [](real_t x, real_t heading = 0) { return VisualPose{{x, 0}, heading, heading}; };
+    SnapshotBuffer poses;
+    CHECK(poses.empty() && poses.sample(5).position == Vec2{});
+    poses.add(3, at(10, 3.1f), false);
+    poses.add(6, at(16, -3.1f), false);
+    poses.add(6, at(99), false);  // late or repeated: ignored
+    poses.add(4, at(99), false);
+    // Between ticks, and the short way round.
+    CHECK(near(poses.sample(4.5).position.x, 13));
+    CHECK(near(std::fabs(poses.sample(4.5).heading), 3.14159265, 1e-3));
+    CHECK(near(poses.sample(6).position.x, 16));
+    // Holds at both ends rather than guessing.
+    CHECK(near(poses.sample(1).position.x, 10) && near(poses.sample(50).position.x, 16));
+    // A respawn happens at its own tick, not over the ticks before it.
+    poses.add(9, at(300), true);
+    poses.add(12, at(306), false);
+    CHECK(near(poses.sample(8.9).position.x, 16) && near(poses.sample(9).position.x, 300));
+    CHECK(near(poses.sample(10.5).position.x, 303));
+    for (uint64_t tick = 13; tick < 200; ++tick) poses.add(tick, at(static_cast<real_t>(tick)), false);
+    CHECK(near(poses.sample(0).position.x, 136) && near(poses.sample(199).position.x, 199));
+
+    // Changing source keeps the vehicle where it was drawn, then glides.
+    VisualSmoother s;
+    s.carry(at(20), at(0));
+    CHECK(s.get_offset().position == Vec2{});  // off
+    s.decay_rate = 10;
+    s.finish(1, at(20));
+    s.stop_tracking();
+    s.carry(at(20), at(0));
+    CHECK(near(s.get_offset().position.x, 20));
+    // Predicted again: the pose from tick 1 is not a prediction to correct.
+    s.reach(5, at(40));
+    s.finish(6, at(42));
+    CHECK(near(s.get_offset().position.x, 20) && s.get_last_correction() == 0);
+}
+
+struct RemoteMode {
+    const char* name;
+    AgreedStep step;
+    PredictionPolicy policy;
+    unsigned budget;
+    unsigned delay;
+    unsigned send_hz = 20;
+    unsigned interp_delay = 0;
+    bool smooth = true;
+    double frame_hz = 60;
+};
+
+// How vehicles the client doesn't predict moved on screen.
+struct RemoteRun {
+    std::string trace;
+    std::vector<Vec2> view;  // every vehicle as simulated, frame by frame
+    std::map<int, MotionMeter> vehicles;  // frames drawn from received poses
+    uint64_t views = 0, held = 0;
+    // Distance of drawn P2 from the server's P2 at the tick being shown.
+    double worst_view_error = 0, view_error_squared = 0;
+    int compared = 0;
+    // An enemy starting or ceasing to be predicted.
+    int entered = 0, left = 0;
+    real_t worst_gap = 0;   // drawn away from where it collides
+    int offset_frames = 0;  // drawn from received poses, but not exactly there
+    real_t worst_crossing_simulated = 0, worst_crossing_drawn = 0;
+    real_t worst_backward = 0;  // drawn moving against its own path, a frame
+    int backward_frames = 0;
+
+    void print(const char* name) const {
+        real_t simulated = 0, drawn = 0;
+        double rough_simulated = 0, rough_drawn = 0;
+        int pops_simulated = 0, pops_drawn = 0, changes = 0;
+        for (const auto& [owner, m] : vehicles) {
+            simulated = std::max(simulated, m.simulated.worst_step);
+            drawn = std::max(drawn, m.drawn.worst_step);
+            pops_simulated += m.simulated.pops;
+            pops_drawn += m.drawn.pops;
+            rough_simulated += m.simulated.change_squared;
+            rough_drawn += m.drawn.change_squared;
+            changes += m.drawn.changes;
+        }
+        changes = std::max(1, changes);
+        std::printf("%s: worst step %.1f -> %.1f px | pops %d -> %d | roughness %.2f -> %.2f px | held %llu of %llu | "
+                    "drawn up to %.1f px from where it collides",
+                    name, static_cast<double>(simulated), static_cast<double>(drawn), pops_simulated, pops_drawn,
+                    std::sqrt(rough_simulated / changes), std::sqrt(rough_drawn / changes),
+                    static_cast<unsigned long long>(held), static_cast<unsigned long long>(views),
+                    static_cast<double>(worst_gap));
+        if (compared > 0) {
+            std::printf(" | P2 off its past %.2f px, worst %.1f", std::sqrt(view_error_squared / compared),
+                        worst_view_error);
+        }
+        std::printf("\n");
+        if (entered + left > 0) {
+            std::printf("    crossings: %d in, %d out | worst step there %.1f simulated, %.1f drawn px | "
+                        "moved backward %d frames, worst %.1f px | offset on %d frames\n",
+                        entered, left, static_cast<double>(worst_crossing_simulated),
+                        static_cast<double>(worst_crossing_drawn), backward_frames,
+                        static_cast<double>(worst_backward), offset_frames);
+        }
+    }
+};
+
+RemoteRun run_remotes(const char* resources, const RemoteMode& mode, bool interpolate) {
+    ReplicationOptions options;
+    options.policy = mode.policy;
+    options.budget = mode.budget;
+    options.delay = mode.delay;
+    options.send_hz = mode.send_hz;
+    options.interpolate = interpolate;
+    options.interp_delay = mode.interp_delay;
+    std::vector<TownInputs> tape;
+    CoopRun co(resources, mode.step, true, tape, true, false, &options);
+    RemoteRun run;
+    if (!co.crew) return run;
+    co.session->script = long_run_script;
+    co.session->set_smoothing({mode.smooth, 20, 10});
+    struct Last {
+        bool sampled = false;
+        Vec2 simulated{}, drawn{};
+        int since_crossing = 1000;
+    };
+    std::map<int, Last> last;
+    std::map<uint64_t, Vec2> truth;
+    co.advance();  // creates the server
+    const TownReplication& replication = *co.session->replication();
+    const int frames = static_cast<int>(1500 * mode.frame_hz / 60);
+    for (int i = 0; i < frames; ++i) {
+        co.tree.advance(1.0 / mode.frame_hz);
+        for (Node* node : co.session->replication()->server().get_nodes_in_group("wingman")) {
+            truth[co.session->get_agreed_tick()] = as_controlled_vehicle(node)->position;
+        }
+        for (Node* node : co.tree.get_nodes_in_group("vehicles")) {
+            const auto* body = as_controlled_vehicle(node);
+            run.view.push_back(body->position);
+            if (node->is_in_group("players") && !node->is_in_group("wingman")) continue;
+            const Vec2 drawn = body->get_drawn_pose().position;
+            const bool sampled = body->view_pose.has_value();
+            const int owner = body->get_owner_id();
+            const auto found = last.find(owner);
+            if (sampled) {
+                MotionMeter& meter = run.vehicles[owner];
+                // It was predicted in between: a new track.
+                if (found != last.end() && !found->second.sampled) meter.simulated.frames = meter.drawn.frames = 0;
+                meter.add(static_cast<uint64_t>(i), *body);
+                // A respawn is shown at its own tick, so it is far off until then.
+                const real_t gap = (drawn - body->position).length();
+                if (gap < 100) run.worst_gap = std::max(run.worst_gap, gap);
+            }
+            if (sampled && body->smoother.get_offset().position != Vec2{}) ++run.offset_frames;
+            if (found != last.end()) {
+                Last& was = found->second;
+                const Vec2 step = drawn - was.drawn;
+                ++was.since_crossing;
+                if (was.sampled != sampled) {
+                    ++(sampled ? run.left : run.entered);
+                    was.since_crossing = 0;
+                    run.worst_crossing_simulated =
+                        std::max(run.worst_crossing_simulated, (body->position - was.simulated).length());
+                    run.worst_crossing_drawn = std::max(run.worst_crossing_drawn, step.length());
+                }
+                if (was.since_crossing < 60) {
+                    const real_t heading = body->get_drawn_pose().heading;
+                    const real_t along = step.dot({std::cos(heading), std::sin(heading)});
+                    if (along < -0.5f) ++run.backward_frames;
+                    run.worst_backward = std::max(run.worst_backward, -along);
+                }
+                was = {sampled, body->position, drawn, was.since_crossing};
+            } else {
+                last[owner] = {sampled, body->position, drawn};
+            }
+            if (sampled && node->is_in_group("wingman")) {
+                const double at = replication.get_view_tick();
+                const auto from = truth.find(static_cast<uint64_t>(at));
+                // On a whole tick the next one, which jitter can skip, isn't needed.
+                const auto to = at > std::floor(at) ? truth.find(static_cast<uint64_t>(at) + 1) : from;
+                if (from != truth.end() && to != truth.end() && (to->second - from->second).length() < 50) {
+                    const Vec2 real = from->second + (to->second - from->second) * static_cast<real_t>(at - std::floor(at));
+                    const double miss = static_cast<double>((drawn - real).length());
+                    if (miss < 100) {
+                        run.worst_view_error = std::max(run.worst_view_error, miss);
+                        run.view_error_squared += miss * miss;
+                        ++run.compared;
+                    }
+                }
+            }
+        }
+    }
+    run.views = replication.stats().views;
+    run.held = replication.stats().held_views;
+    co.check_rollback();
+    run.trace = co.trace.bytes;
+    return run;
+}
+
+// Snapshot interpolation changes what is drawn and nothing else.
+void test_interpolation(const char* resources) {
+    constexpr auto kLocal = PredictionPolicy::Local;
+    constexpr auto kDistance = PredictionPolicy::Distance;
+    const RemoteMode modes[] = {
+        {"p1 no delay", AgreedStep::Normal, kLocal, 512, 0},
+        {"p1 delay 4", AgreedStep::Fixed, kLocal, 512, 4},
+        {"p1 jitter 60 Hz", AgreedStep::Jitter, kLocal, 512, 0, 60},
+        {"p1 160B delay 16", AgreedStep::Fixed, kLocal, 160, 16},
+        {"distance delay 4", AgreedStep::Fixed, kDistance, 512, 4},
+        {"distance 160B delay 16", AgreedStep::Fixed, kDistance, 160, 16},
+        {"distance delay 4, no --smooth", AgreedStep::Fixed, kDistance, 512, 4, 20, 0, false},
+        {"distance 160B delay 16, no --smooth", AgreedStep::Fixed, kDistance, 160, 16, 20, 0, false},
+        {"p1 delay 4, 144 fps", AgreedStep::Fixed, kLocal, 512, 4, 20, 0, true, 144},
+    };
+    for (const RemoteMode& mode : modes) {
+        const RemoteRun plain = run_remotes(resources, mode, false);
+        const RemoteRun smooth = run_remotes(resources, mode, true);
+        CHECK(!smooth.trace.empty() && smooth.trace == plain.trace);
+        CHECK(smooth.view == plain.view);
+        CHECK(plain.views == 0 && smooth.views > 0);
+        smooth.print(mode.name);
+        // Nothing is predicted, so there is no error to smooth. Only a
+        // vehicle that has just stopped being predicted has an offset.
+        if (mode.policy == PredictionPolicy::Local) CHECK(smooth.offset_frames == 0);
+        for (const auto& [owner, vehicle] : smooth.vehicles) {
+            CHECK(vehicle.drawn.worst_step <= vehicle.simulated.worst_step + 0.1f);
+        }
+        if (mode.policy == PredictionPolicy::Distance) {
+            CHECK(smooth.entered > 0 && smooth.left > 0);
+            if (mode.smooth) CHECK(smooth.worst_crossing_drawn < smooth.worst_crossing_simulated);
+        } else if (mode.budget == 512) {
+            // Every pose arrives in time, so P2 is drawn on its real path.
+            CHECK(smooth.vehicles.size() > 1 && smooth.compared > 500);
+            CHECK(smooth.worst_view_error < 3);
+        }
+    }
+}
+
+// Prints what each interpolation delay buys. Not a test: run it by hand with
+// combat_tests --interp-delays DIR.
+void print_interp_delays(const char* resources) {
+    for (const unsigned budget : {512u, 160u}) {
+        for (const unsigned ticks : {1u, 3u, 6u, 9u, 12u, 24u}) {
+            char name[64];
+            std::snprintf(name, sizeof name, "%uB, %u ticks behind", budget, ticks);
+            run_remotes(resources, {name, AgreedStep::Fixed, PredictionPolicy::Local, budget, 4, 20, ticks}, true)
+                .print(name);
+        }
+    }
+}
+
 // P1 drives a little way, is destroyed and starts again. The start is near
 // enough to glide to, so only the respawn itself says not to.
 void test_respawn_is_not_smoothed(const char* resources) {
@@ -2746,6 +2991,15 @@ int main(int argc, char** argv) {
         test_visual_smoother();
         test_smoothing(argv[2]);
         test_respawn_is_not_smoothed(argv[2]);
+        return g_failures == 0 ? 0 : 1;
+    }
+    if (argc == 3 && std::string_view(argv[1]) == "--interp-delays") {
+        print_interp_delays(argv[2]);
+        return g_failures == 0 ? 0 : 1;
+    }
+    if (argc == 3 && std::string_view(argv[1]) == "--town-interpolation") {
+        test_snapshot_buffer();
+        test_interpolation(argv[2]);
         return g_failures == 0 ? 0 : 1;
     }
     if (argc == 3 && std::string_view(argv[1]) == "--town-coop") {

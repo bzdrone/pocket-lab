@@ -95,6 +95,7 @@ pocket_lab --scene townsweep --wingman --replicate reduced --delay 16 --budget 1
 pocket_lab --scene townsweep --wingman --replicate full --rewind-all --repeat-inputs
 pocket_lab --headless --scene townsweep --wingman --replicate p1 --send-hz 10 --frames 1500 --fire
 pocket_lab --scene townsweep --wingman --replicate reduced --delay 16 --budget 160 --smooth
+pocket_lab --scene townsweep --wingman --replicate distance --interp-remotes --smooth
 ~~~
 
 | Policy | Vehicles the client advances |
@@ -108,7 +109,8 @@ Distance uses each vehicle's latest received position. Held vehicles retain
 their velocity and stay collidable at that position. The half-rate group
 runs first with twice the timestep. Each group sees the other standing
 still. A half-rate step waits for two complete ticks. A fast crossing can fall
-between overlap checks. There is no render interpolation.
+between overlap checks. [Snapshot interpolation](#interpolating-snapshots)
+draws held vehicles moving evenly.
 
 ### What crosses between worlds
 
@@ -145,10 +147,11 @@ the delivered target. Without a target they hold aim and withhold fire.
 `--repeat-inputs` repeats the received controls using the same update format.
 
 Headless runs print sent bytes, largest packet, deferred records, creation
-and removal counts, vehicle rewinds and steps, half-rate steps, orders
-and peak local vehicle checkpoint bytes. Timing totals cover packing,
-receipt and restore, and prediction in microseconds. `worst_rollback_us`
-is the maximum combined receive, restore and prediction time in one local
+and removal counts, vehicle rewinds and steps, half-rate steps, orders,
+vehicle frames drawn from snapshots (`views`) and those that ran out of
+them (`held`), and peak local vehicle checkpoint bytes. Timing totals cover
+packing, receipt and restore, and prediction in microseconds.
+`worst_rollback_us` is the maximum combined receive, restore and prediction time in one local
 tick. `worst_us` includes server work too. Neither includes rendering.
 
 Run `ctest --preset windows-debug -R town_sweep_replication` or use
@@ -173,14 +176,43 @@ respawn, or a vehicle being hidden, drops it too.
 
 A smoothed vehicle is drawn a little away from its simulated place while it
 glides. Shells still leave from the simulated muzzle, and collision shapes
-show simulated positions. Vehicles the client doesn't predict still move in
-snapshot steps. Networked matches don't use smoothing.
+show simulated positions. Vehicles the client doesn't predict have no error
+to smooth; see [below](#interpolating-snapshots). Networked matches don't
+use smoothing.
 
 `ctest --preset windows-debug -R town_sweep_smoothing` compares runs with
 and without it. For what each fade rate buys and costs, run
 `combat_tests --smoothing-rates DIR`, where `DIR` holds the built
 `scenes` and `assets`. `off truth` is the distance from where the server
 later had the tank at the tick shown.
+
+## Interpolating snapshots
+
+`--interp-remotes` works with `--replicate`. It draws the vehicles the
+client doesn't predict (everyone else under `p1`, distant enemies under
+`distance`) between the poses received for them, instead of at the latest.
+To have a pose on both sides, it shows them a little in the past:
+`--interp-delay N` ticks behind the newest snapshot the client can count on
+(1 to 60, default two send intervals, which is 6 ticks at 20 Hz). If the
+next pose is later than that, the vehicle waits at the last one.
+
+The view follows the client's own clock, including the part of a tick
+between frames, so uneven arrival and high frame rates both look even. A
+respawn is shown at its own tick and never drawn as travel.
+
+These vehicles need no `--smooth`: with nothing predicted there is no error
+to hide. An enemy that crosses the `distance` radius does need it. It
+changes between being drawn in the past and in the present, and `--smooth`
+turns that jump into a glide.
+
+Interpolation only changes drawing. A vehicle still collides at its latest
+received position, up to 2.3 units a tick ahead of where it is drawn, and
+its shells start from there. `full` and `reduced` predict every vehicle, so
+the option does nothing with them. Networked matches don't use it.
+
+`ctest --preset windows-debug -R town_sweep_interpolation` compares runs
+with and without it. `combat_tests --interp-delays DIR` prints what each
+delay buys.
 
 ## Files
 

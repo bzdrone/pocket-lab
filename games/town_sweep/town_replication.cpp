@@ -111,7 +111,7 @@ bool TownReplication::receive(SceneTree& client, const StateBuffer& snapshot, co
     if (change == Change::Destroy) {
         if (!r) return false;
         auto* layer = static_cast<CosmeticLayer*>(client.cosmetic_root);
-        if (layer) layer->add_burst(r->body->position, 24);
+        if (layer) layer->add_burst(r->body->get_drawn_pose().position, 24);
         Node* player = r->body->get_parent();
         player->get_parent()->remove_child(player);
         std::erase_if(replicas_, [id](const Replica& row) { return row.id == id; });
@@ -150,6 +150,7 @@ bool TownReplication::receive(SceneTree& client, const StateBuffer& snapshot, co
     }
     r->received_health = health;
     r->received_position = r->body->position;
+    r->poses.add(tick, r->body->get_pose(), r->body->respawned);
     r->latest.clear();
     r->body->save_prediction(r->latest);
     return in.ok();
@@ -364,7 +365,11 @@ void TownReplication::predict(SceneTree& client, uint64_t present, const Smoothi
     const double dt = client.get_physics_delta();
     for (auto& r : replicas_) {
         apply_smoothing(*r.body, smoothing);
-        // A vehicle that isn't predicted moves in snapshot steps, as before.
+        if (is_interpolated(r)) {
+            r.body->smoother.stop_tracking();
+            continue;
+        }
+        // Otherwise a vehicle that isn't predicted moves in snapshot steps.
         if (r.rate == 0 || !r.body->visible) r.body->smoother.snap();
         r.body->smoother.reach(r.through, r.body->get_pose());
     }
@@ -393,9 +398,35 @@ void TownReplication::predict(SceneTree& client, uint64_t present, const Smoothi
             }
         }
     }
-    for (auto& r : replicas_) r.body->smoother.finish(r.through, r.body->get_pose());
+    for (auto& r : replicas_) {
+        if (!is_interpolated(r)) r.body->smoother.finish(r.through, r.body->get_pose());
+    }
     client.tick_role = TickRole::Live;
     stats_.predict_us += micros(predict_start);
+}
+
+void TownReplication::present(SceneTree& client, uint64_t present) {
+    if (!options_.interpolate) return;
+    // The view runs on the client's own clock, so uneven arrival doesn't
+    // reach the screen. It waits rather than going back if the lag grows.
+    const unsigned hz = client.get_physics_ticks_per_second();
+    const unsigned delay = options_.interp_delay ? options_.interp_delay : (2 * hz + options_.send_hz - 1) / options_.send_hz;
+    const double now = static_cast<double>(present) + client.get_physics_interpolation_fraction();
+    view_tick_ = std::max(view_tick_, now - static_cast<double>(lag_ + delay));
+    for (auto& r : replicas_) {
+        const bool interpolated = is_interpolated(r);
+        const VisualPose pose = interpolated ? r.poses.sample(view_tick_) : r.body->get_pose();
+        if (r.drawn && interpolated != r.body->view_pose.has_value()) r.body->smoother.carry(r.drawn_from, pose);
+        if (interpolated) {
+            r.body->view_pose = pose;
+            ++stats_.views;
+            if (view_tick_ > static_cast<double>(r.poses.get_newest_tick())) ++stats_.held_views;
+        } else {
+            r.body->view_pose.reset();
+        }
+        r.drawn_from = pose;
+        r.drawn = true;
+    }
 }
 
 void TownReplication::advance(SceneTree& client, TownSession& session) {
@@ -432,6 +463,7 @@ void TownReplication::advance(SceneTree& client, TownSession& session) {
         send_phase_ += options_.send_hz;
         if (send_phase_ >= hz) {
             send_phase_ -= hz;
+            lag_ = std::max(lag_, session.local_tick_ - session.agreed_tick_);
             if (!send(client, session.agreed_tick_)) {
                 std::fprintf(stderr, "replication: invalid update at tick %llu\n",
                              static_cast<unsigned long long>(session.agreed_tick_));
