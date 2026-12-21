@@ -6,6 +6,7 @@
 #include "engine/camera_2d.h"
 #include "engine/physics/character_body_2d.h"
 #include "features/navigation.h"
+#include "features/visual_smoothing.h"
 
 namespace pocket {
 
@@ -75,6 +76,17 @@ public:
     Controller* prediction_controller = nullptr;
     PlayerInput last_input{};
     std::string unit_scene;
+
+    // Drawing only: hides prediction corrections when a session turns it on.
+    VisualSmoother smoother;
+    VisualPose get_pose() const { return {position, heading, turret_heading}; }
+    VisualPose get_drawn_pose() const {
+        const VisualPose& offset = smoother.get_offset();
+        return {position + offset.position, heading + offset.heading, turret_heading + offset.turret_heading};
+    }
+    Transform2D get_draw_transform() const override {
+        return Transform2D::from(get_drawn_pose().position, rotation, scale);
+    }
     // Called after a correction has cleared transient contacts. The local
     // image includes gameplay fields that don't appear in the update.
     void save_prediction(StateBuffer& out) const { _save_state(out); }

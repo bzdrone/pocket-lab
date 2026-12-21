@@ -30,6 +30,16 @@ struct ReplicationStats {
     double worst_us = 0, worst_rollback_us = 0, save_us = 0, restore_us = 0, predict_us = 0;
 };
 
+// How fast corrections of predicted vehicles fade when drawn (see
+// VisualSmoother): briskly for P1's own tank, which has to feel exact, and
+// more gently for the others.
+struct SmoothingOptions {
+    bool on = false;
+    real_t own_rate = 20;     // half gone in 35 ms
+    real_t remote_rate = 10;  // half gone in 69 ms
+};
+void apply_smoothing(ControlledVehicle& body, const SmoothingOptions& options);
+
 struct MovementIntent {
     bool valid = false;
     Vec2 goal{};
@@ -79,7 +89,7 @@ private:
     };
     bool send(SceneTree& client, uint64_t tick);
     bool receive(SceneTree& client, const StateBuffer& snapshot, const Record& record, uint64_t tick);
-    void predict(SceneTree& client, uint64_t present);
+    void predict(SceneTree& client, uint64_t present, const SmoothingOptions& smoothing);
     Replica* lookup(uint32_t id);
     uint32_t identity(int owner) const;
     ReplicationOptions options_;

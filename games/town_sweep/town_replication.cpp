@@ -69,6 +69,11 @@ ControlledVehicle* create_replica(SceneTree& client, StateBuffer& in) {
 
 }  // namespace
 
+void apply_smoothing(ControlledVehicle& body, const SmoothingOptions& options) {
+    if (!options.on) return;
+    body.smoother.decay_rate = unit_type(body) == Unit::Local ? options.own_rate : options.remote_rate;
+}
+
 bool TownReplication::start(SceneTree& client, bool wingman) {
     *this = TownReplication(options_);
     server_ = std::make_unique<SceneTree>(client.get_physics_ticks_per_second());
@@ -303,7 +308,7 @@ bool TownReplication::send(SceneTree& client, uint64_t tick) {
     return true;
 }
 
-void TownReplication::predict(SceneTree& client, uint64_t present) {
+void TownReplication::predict(SceneTree& client, uint64_t present, const SmoothingOptions& smoothing) {
     const auto start = Clock::now();
     const bool corrections = std::any_of(replicas_.begin(), replicas_.end(),
                                          [](const Replica& r) { return r.updated; });
@@ -357,6 +362,12 @@ void TownReplication::predict(SceneTree& client, uint64_t present) {
 
     const auto predict_start = Clock::now();
     const double dt = client.get_physics_delta();
+    for (auto& r : replicas_) {
+        apply_smoothing(*r.body, smoothing);
+        // A vehicle that isn't predicted moves in snapshot steps, as before.
+        if (r.rate == 0 || !r.body->visible) r.body->smoother.snap();
+        r.body->smoother.reach(r.through, r.body->get_pose());
+    }
     std::vector<Node*> group;
     // Each pass holds the other group still. An odd trailing tick waits
     // until a complete half-rate step is available.
@@ -376,8 +387,13 @@ void TownReplication::predict(SceneTree& client, uint64_t present) {
             if (rate == 2) stats_.half_steps += group.size();
             client.tick_role = end == present ? TickRole::Present : TickRole::Repredicted;
             client.step_prediction_group(group, end - 1, dt * rate);
+            for (Node* node : group) {
+                auto* body = as_controlled_vehicle(node);
+                body->smoother.reach(end, body->get_pose());
+            }
         }
     }
+    for (auto& r : replicas_) r.body->smoother.finish(r.through, r.body->get_pose());
     client.tick_role = TickRole::Live;
     stats_.predict_us += micros(predict_start);
 }
@@ -426,7 +442,7 @@ void TownReplication::advance(SceneTree& client, TownSession& session) {
     }
     if (auto* match = find_match(&client)) {
         match->step_client(client.get_physics_delta());
-        predict(client, session.local_tick_);
+        predict(client, session.local_tick_, session.smoothing_);
     }
     client.finish_client_tick();
     const double rollback = stats_.restore_us + stats_.predict_us - before;

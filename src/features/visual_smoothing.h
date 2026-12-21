@@ -1,0 +1,63 @@
+#pragma once
+
+#include <cstdint>
+
+#include "engine/math.h"
+
+namespace pocket {
+
+struct VisualPose {
+    Vec2 position{};
+    real_t heading = 0;
+    real_t turret_heading = 0;
+};
+
+// Hides prediction corrections. When the simulation is corrected, the
+// vehicle is still drawn where it was, and the difference fades out. Only
+// drawing reads the offset: it is not simulation state, isn't saved and
+// isn't traced.
+//
+// A correction is measured at one tick: the pose shown at the last present
+// tick against the corrected timeline's pose at that same tick. Ordinary
+// motion since then isn't an error, so it never builds up an offset. If the
+// corrected timeline only starts later, the shown pose is first carried
+// forward at its last speed.
+class VisualSmoother {
+public:
+    // Share of the offset removed per second (exponential); 0 is off.
+    real_t decay_rate = 0;
+    // An offset longer than this is dropped, not glided.
+    real_t snap_distance = 48;
+
+    // The corrected timeline has the vehicle at `pose` once `tick` ticks
+    // are complete. Called in tick order while re-predicting.
+    void reach(uint64_t tick, const VisualPose& pose);
+    // The timeline ends at `tick`, which is what will be drawn.
+    void finish(uint64_t tick, const VisualPose& pose);
+    // The vehicle moved on purpose (a respawn): show it there at once.
+    void snap();
+    void decay(double delta);
+
+    const VisualPose& get_offset() const { return offset_; }
+    // How far the last correction moved the vehicle.
+    real_t get_last_correction() const { return last_correction_; }
+
+private:
+    void correct(const VisualPose& expected, const VisualPose& corrected);
+
+    struct Sample {
+        uint64_t tick = 0;
+        VisualPose pose;
+        bool valid = false;
+    };
+
+    VisualPose offset_;
+    Sample shown_;    // drawn after the last finish()
+    Sample reached_;  // the last pose of the timeline being rebuilt
+    VisualPose motion_;  // per tick, over the last step
+    bool resolved_ = false;
+    bool snapped_ = false;
+    real_t last_correction_ = 0;
+};
+
+}  // namespace pocket

@@ -12,7 +12,8 @@
   are ready for writing. Optional playtests cover narrow-road corrections,
   P2 jitter and reduced-rate contacts.
 - The [smoothing and interpolation slices](#visual-smoothing-snapshot-interpolation-and-render-interpolation)
-  are scoped and ready for Slice 1 (`--smooth`).
+  continue with Slice 2 (`--interp-remotes`). Slice 1 (`--smooth`) needs a
+  hand playtest.
 
 When extracting [multiplayer sessions](../../src/features/PLAN.md#multiplayer-sessions),
 check the live two-player game and late entry separately from the
@@ -514,19 +515,19 @@ conditions tested. The article can leave the choice of policy open.
 ### Slices
 
 1. **Slice 1 — Visual error-offset smoothing on predicted vehicles (`--smooth`):**
-   - Presentation-only visual offset (position plus hull and turret headings
-     wrapped into `[-π, π]` via `std::remainder(..., 2 * kPi)`) applied at draw
-     time and decayed in `_process(elapsed)` via `exp(-rate * dt)` with an
-     epsilon snap-to-zero and a configurable max distance snap threshold.
-   - Explicit snap/reset hook on respawn, teleport, and town transitions so
-     intentional discontinuities never glide across the map.
-   - Separate decay rates for own vehicle (brisk) vs. predicted remotes
-     (gentler), playtested against the 20 Hz / 160 B / 16-tick-delay P2 jitter
-     case.
-   - **Checks:** CTest confirms `sim_trace` is byte-identical with `--smooth`
-     off vs. on across zero, fixed, and jittery delay; unit test confirms
-     respawn/teleport resets the offset to zero; headless run records raw
-     correction jump vs. smoothed frame step; hand playtest checks P2 feel.
+   - Implemented in `src/features/visual_smoothing.{h,cpp}`; see
+     [the game guide](README.md#smoothing-corrections) for the behaviour.
+   - The error is measured between two predictions of the same tick. Comparing
+     the last drawn pose with the new one would count a tick of ordinary
+     movement as error.
+   - A town change creates new vehicles, so their offsets start empty. A
+     replicated respawn is recognised by the jump in the tank's safe time.
+   - The remote rate of 10 is a provisional choice. At 20 Hz, 160 B and 16
+     ticks of delay a rate of 5 lets offsets pile up past the 48-unit limit
+     and jump; 20 leaves visible steps.
+   - **Open:** a hand playtest of P2 in that case, and of P1's rate, which
+     the headless runs barely exercise because P1 is almost never corrected.
+     Networked matches (`TownClient`) don't use smoothing yet.
 2. **Slice 2 — Snapshot interpolation for non-predicted remotes (`--interp-remotes`):**
    - Small timestamped pose ring buffer on `TownReplication::Replica` for
      `r.rate == 0` vehicles (`--replicate p1` and distant enemies under

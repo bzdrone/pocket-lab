@@ -1544,6 +1544,310 @@ void test_rollback_undoes_wrong_guesses(const char* resources) {
     }
 }
 
+void test_visual_smoother() {
+    const auto at = [](real_t x, real_t heading = 0) { return VisualPose{{x, 0}, heading, 0}; };
+    VisualSmoother s;
+    // Off until a session gives it a rate.
+    s.finish(1, at(0));
+    s.reach(1, at(30));
+    CHECK(s.get_offset().position == Vec2{});
+
+    // Ordinary motion is not an error.
+    s = {};
+    s.decay_rate = 10;
+    s.reach(9, at(8));
+    s.reach(10, at(10));
+    s.finish(10, at(10));
+    s.reach(8, at(6));
+    s.reach(9, at(8));
+    s.reach(10, at(10));
+    s.reach(11, at(12));
+    s.finish(11, at(12));
+    CHECK(s.get_offset().position == Vec2{} && s.get_last_correction() == 0);
+
+    // A correction is measured at the tick that was shown, and drawing
+    // stays there before gliding. Headings go the short way round.
+    s.reach(11, at(5, 3.1f));
+    s.reach(12, at(7, 3.1f));
+    s.finish(12, at(7, 3.1f));
+    CHECK(near(s.get_offset().position.x, 7) && near(s.get_last_correction(), 7));
+    s = {};
+    s.decay_rate = 10;
+    s.finish(1, at(0, 3.1f));
+    s.reach(1, at(0, -3.1f));
+    CHECK(near(s.get_offset().heading, 6.2 - 2 * 3.14159265, 1e-3));
+
+    // It fades by the clock, not the frame rate, and ends at zero.
+    VisualSmoother slow = s, fast = s;
+    slow.finish(1, at(0));
+    fast.finish(1, at(0));
+    slow.reach(1, at(-20));
+    fast.reach(1, at(-20));
+    slow.decay(1.0 / 30);
+    fast.decay(1.0 / 60);
+    fast.decay(1.0 / 60);
+    CHECK(near(slow.get_offset().position.x, fast.get_offset().position.x));
+    CHECK(slow.get_offset().position.x < 20 && slow.get_offset().position.x > 10);
+    for (int i = 0; i < 120; ++i) fast.decay(1.0 / 60);
+    CHECK(fast.get_offset().position == Vec2{} && fast.get_offset().heading == 0);
+
+    // Too far to glide, or moved on purpose: shown there at once.
+    s = {};
+    s.decay_rate = 10;
+    s.finish(1, at(0));
+    s.reach(1, at(s.snap_distance + 1));
+    CHECK(s.get_offset().position == Vec2{});
+    s = {};
+    s.decay_rate = 10;
+    s.finish(1, at(0));
+    s.snap();
+    s.reach(1, at(20));
+    s.finish(2, at(20));
+    CHECK(s.get_offset().position == Vec2{});
+
+    // A two-tick step that jumps the shown tick is measured half way, and a
+    // timeline that starts one tick late allows for a tick of motion.
+    s = {};
+    s.decay_rate = 10;
+    s.reach(9, at(8));
+    s.finish(10, at(10));
+    s.reach(9, at(8));
+    s.reach(11, at(12));
+    CHECK(near(s.get_last_correction(), 0));
+    s = {};
+    s.decay_rate = 10;
+    s.reach(9, at(8));
+    s.reach(10, at(10));
+    s.finish(10, at(10));
+    s.reach(11, at(12));
+    CHECK(near(s.get_last_correction(), 0));
+}
+
+// How a kind of vehicle moved on screen: the size of each frame's step and
+// how much it changed from the last, simulated (what is drawn without
+// smoothing) and as drawn.
+struct MotionMeter {
+    struct Track {
+        Vec2 position{};
+        Vec2 step{};
+        int frames = 0;
+        real_t worst_step = 0;
+        double change_squared = 0;
+        int changes = 0;
+        int pops = 0;  // a step over three times full speed
+
+        void add(Vec2 at) {
+            const Vec2 moved = at - position;
+            if (moved.length() > 100) frames = 0;  // a respawn: a new track
+            if (frames > 0) {
+                worst_step = std::max(worst_step, moved.length());
+                if (moved.length() > 3 * 140.0f / 60) ++pops;
+            }
+            if (frames > 1) {
+                change_squared += static_cast<double>((moved - step).dot(moved - step));
+                ++changes;
+            }
+            position = at;
+            step = moved;
+            ++frames;
+        }
+        double roughness() const { return changes > 0 ? std::sqrt(change_squared / changes) : 0; }
+    };
+    Track simulated, drawn;
+    real_t worst_correction = 0;
+    real_t worst_offset = 0;
+    int corrections = 0;
+    // By completed tick: where it was shown, and later where it really was.
+    std::map<uint64_t, std::pair<Vec2, Vec2>> shown;  // simulated, drawn
+    std::map<uint64_t, Vec2> truth;
+
+    // Root mean square distance from the truth at the tick shown.
+    double off_truth(bool as_drawn) const {
+        double sum = 0;
+        int count = 0;
+        for (const auto& [tick, at] : truth) {
+            const auto it = shown.find(tick);
+            if (it == shown.end() || (it->second.first - at).length() > 100) continue;  // a respawn not yet agreed
+            const Vec2 miss = (as_drawn ? it->second.second : it->second.first) - at;
+            sum += static_cast<double>(miss.dot(miss));
+            ++count;
+        }
+        return count > 0 ? std::sqrt(sum / count) : 0;
+    }
+
+    void add(uint64_t tick, const ControlledVehicle& body) {
+        shown[tick] = {body.position, body.get_drawn_pose().position};
+        simulated.add(body.position);
+        drawn.add(body.get_drawn_pose().position);
+        const real_t correction = body.smoother.get_last_correction();
+        worst_correction = std::max(worst_correction, correction);
+        if (correction > 0.05f) ++corrections;
+        worst_offset = std::max(worst_offset, body.smoother.get_offset().position.length());
+    }
+    void print(const char* run, const char* who) const {
+        std::printf("%s %s: corrections %d worst %.1f px | worst frame step %.1f -> %.1f px | pops %d -> %d | "
+                    "roughness %.2f -> %.2f px | off truth %.1f -> %.1f px | worst offset %.1f px\n",
+                    run, who, corrections, static_cast<double>(worst_correction),
+                    static_cast<double>(simulated.worst_step), static_cast<double>(drawn.worst_step),
+                    simulated.pops, drawn.pops, simulated.roughness(), drawn.roughness(),
+                    off_truth(false), off_truth(true),
+                    static_cast<double>(worst_offset));
+    }
+};
+
+struct SmoothingMode {
+    const char* name;
+    AgreedStep step;
+    bool replicate;
+    PredictionPolicy policy = PredictionPolicy::Full;
+    unsigned budget = 512;
+    unsigned delay = 4;
+    unsigned send_hz = 20;
+    real_t remote_rate = 10;
+};
+
+struct SmoothingRun {
+    std::string trace;
+    std::vector<Vec2> view;  // both tanks as simulated, frame by frame
+    MotionMeter tanks[2];
+};
+
+// --predict replays a tape. The replicated runs play live, because a tape
+// never asks the wingman, and without its orders the client would predict
+// P2 standing still.
+SmoothingRun run_smoothing(const char* resources, const SmoothingMode& mode, std::vector<TownInputs> tape,
+                           bool smooth) {
+    constexpr int ticks = 1500;
+    ReplicationOptions options;
+    options.policy = mode.policy;
+    options.budget = mode.budget;
+    options.delay = mode.delay;
+    options.send_hz = mode.send_hz;
+    if (mode.replicate) tape.clear();
+    CoopRun co(resources, mode.step, true, tape, mode.replicate, false, mode.replicate ? &options : nullptr);
+    SmoothingRun run;
+    if (!co.crew) return run;
+    if (mode.replicate) co.session->script = long_run_script;
+    co.session->set_smoothing({smooth, 20, mode.remote_rate});
+    for (int i = 0; i < ticks; ++i) {
+        co.advance();
+        for (Node* node : co.tree.get_nodes_in_group("players")) {
+            const auto* body = as_controlled_vehicle(node);
+            run.tanks[body->is_in_group("wingman") ? 1 : 0].add(static_cast<uint64_t>(i) + 1, *body);
+            run.view.push_back(body->position);
+        }
+        if (!mode.replicate) continue;
+        for (Node* node : co.session->replication()->server().get_nodes_in_group("players")) {
+            run.tanks[node->is_in_group("wingman") ? 1 : 0].truth[co.session->get_agreed_tick()] =
+                as_controlled_vehicle(node)->position;
+        }
+    }
+    co.check_rollback();
+    run.trace = co.trace.bytes;
+    return run;
+}
+
+// Smoothing changes what is drawn and nothing else: the agreed trace and
+// the predicted view are the same with and without it under every schedule
+// and policy, and P2's corrections become smaller steps.
+void test_smoothing(const char* resources) {
+    std::vector<TownInputs> tape;
+    std::map<uint64_t, Vec2> truth[2];
+    std::string baseline;
+    {
+        CoopRun base(resources, AgreedStep::Normal, false, tape, true);
+        base.session->script = long_run_script;
+        for (uint64_t tick = 1; tick <= 1500; ++tick) {
+            base.advance();
+            for (int slot = 0; slot < 2; ++slot) {
+                if (const auto* tank = base.tank(slot == 0 ? "You" : "Wingman")) truth[slot][tick] = tank->position;
+            }
+        }
+        baseline = base.trace.bytes;
+    }
+    CHECK(!baseline.empty());
+
+    constexpr auto kFull = PredictionPolicy::Full;
+    // At 20 Hz every snapshot falls on a tick where the jitter pattern has
+    // caught up, so the jittered run sends at 60 Hz to meet the stalls.
+    const SmoothingMode modes[] = {
+        {"predict normal", AgreedStep::Normal, false},
+        {"predict fixed", AgreedStep::Fixed, false},
+        {"predict jitter", AgreedStep::Jitter, false},
+        {"replicate no delay", AgreedStep::Normal, true},
+        {"replicate jitter 60 Hz", AgreedStep::Jitter, true, kFull, 512, 4, 60},
+        {"replicate full 160B delay 16", AgreedStep::Fixed, true, kFull, 160, 16},
+        {"replicate reduced 160B delay 16", AgreedStep::Fixed, true, PredictionPolicy::Reduced, 160, 16},
+        {"replicate p1 160B delay 16", AgreedStep::Fixed, true, PredictionPolicy::Local, 160, 16},
+    };
+    for (const SmoothingMode& mode : modes) {
+        const SmoothingRun plain = run_smoothing(resources, mode, tape, false);
+        SmoothingRun smooth = run_smoothing(resources, mode, tape, true);
+        CHECK(!smooth.trace.empty() && smooth.trace == plain.trace);
+        CHECK(smooth.view == plain.view);
+        if (!mode.replicate) {
+            CHECK(baseline.compare(0, smooth.trace.size(), smooth.trace) == 0);
+            for (int slot = 0; slot < 2; ++slot) smooth.tanks[slot].truth = truth[slot];
+        }
+        CHECK(plain.tanks[0].worst_offset == 0 && plain.tanks[1].worst_offset == 0);
+        smooth.tanks[0].print(mode.name, "P1");
+        smooth.tanks[1].print(mode.name, "P2");
+        const MotionMeter& p2 = smooth.tanks[1];
+        // Not predicted, or nothing to predict: drawn where it is.
+        const bool predicted = mode.policy != PredictionPolicy::Local &&
+                               (mode.replicate || mode.step != AgreedStep::Normal);
+        if (!predicted) CHECK(p2.worst_offset == 0);
+        else CHECK(p2.corrections > 0 && p2.drawn.roughness() < p2.simulated.roughness());
+    }
+}
+
+// Prints what each fade rate buys and costs. Not a test: run it by hand with
+// combat_tests --smoothing-rates DIR.
+void print_smoothing_rates(const char* resources) {
+    for (const real_t rate : {5.0f, 10.0f, 20.0f, 40.0f}) {
+        std::printf("remote rate %.0f\n", static_cast<double>(rate));
+        for (const SmoothingMode& mode :
+             {SmoothingMode{"  delay 4", AgreedStep::Fixed, true, PredictionPolicy::Full, 512, 4, 20, rate},
+              SmoothingMode{"  160B delay 16", AgreedStep::Fixed, true, PredictionPolicy::Full, 160, 16, 20, rate}}) {
+            run_smoothing(resources, mode, {}, true).tanks[1].print(mode.name, "P2");
+        }
+    }
+}
+
+// P1 drives a little way, is destroyed and starts again. The start is near
+// enough to glide to, so only the respawn itself says not to.
+void test_respawn_is_not_smoothed(const char* resources) {
+    for (const bool replicate : {false, true}) {
+        std::vector<TownInputs> tape(400);
+        for (int i = 0; i < 12; ++i) tape[static_cast<size_t>(i)][0].drive = 1;
+        ReplicationOptions options;
+        CoopRun co(resources, AgreedStep::Fixed, true, tape, false, false, replicate ? &options : nullptr);
+        co.session->set_smoothing({true});
+        if (replicate) co.advance();  // creates the server
+        const ControlledVehicle* tank = co.tank("You");
+        SceneTree& authority = replicate ? co.session->replication()->server() : co.tree;
+        ControlledVehicle* enemy = add_enemy_tank_ahead(authority, 220.0f);
+        if (!tank || !enemy) return;
+        CHECK(enemy->set("shell_damage", Value::of(200.0)));
+        const Vec2 start = tank->position;
+        real_t away = 0;
+        bool respawned = false;
+        for (int i = 0; i < 390 && !respawned; ++i) {
+            const Vec2 before = tank->position;
+            co.advance();
+            away = std::max(away, (tank->position - start).length());
+            if ((before - tank->position).length() > 10) {
+                respawned = true;
+                CHECK(tank->get_drawn_pose().position == tank->position);
+                CHECK(tank->get_drawn_pose().heading == tank->heading);
+            }
+        }
+        CHECK(respawned);
+        CHECK(away > 15 && away < tank->smoother.snap_distance);
+        co.check_rollback();
+    }
+}
+
 void test_replication(const char* resources) {
     constexpr unsigned ticks = 1500;
     std::vector<TownInputs> tape;
@@ -2432,6 +2736,16 @@ int main(int argc, char** argv) {
     }
     if (argc == 3 && std::string_view(argv[1]) == "--town-replication") {
         test_replication(argv[2]);
+        return g_failures == 0 ? 0 : 1;
+    }
+    if (argc == 3 && std::string_view(argv[1]) == "--smoothing-rates") {
+        print_smoothing_rates(argv[2]);
+        return g_failures == 0 ? 0 : 1;
+    }
+    if (argc == 3 && std::string_view(argv[1]) == "--town-smoothing") {
+        test_visual_smoother();
+        test_smoothing(argv[2]);
+        test_respawn_is_not_smoothed(argv[2]);
         return g_failures == 0 ? 0 : 1;
     }
     if (argc == 3 && std::string_view(argv[1]) == "--town-coop") {

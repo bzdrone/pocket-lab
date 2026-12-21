@@ -94,6 +94,7 @@ Use the same map and controls as the local co-op experiment.
 pocket_lab --scene townsweep --wingman --replicate reduced --delay 16 --budget 160
 pocket_lab --scene townsweep --wingman --replicate full --rewind-all --repeat-inputs
 pocket_lab --headless --scene townsweep --wingman --replicate p1 --send-hz 10 --frames 1500 --fire
+pocket_lab --scene townsweep --wingman --replicate reduced --delay 16 --budget 160 --smooth
 ~~~
 
 | Policy | Vehicles the client advances |
@@ -154,6 +155,32 @@ Run `ctest --preset windows-debug -R town_sweep_replication` or use
 `native-debug` for the same command-tape comparisons with sanitizers.
 These compare agreed simulation samples. They do not measure the accuracy
 of a prediction or simulate packet loss.
+
+## Smoothing corrections
+
+`--smooth` works with `--predict` or `--replicate`. When a correction moves
+a predicted vehicle, the vehicle is drawn where it was and glides to its
+corrected place. `--smooth-rate N` sets how fast the others fade (1 to
+1000, default 10, half gone in 69 ms) and turns smoothing on. P1's own tank
+fades at 20.
+
+The glide is an offset on the drawn position and hull and turret headings.
+The simulation never reads it, so the agreed trace and the predicted world
+are the same with and without it. The offset is the difference between the
+old and new predictions for the same tick, so ordinary movement adds
+nothing to it. An offset over 48 units is dropped and the vehicle jumps. A
+respawn, or a vehicle being hidden, drops it too.
+
+A smoothed vehicle is drawn a little away from its simulated place while it
+glides. Shells still leave from the simulated muzzle, and collision shapes
+show simulated positions. Vehicles the client doesn't predict still move in
+snapshot steps. Networked matches don't use smoothing.
+
+`ctest --preset windows-debug -R town_sweep_smoothing` compares runs with
+and without it. For what each fade rate buys and costs, run
+`combat_tests --smoothing-rates DIR`, where `DIR` holds the built
+`scenes` and `assets`. `off truth` is the distance from where the server
+later had the tank at the tick shown.
 
 ## Files
 

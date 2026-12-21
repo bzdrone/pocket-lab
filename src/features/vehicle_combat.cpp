@@ -411,6 +411,7 @@ protected:
 
     void _process(double delta) override {
         flash_ = std::max(0.0, flash_ - delta);
+        smoother.decay(delta);
         update_sprites();
         // A red tint just after a hit.
         Color tint = flash_ > 0 ? Color{255, 120, 120} : base_tint_;
@@ -420,7 +421,7 @@ protected:
 
     void _draw(Canvas& canvas) override {
         if (hull_) return;  // the sprites draw it
-        Transform2D turned = canvas.get_transform() * Transform2D::from({}, heading, {1, 1});
+        Transform2D turned = canvas.get_transform() * Transform2D::from({}, get_drawn_pose().heading, {1, 1});
         canvas.set_transform(turned);
         canvas.fill_rect({-16, -14}, {32, 6}, Color{40, 50, 40, 255});  // tracks
         canvas.fill_rect({-16, 8}, {32, 6}, Color{40, 50, 40, 255});
@@ -541,8 +542,9 @@ private:
     }
 
     void update_sprites() {
-        if (hull_) show_heading(*hull_, heading);
-        if (turret_) show_heading(*turret_, turret_heading);
+        const VisualPose drawn = get_drawn_pose();
+        if (hull_) show_heading(*hull_, drawn.heading);
+        if (turret_) show_heading(*turret_, drawn.turret_heading);
     }
 
     // Shows the sheet column nearest `h`, rotated by the remainder (at
@@ -673,7 +675,10 @@ public:
     }
     void apply_update(StateBuffer& in) override {
         Vehicle::apply_update(in);
+        const double before = safe_time_;
         in.get(safe_time_);
+        // Only a respawn makes a tank safe for this much longer.
+        if (safe_time_ > before + kHitSafe) smoother.snap();
         report_health();
     }
 
@@ -694,6 +699,7 @@ public:
             add_explosion(24.0f);
             position = start_position_;
             heading = start_heading_;
+            smoother.snap();
             velocity = {};
             health = max_health;
             safe_time_ = kRespawnSafe;
@@ -878,6 +884,7 @@ private:
         position = start_position_;
         heading = start_heading_;
         turret_heading = heading;
+        smoother.snap();
         health = max_health;
         clear_weapon_boosts();
         clear_temporary_weapon();

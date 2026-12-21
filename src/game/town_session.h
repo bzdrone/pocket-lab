@@ -33,6 +33,9 @@ public:
     void enable_replication(ReplicationOptions options) {
         replication_ = std::make_unique<TownReplication>(options);
     }
+    // Draws corrections of predicted vehicles as a short glide. Presentation
+    // only: the agreed and predicted simulations are the same either way.
+    void set_smoothing(const SmoothingOptions& options) { smoothing_ = options; }
     TownReplication* replication() const { return replication_.get(); }
     bool has_wingman() const { return wingman_; }
     void advance_input_tick(SceneTree& tree) final;
@@ -59,9 +62,11 @@ private:
     const Node* client_scene_ = nullptr;
     unsigned agreed_steps();
     void restore(SceneTree& tree);
+    void smooth_vehicles(SceneTree& tree, bool finished);
 
     bool wingman_;
     bool predict_;
+    SmoothingOptions smoothing_;
     AgreedStep schedule_;
     std::deque<TownInputs> pending_;
     TownInputs last_agreed_{};

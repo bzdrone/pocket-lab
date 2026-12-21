@@ -204,7 +204,7 @@ void Node::propagate_draw(Canvas& canvas, const Transform2D& parent_transform) {
     Transform2D transform = parent_transform;
     if (Node2D* n = as_node2d()) {
         if (!n->visible) return;
-        transform = parent_transform * n->get_transform();
+        transform = parent_transform * n->get_draw_transform();
     }
     canvas.set_transform(transform);
     _draw(canvas);

@@ -23,6 +23,9 @@ public:
 
     Transform2D get_transform() const { return Transform2D::from(position, rotation, scale); }
     Transform2D get_global_transform() const;
+    // Where the node is drawn. Override it to show a node somewhere other
+    // than its simulated position; collision and queries never use it.
+    virtual Transform2D get_draw_transform() const { return get_transform(); }
     Vec2 get_global_position() const { return get_global_transform().origin; }
 
     Node2D* as_node2d() override { return this; }

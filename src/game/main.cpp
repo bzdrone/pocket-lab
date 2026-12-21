@@ -215,6 +215,7 @@ int main(int argc, char** argv) {
     bool wingman = false;
     bool stepping_option = false;
     bool predict = false;
+    SmoothingOptions smoothing;
     bool replicate = false;
     bool tuned = false, delay_given = false;
     ReplicationOptions options;
@@ -265,6 +266,18 @@ int main(int argc, char** argv) {
             }
         } else if (std::strcmp(argv[i], "--predict") == 0) {
             predict = true;
+        } else if (std::strcmp(argv[i], "--smooth") == 0) {
+            smoothing.on = true;
+        } else if (std::strcmp(argv[i], "--smooth-rate") == 0 && i + 1 < argc) {
+            const char* arg = argv[++i];
+            unsigned rate = 0;
+            const auto parsed = std::from_chars(arg, arg + std::strlen(arg), rate);
+            if (parsed.ec != std::errc{} || *parsed.ptr || rate < 1 || rate > 1000) {
+                std::fprintf(stderr, "--smooth-rate takes 1 to 1000\n");
+                return 2;
+            }
+            smoothing.on = true;
+            smoothing.remote_rate = static_cast<real_t>(rate);
         } else if (std::strcmp(argv[i], "--agreed-step") == 0 && i + 1 < argc) {
             stepping_option = true;
             const std::string mode = argv[++i];
@@ -348,7 +361,7 @@ int main(int argc, char** argv) {
             std::fprintf(stderr,
                          "usage: %s [--scene NAME|PATH] [--headless | --screenshot FILE] [--frames N]"
                          " [--wingman] [--agreed-step normal|fixed|jitter] [--predict | --replicate full|p1|distance|reduced]"
-                         " [--send-hz N] [--budget BYTES] [--delay TICKS] [--rewind-all] [--repeat-inputs]"
+                         " [--smooth] [--smooth-rate N] [--send-hz N] [--budget BYTES] [--delay TICKS] [--rewind-all] [--repeat-inputs]"
                          " [--save-dir DIR] [--service-url URL] [--server-port PORT] [--wan-port PORT] [--local-ip IP]"
                          " [--host-room NAME [--players N] | --join-room NAME] [--room-scene NAME] [--autoplay]"
                          " [--no-auto-record] [--record FILE | --replay FILE]"
@@ -361,6 +374,10 @@ int main(int argc, char** argv) {
 
     if ((tuned && !replicate) || (predict && replicate)) {
         std::fprintf(stderr, "Replication options require --replicate without --predict\n");
+        return 2;
+    }
+    if (smoothing.on && !predict && !replicate) {
+        std::fprintf(stderr, "Smoothing requires --predict or --replicate\n");
         return 2;
     }
     if (replicate && !stepping_option) agreed = AgreedStep::Fixed;
@@ -421,7 +438,11 @@ int main(int argc, char** argv) {
     if (!headless && !replay_experiment && !town_experiment) tree.saves = &recorded_saves;
     TownSession* experiment = nullptr;
     if (replicate) experiment = tree.get_root()->add_child<TownSession>(wingman, agreed, options);
-    else if (town_experiment) tree.get_root()->add_child<TownSession>(wingman, agreed, predict);
+    else if (town_experiment) {
+        auto* session = tree.get_root()->add_child<TownSession>(wingman, agreed, predict);
+        session->set_smoothing(smoothing);
+    }
+    if (experiment) experiment->set_smoothing(smoothing);
     tree.registry = &registry;
     tree.res_root = exe_dir(argv[0]);
     tree.get_root()->add_child<DebugToggles>();
