@@ -84,6 +84,15 @@ The engine supplies game-independent services. Device access stays behind
   between devices needs WebSockets or WebRTC; a simulated in-process link
   needs neither.
 
+### Render interpolation
+
+`SceneTree::advance(elapsed)` already runs a fixed-timestep accumulator and
+exposes `get_physics_interpolation_fraction()`, while nodes currently draw at
+their latest simulation transform. See
+[Town Sweep's smoothing and interpolation slices](../../games/town_sweep/PLAN.md#visual-smoothing-snapshot-interpolation-and-render-interpolation)
+for wiring presentation-only `(prev, curr)` interpolation cleanly alongside
+rollback without touching `StateBuffer` or `sim_trace`.
+
 ## Platform work
 
 1. Handheld build: the `handheld-arm64` preset builds the SDL2 platform

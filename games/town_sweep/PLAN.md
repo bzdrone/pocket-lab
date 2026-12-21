@@ -11,6 +11,8 @@
 - The first three [co-op slices](#co-op-town-sweep-rollback-and-selective-prediction)
   are ready for writing. Optional playtests cover narrow-road corrections,
   P2 jitter and reduced-rate contacts.
+- The [smoothing and interpolation slices](#visual-smoothing-snapshot-interpolation-and-render-interpolation)
+  are scoped and ready for Slice 1 (`--smooth`).
 
 When extracting [multiplayer sessions](../../src/features/PLAN.md#multiplayer-sessions),
 check the live two-player game and late entry separately from the
@@ -485,3 +487,73 @@ conditions tested. The article can leave the choice of policy open.
   across full, distant-skip, and half-rate prediction, plus any coupling leaks
   caught by `sim_trace` when predicted objects interacted with unsaved state.
 - Clean 5–15 line distilled snippets and short `sim_trace` mismatch excerpts.
+
+## Visual smoothing, snapshot interpolation, and render interpolation
+
+### Why we are doing these slices
+
+- **Material for a possible future article:** These slices support a possible
+  future article on visual smoothing, snapshot interpolation, and render
+  interpolation under rollback, building on
+  [The Shared Simulation](https://battlestuffsgv.net/shared-simulation.html),
+  [Local Deterministic Replay](https://battlestuffsgv.net/local-deterministic-replay.html),
+  and [Rollback: Side Effects, Selective Prediction, and Debugging](https://battlestuffsgv.net/rollback.html).
+- **Payoff for Pocket Lab itself:** Addresses visible P2 jitter and 20 Hz
+  snapping on unpredicted distant enemies in Town Sweep, and wires
+  fixed-timestep render interpolation onto `SceneTree`'s existing accumulator
+  fraction so games can run lower sim rates smoothly on 60 Hz+ displays.
+- **Design rule:** Strict orthogonality per
+  [design principles](../../docs/DESIGN-PRINCIPLES.md): smoothing and
+  interpolation live strictly in presentation and never touch
+  `Node2D::position`, `Vehicle::heading`/`turret_heading`, `StateBuffer`, or
+  `sim_trace`. Plain C++20, single-process, no new dependencies.
+- **Out of scope for these slices:** Client clock steering for optimal input
+  arrival, server-side independent character rollback or input-driven stepping,
+  and real network sockets.
+
+### Slices
+
+1. **Slice 1 — Visual error-offset smoothing on predicted vehicles (`--smooth`):**
+   - Presentation-only visual offset (position plus hull and turret headings
+     wrapped into `[-π, π]` via `std::remainder(..., 2 * kPi)`) applied at draw
+     time and decayed in `_process(elapsed)` via `exp(-rate * dt)` with an
+     epsilon snap-to-zero and a configurable max distance snap threshold.
+   - Explicit snap/reset hook on respawn, teleport, and town transitions so
+     intentional discontinuities never glide across the map.
+   - Separate decay rates for own vehicle (brisk) vs. predicted remotes
+     (gentler), playtested against the 20 Hz / 160 B / 16-tick-delay P2 jitter
+     case.
+   - **Checks:** CTest confirms `sim_trace` is byte-identical with `--smooth`
+     off vs. on across zero, fixed, and jittery delay; unit test confirms
+     respawn/teleport resets the offset to zero; headless run records raw
+     correction jump vs. smoothed frame step; hand playtest checks P2 feel.
+2. **Slice 2 — Snapshot interpolation for non-predicted remotes (`--interp-remotes`):**
+   - Small timestamped pose ring buffer on `TownReplication::Replica` for
+     `r.rate == 0` vehicles (`--replicate p1` and distant enemies under
+     `--replicate distance`).
+   - Sample continuously at `latest_server_time - interp_delay` inside
+     `_process(elapsed)` (bypassing fixed-tick render interpolation to avoid
+     double-buffering), with hold (and optional bounded extrapolation) when
+     `render_time` outruns the buffer.
+   - Policy-boundary handoff under `--replicate distance`: fold
+     `old_drawn - new_drawn` into Slice 1's visual offset when an enemy enters
+     or leaves `radius` so crossing the boundary glides instead of popping.
+   - **Checks:** CTest confirms `sim_trace` unchanged; headless metrics compare
+     single-frame visual jump of `r.rate == 0` enemies before/after and check
+     radius-crossing continuity.
+3. **Slice 3 — Fixed-timestep render interpolation under rollback (`--render-interp` + `--sim-hz`):**
+   - Presentation-only `(prev, curr)` pose capture blended by
+     `SceneTree::get_physics_interpolation_fraction()` (see
+     [engine plan](../../src/engine/PLAN.md#render-interpolation)), plus an
+     optional `--sim-hz` flag (default 60; allow e.g. 20 or 30 Hz) to make
+     sub-tick stepping visible on a 60 Hz display.
+   - Under rollback, capture `prev` right before the final predicted tick
+     (`N - 1`) and `curr` after tick `N`, leaving both untouched on 0-tick
+     render frames so `alpha` glides across sub-tick frames.
+   - Compose `drawn = lerp(prev, curr, alpha) + error_offset`, compute
+     correction offsets against the new interpolated pose, and bypass fixed-tick
+     render interpolation on snapshot-interpolated remotes.
+   - **Checks:** CTest confirms `sim_trace` unchanged off vs. on (at matching
+     sim rate), monotonic sub-tick interpolation across 0-tick render frames
+     under both zero delay and rollback, and concrete stacked-delay numbers at
+     60 Hz vs. 20 Hz sim + 20 Hz send rate.
