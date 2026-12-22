@@ -1,6 +1,7 @@
 #pragma once
 
 #include "engine/node.h"
+#include "features/auto_keys.h"
 #include "features/navigation.h"
 
 namespace pocket {
@@ -26,7 +27,6 @@ private:
     void drive(RallyStage& stage, double delta);
     void service(RallyStage& stage, double delta);
     void finish(RallyStage& stage, double delta);
-    // Holds `action` for a few frames, then lets go for a few: a key tap.
     bool tap(const char* action);
     void hold(const char* action, bool down);
     void release_controls();
@@ -36,7 +36,7 @@ private:
     double phase_time_ = 0;     // time since the phase changed
     int last_phase_ = -1;
     const char* tapping_ = nullptr;
-    int tap_frames_ = 0;
+    AutoKeys keys_;
     double waited_ = 0;         // waiting for a purchase to show
     bool shopped_ = false;
 };

@@ -243,12 +243,32 @@ counted in ticks last longer at a lower rate, and the rules are tuned for
 `ctest --preset windows-debug -R town_sweep_render_interpolation` compares
 runs with and without it.
 
+## Autoplay
+
+With `--autoplay` the local tank plays itself through the player's own
+keys, alone or in a room (`scripts/pl party 2 --room-scene townsweep
+--autoplay`). `TownAutopilot` asks the town bot what to do. The bot's
+settings can be used on any unit in a scene:
+
+- `role = "hunt"`: go to a corner near an enemy but out of its sight,
+  collect items on the way, fetch a repair when badly hurt, and sometimes
+  take cover after a hit. It shares the work with a partner, bot or human,
+  going only by where their tank is and where it is heading: it leaves them
+  what they are nearer to, keeps away from their corner, and comes at a
+  lone enemy from the other side.
+- `fixed_gun = true`: for a tank that fires straight ahead. It turns to
+  fight an enemy it has a clear shot at. Out of every enemy's sight it
+  points where one is about to come out, and waits a few seconds.
+
+Two bots win about two tours in three. One alone usually loses. Each tour
+is different.
+
 ## Files
 
 | File | Role |
 |---|---|
 | `town_replication.cpp` | Virtual packets, object lifetimes, corrections and prediction groups |
-| `town_sweep.cpp` | Tour progression, map composition, road graph, tactical bots, waves and powerups |
+| `town_sweep.cpp` | Tour progression, map composition, road graph, tactical bots, autoplay, waves and powerups |
 | `scenes/townsweep.scene` | Ordered towns and time between them |
 | `scenes/towns/old_town.scene` | Original arena and the shared grid, kit nodes, pickups, player tank and HUD |
 | `scenes/towns/*.scene` | Art, landmark and wave schedules for Canal District and Main Street USA |

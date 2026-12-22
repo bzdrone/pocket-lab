@@ -920,6 +920,95 @@ shape = Circle(12)
     CHECK(reached_player);
 }
 
+// A tank whose gun is fixed waits in a side street while an enemy drives by
+// along the next one: it points at the crossing before the enemy can be
+// seen, and hits it there.
+void test_fixed_gun_bot_waits_for_an_enemy_to_cross() {
+    NodeRegistry registry = make_registry();
+    registry.add<DirectOrderController>("DirectOrderController");
+    SceneTree tree;
+    Node* root = load_into(tree, registry, R"(
+[scene format=1]
+[node name="Level" type="Level"]
+[node name="Events" type="Events" parent="."]
+[node name="Match" type="Match" parent="."]
+[node name="Streets" type="Streets" parent="."]
+[node name="Block1" type="Block" parent="."]
+position = Vector2(120, 100)
+size = Vector2(88, 72)
+[node name="Block2" type="Block" parent="."]
+position = Vector2(280, 100)
+size = Vector2(88, 72)
+[node name="You" type="Player" parent="."]
+team = 0
+[node name="Controller" type="DirectOrderController" parent="You"]
+dest = Vector2(200, 32)
+fixed_gun = true
+[node name="Tank" type="Tank" parent="You"]
+position = Vector2(200, 32)
+heading_degrees = 0
+[node name="CollisionShape2D" type="CollisionShape2D" parent="You/Tank"]
+shape = Circle(18)
+[node name="Attacker" type="Player" parent="."]
+team = 1
+[node name="Controller" type="DirectOrderController" parent="Attacker"]
+dest = Vector2(680, 170)
+fire_range = 1
+[node name="Body" type="Enemy" parent="Attacker"]
+position = Vector2(40, 170)
+heading_degrees = 0
+speed = 100
+max_health = 2
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Attacker/Body"]
+shape = Circle(12)
+)");
+    if (!root) return;
+    const auto* tank = as_controlled_vehicle(root->get_node("You/Tank"));
+    CHECK(tank != nullptr);
+    if (!tank) return;
+    bool seen = false;
+    bool ready = false;
+    bool hit = false;
+    for (int tick = 0; tick < 240 && !hit; ++tick) {
+        tree.step_physics();
+        const auto* enemy = as_controlled_vehicle(root->get_node("Attacker/Body"));
+        if (enemy && !seen && tree.physics_space().is_path_clear(tank->position, enemy->position, 3, kLayerWorld)) {
+            seen = true;
+            // Down the side street, give or take where they will meet.
+            ready = std::fabs(tank->shown(tank->heading) - 3.14159265f / 2) < 0.3f;
+        }
+        hit = !enemy || enemy->get_health() < enemy->get_max_health();
+    }
+    CHECK(seen && ready);
+    CHECK(hit);
+    CHECK((tank->position - Vec2{200, 32}).length() < 1);
+}
+
+// --autoplay plays the tour through the player's keys, and starts another.
+void test_town_autoplay(const char* resources) {
+    NodeRegistry registry = make_registry();
+    SceneTree tree;
+    tree.registry = &registry;
+    tree.res_root = resources;
+    tree.autoplay = true;
+    SceneError error;
+    CHECK(tree.change_scene_now("res://scenes/townsweep.scene", &error));
+    size_t furthest = 0;
+    int tours = 0;
+    bool over = false;
+    for (int frame = 0; frame < 15 * 60 * 60 && (tours < 1 || furthest < 2); ++frame) {
+        tree.advance(1.0 / 60.0);
+        const Match* match = find_match(&tree);
+        if (!match) continue;
+        furthest = std::max(furthest, town_index(tree));
+        const bool ended = !match->is_playing() && match->auto_reload;
+        if (over && match->is_playing()) ++tours;
+        over = ended || (over && !match->is_playing());
+    }
+    CHECK(furthest == 2);
+    CHECK(tours >= 1);
+}
+
 void test_town_sweep_friendly_bots_do_not_deadlock_head_on() {
     NodeRegistry registry = make_registry();
     registry.add<DirectOrderController>("DirectOrderController");
@@ -3249,6 +3338,10 @@ int main(int argc, char** argv) {
         test_friendly_collision_correction(argv[2]);
         return g_failures == 0 ? 0 : 1;
     }
+    if (argc == 3 && std::string_view(argv[1]) == "--town-autoplay") {
+        test_town_autoplay(argv[2]);
+        return g_failures == 0 ? 0 : 1;
+    }
     if (argc == 3 && std::string_view(argv[1]) == "--town-tour") {
         test_town_tour(argv[2]);
         return g_failures == 0 ? 0 : 1;
@@ -3268,6 +3361,7 @@ int main(int argc, char** argv) {
     test_rapid_fire_and_triple_shot_compose_and_clear_on_respawn();
     test_repair_powerup_heals_clamps_and_skips_full_health();
     test_town_sweep_bot_navigates_around_blocks_without_wall_hits();
+    test_fixed_gun_bot_waits_for_an_enemy_to_cross();
     test_town_sweep_friendly_bots_do_not_deadlock_head_on();
     test_bot_without_nav_map_drives_direct_to_opponent();
     test_hud_device_prompts();

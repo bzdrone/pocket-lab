@@ -121,6 +121,7 @@ struct Player {
     int slot = 0;
     uint32_t random = 1;
     int hold = 0;  // ticks until the controls change
+    BotVehicleController* bot = nullptr;  // plays instead, when set
     bool shooting = false;
 };
 
@@ -169,10 +170,39 @@ struct Town {
         input.set_action_strength("fire", player.shooting && (r >> 14) % 3 == 0 ? 1.0f : 0.0f);
     }
 
+    // The bot that plays for --autoplay, one per player.
+    void add_bots() {
+        for (Player& player : players) {
+            Value role;
+            role.type = Value::Type::String;
+            role.string = "hunt";
+            Value fixed_gun;
+            fixed_gun.type = Value::Type::Bool;
+            fixed_gun.boolean = true;
+            Node* bot = player.tree->get_root()->add_child(registry.create("BotController"));
+            CHECK(bot->set("role", role) && bot->set("fixed_gun", fixed_gun));
+            CHECK(bot->set("seed", Value::of(100.0 + player.slot)));
+            player.bot = static_cast<BotVehicleController*>(bot);
+        }
+    }
+
+    static void play(Player& player) {
+        const ControlledVehicle* tank = tank_of(*player.tree, player.slot);
+        const bool playing = tank && tank->visible;
+        const Drive want = playing ? player.bot->drive(*tank, player.tree->get_physics_delta()) : Drive{};
+        Input& input = player.tree->input();
+        input.set_action_strength("move_left", want.turn < -0.25f ? 1.0f : 0.0f);
+        input.set_action_strength("move_right", want.turn > 0.25f ? 1.0f : 0.0f);
+        input.set_action_strength("move_up", want.drive > 0 ? 1.0f : 0.0f);
+        input.set_action_strength("move_down", want.drive < 0 ? 1.0f : 0.0f);
+        input.set_action_strength("fire", playing && player.bot->wants_fire(*tank) ? 1.0f : 0.0f);
+    }
+
     void tick() {
         server.step_tick();
         for (Player& player : players) {
-            if (calm > 0) wander(player, calm);
+            if (player.bot) play(player);
+            else if (calm > 0) wander(player, calm);
             player.conn->step();
             const auto start = std::chrono::steady_clock::now();
             player.client->advance_tick(*player.tree);
@@ -230,6 +260,7 @@ struct Outing {
     const char* name;
     uint64_t delays[2];
     int calm = 90;  // ticks between changes of mind
+    bool bots = false;
 };
 
 Views watch_town(const Outing& outing, int ticks = 900) {
@@ -251,6 +282,7 @@ Views watch_town(const Outing& outing, int ticks = 900) {
     }
     for (int i = 0; i < 60; ++i) town.tick();
     town.calm = outing.calm;
+    if (outing.bots) town.add_bots();
     town.client_us = 0;
     town.client_ticks = 0;
     std::vector<std::pair<const ControlledVehicle*, Vec2>> last[3];
@@ -332,6 +364,8 @@ void print_views() {
         {"100 ms", {0, 6}},           {"150 ms", {0, 9}},         {"both 50 ms", {3, 3}},
         {"both 100 ms", {6, 6}},      {"erratic, same PC", {0, 0}, 15},
         {"erratic, 50 ms", {0, 3}, 15}, {"erratic, 100 ms", {0, 6}, 15}, {"erratic, 150 ms", {0, 9}, 15},
+        {"bots, same PC", {0, 0}, 0, true}, {"bots, 50 ms", {0, 3}, 0, true},
+        {"bots, 100 ms", {0, 6}, 0, true},  {"bots, 150 ms", {0, 9}, 0, true},
     };
     for (const Outing& outing : outings) {
         const Views v = watch_town(outing);
@@ -418,6 +452,62 @@ void test_vehicles_move_evenly() {
     CHECK(v.enemies.share() < 1);
     CHECK(v.teammate.share() < 8);  // a change of mind has to show somewhere
     CHECK(v.own.share() < v.host.share() + 2);
+}
+
+// Two bots hunting, fighting and changing their minds, not just driving.
+void test_bots_play_over_the_network() {
+    const Views v = watch_town({"bots, 100 ms", {0, 6}, 0, true}, 1200);
+    std::printf("bots: enemies uneven %.1f%%, teammate %.1f%%, own %.1f%%, tanks %.1f px apart\n", v.enemies.share(),
+                v.teammate.share(), v.own.share(), v.crew_gap.mean());
+    CHECK(v.ok);
+    CHECK(v.enemies.share() < 2);
+    CHECK(v.own.share() < 2);
+    CHECK(v.crew_gap.mean() < 20);
+}
+
+// Each bot sees only the other's tank, yet they find different things to do,
+// and neither gets stuck, such as at a repair it can't use.
+void test_bots_split_up() {
+    const NodeRegistry reg = make_registry();
+    int ticks = 0, close = 0, same_goal = 0, stuck = 0;
+    for (int game = 0; game < 4; ++game) {
+        Town town(reg);
+        CHECK(town.start());
+        for (int slot = 0; slot < 2; ++slot) {
+            town.join(slot, static_cast<uint64_t>(slot));
+            if (ControlledVehicle* tank = tank_of(town.server.world(), slot)) {
+                tank->set("max_health", Value::of(1000000.0));
+                tank->heal(1000000);
+            }
+        }
+        for (int i = 0; i < 30; ++i) town.tick();
+        town.add_bots();
+        for (Player& player : town.players) player.bot->set("seed", Value::of(10.0 * game + player.slot + 1));
+        Vec2 place[2];
+        int still[2] = {};
+        for (int i = 0; i < 1800 && find_match(&town.server.world())->is_playing(); ++i) {
+            town.tick();
+            const NavNodeId goals[2] = {town.players[0].bot->get_goal_node(), town.players[1].bot->get_goal_node()};
+            if (goals[0] == kInvalidNavNode || goals[1] == kInvalidNavNode) continue;
+            ++ticks;
+            same_goal += goals[0] == goals[1];
+            const Vec2 apart = tank_of(town.server.world(), 0)->position - tank_of(town.server.world(), 1)->position;
+            close += apart.length() < 100;
+            for (int slot = 0; slot < 2; ++slot) {
+                const Vec2 at = tank_of(town.server.world(), slot)->position;
+                still[slot] = (at - place[slot]).length() < 4 ? still[slot] + 1 : 0;
+                if (still[slot] == 0) place[slot] = at;
+                stuck += still[slot] > 240;
+            }
+        }
+    }
+    std::printf("bots: same goal %d%%, within 100 px %d%%, still over 4 s %d%% of %d ticks\n",
+                100 * same_goal / std::max(ticks, 1), 100 * close / std::max(ticks, 1),
+                50 * stuck / std::max(ticks, 1), ticks);
+    CHECK(ticks > 1800);
+    CHECK(same_goal * 100 < ticks * 35);
+    CHECK(close * 100 < ticks * 30);
+    CHECK(stuck * 50 < ticks * 5);
 }
 
 // Removes the last enemy as if a player had destroyed it.
@@ -523,6 +613,8 @@ int main(int argc, char** argv) {
     };
     run("agree", test_screens_agree_with_the_host);
     run("even", test_vehicles_move_evenly);
+    run("bots", test_bots_play_over_the_network);
+    run("split_up", test_bots_split_up);
     run("shells", test_shells_are_shown_once);
     run("long_game", test_long_game_on_a_tight_budget);
     if (part == "report") {

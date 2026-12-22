@@ -180,6 +180,10 @@ private:
 };
 
 // Executes route/move orders and engages nearby opponents across ticks.
+// Properties: fire_range; fixed_gun (default false) for a vehicle whose gun
+// points where it does. It turns to fight an opponent it has a clear shot
+// at. Out of everyone's sight it points at a place where one is about to
+// come out, and waits. The rest of the time it follows its order.
 class BotVehicleController : public Controller {
 public:
     using Controller::Controller;
@@ -206,7 +210,17 @@ protected:
         Vec2 destination{};
         bool valid = false;
         double reconsider_after = 0;
+        bool exact = false;     // go on from the last corner to the destination
+        bool may_stop = true;   // a fixed gun may leave the way to aim
+        bool may_wait = true;   // and to wait for an opponent to come out
     };
+
+    // Whether a shot fired from `from` would hit the opponent; `aim` is
+    // where to point, ahead of one that moves.
+    bool find_shot(const ControlledVehicle& vehicle, Vec2 from, const ControlledVehicle& opponent, Vec2* aim) const;
+
+    // How many opponents have a clear line to `at`.
+    int count_lines_to(const ControlledVehicle& vehicle, Vec2 at) const;
 
     virtual MoveOrder choose_move_order(const ControlledVehicle& vehicle, MoveStatus last_status) = 0;
     bool _set(std::string_view key, const Value& value) override;
@@ -221,6 +235,11 @@ private:
 
     enum class TeammateAhead { None, Yield, HeadOnReplan };
     TeammateAhead check_teammate_ahead(const ControlledVehicle& vehicle) const;
+    // The nearest opponent there is a shot at from here.
+    bool find_target(const ControlledVehicle& vehicle, Vec2* aim) const;
+    // The heading to turn to, or keep, to meet an opponent that comes into
+    // sight soon. None while one can already shoot at the vehicle.
+    bool find_ambush(const ControlledVehicle& vehicle, real_t* heading) const;
 
     bool has_received_order_ = false;
     MoveOrder received_order_;
@@ -232,6 +251,10 @@ private:
     bool has_reconsider_timer_ = false;
     std::vector<TimedEdgePenalty> penalties_;
     real_t fire_range_ = 260;
+    bool fixed_gun_ = false;
+    bool may_stop_ = true;
+    bool may_wait_ = true;
+    bool aiming_ = false;  // off its way, to shoot
 };
 
 // Where a session that predicts puts cosmetic nodes: shots, sparks and

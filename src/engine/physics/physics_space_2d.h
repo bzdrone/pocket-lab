@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <vector>
 
 #include "engine/math.h"
@@ -30,6 +31,10 @@ public:
     // from above by no more than that step.
     bool find_overlap(const CollisionObject2D& body, Vec2 motion, Contact* contact,
                       CollisionObject2D** collider) const;
+
+    // Whether a circle of `radius` can travel from one point to the other
+    // without touching a solid object on the layers in `mask`.
+    bool is_path_clear(Vec2 from, Vec2 to, real_t radius, uint32_t mask) const;
 
     // Updates every monitoring Area2D's overlaps and emits its signals.
     // The SceneTree calls this after each physics tick.

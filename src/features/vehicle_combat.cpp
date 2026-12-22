@@ -28,6 +28,14 @@ namespace {
 
 constexpr real_t kPi = 3.14159265f;
 constexpr double kFlashSeconds = 0.12;
+
+// A bot with a fixed gun.
+constexpr real_t kShellRadius = 3;
+constexpr real_t kHitWidth = 18;  // how far off centre a shell still hits
+constexpr real_t kCloseInRange = 200;
+constexpr real_t kAmbushSeconds = 1.0f;  // how far ahead it looks
+constexpr real_t kStayPut = 0.35f;       // seconds
+constexpr real_t kBackOffRange = 130;
 // A correction can move a hit by a few ticks. Within this many, about as
 // long as the flash lasts, it counts as the same hit.
 constexpr uint64_t kHitTickSlack = 6;
@@ -1139,6 +1147,9 @@ void BotVehicleController::clear_move_order() {
     reconsider_time_ = 0;
     head_on_cooldown_ = 0;
     has_reconsider_timer_ = false;
+    may_stop_ = true;
+    may_wait_ = true;
+    aiming_ = false;
 }
 
 void BotVehicleController::add_edge_penalty(NavNodeId from, NavNodeId to, real_t extra_cost,
@@ -1229,6 +1240,24 @@ Drive BotVehicleController::drive(const ControlledVehicle& vehicle, double delta
     if (has_reconsider_timer_) reconsider_time_ -= delta;
     head_on_cooldown_ = std::max(0.0, head_on_cooldown_ - delta);
 
+    Vec2 aim;
+    if (fixed_gun_ && may_stop_ && find_target(vehicle, &aim)) {
+        aiming_ = true;
+        const Vec2 to = aim - vehicle.position;
+        const real_t diff = std::remainder(std::atan2(to.y, to.x) - vehicle.heading, 2 * kPi);
+        Drive command{std::clamp(diff * 4, -1.0f, 1.0f), 0};
+        if (std::fabs(diff) < 0.4f && to.length() > kCloseInRange) command.drive = 1;
+        if (std::fabs(diff) < 0.4f && to.length() < kBackOffRange) command.drive = -1;
+        return command;
+    }
+    real_t ambush = 0;
+    if (fixed_gun_ && may_stop_ && may_wait_ && find_ambush(vehicle, &ambush)) {
+        aiming_ = true;
+        const real_t diff = std::remainder(ambush - vehicle.heading, 2 * kPi);
+        return {std::clamp(diff * 4, -1.0f, 1.0f), 0};
+    }
+    if (aiming_) clear_move_order();  // it isn't where it left its way
+
     const TeammateAhead ahead = check_teammate_ahead(vehicle);
     if (ahead == TeammateAhead::HeadOnReplan && head_on_cooldown_ <= 0.0 &&
         follower_.get_status() == MoveStatus::Moving &&
@@ -1263,7 +1292,10 @@ Drive BotVehicleController::drive(const ControlledVehicle& vehicle, double delta
 
             if (!keep_graph_path && !keep_direct_path) {
                 set_move_destination(vehicle, order.destination, start_override);
+                if (order.exact) follower_.extend_path(order.destination);
             }
+            may_stop_ = order.may_stop;
+            may_wait_ = order.may_wait;
             has_reconsider_timer_ = order.reconsider_after > 0.0;
             reconsider_time_ = order.reconsider_after;
         }
@@ -1281,7 +1313,96 @@ real_t BotVehicleController::aim_heading(const ControlledVehicle& vehicle) {
     return std::atan2(to.y, to.x);
 }
 
+bool BotVehicleController::find_shot(const ControlledVehicle& vehicle, Vec2 from, const ControlledVehicle& opponent,
+                                     Vec2* aim) const {
+    const real_t distance = (opponent.position - from).length();
+    *aim = opponent.position + opponent.velocity * (distance / std::max(vehicle.get_weapon().shell_speed, 1.0f));
+    if (distance > fire_range_ ||
+        !get_tree()->physics_space().is_path_clear(from, opponent.position, kShellRadius, kLayerWorld)) {
+        return false;
+    }
+    // Shells fly along the nearest heading the vehicle is drawn in, so from
+    // some places none of them hits.
+    const Vec2 to = *aim - from;
+    const real_t want = std::atan2(to.y, to.x);
+    return std::fabs(std::remainder(want - vehicle.shown(want), 2 * kPi)) * to.length() < kHitWidth;
+}
+
+bool BotVehicleController::find_target(const ControlledVehicle& vehicle, Vec2* aim) const {
+    real_t best = 0;
+    bool found = false;
+    for (Node* node : get_tree()->get_nodes_in_group("vehicles")) {
+        const auto* other = static_cast<const Vehicle*>(node);
+        const real_t distance = (other->position - vehicle.position).length();
+        Vec2 at;
+        if (other->team == vehicle.get_team() || !other->is_targetable() || (found && distance >= best) ||
+            !find_shot(vehicle, vehicle.position, *other, &at)) {
+            continue;
+        }
+        best = distance;
+        *aim = at;
+        found = true;
+    }
+    return found;
+}
+
+int BotVehicleController::count_lines_to(const ControlledVehicle& vehicle, Vec2 at) const {
+    int lines = 0;
+    for (Node* node : get_tree()->get_nodes_in_group("vehicles")) {
+        const auto* other = static_cast<const Vehicle*>(node);
+        if (other->team == vehicle.get_team() || !other->is_targetable()) continue;
+        if (get_tree()->physics_space().is_path_clear(other->position, at, kShellRadius, kLayerWorld)) ++lines;
+    }
+    return lines;
+}
+
+bool BotVehicleController::find_ambush(const ControlledVehicle& vehicle, real_t* heading) const {
+    if (count_lines_to(vehicle, vehicle.position) > 0) return false;
+    const Weapon& weapon = vehicle.get_weapon();
+    const real_t turn_speed = std::max(static_cast<const Vehicle&>(vehicle).turn_speed, 0.1f);
+    const PhysicsSpace2D& space = get_tree()->physics_space();
+    real_t best = 0;
+    bool found = false;
+    for (Node* node : get_tree()->get_nodes_in_group("vehicles")) {
+        const auto* other = static_cast<const Vehicle*>(node);
+        if (other->team == vehicle.get_team() || !other->is_targetable()) continue;
+        for (real_t time = 0; time <= kAmbushSeconds; time += 0.05f) {
+            const Vec2 to = other->position + other->velocity * time - vehicle.position;
+            const real_t distance = to.length();
+            const real_t want = std::atan2(to.y, to.x);
+            const real_t shown = vehicle.shown(want);
+            if (distance > fire_range_ || std::fabs(std::remainder(want - shown, 2 * kPi)) * distance > kHitWidth) continue;
+            const bool turn = std::fabs(std::remainder(shown - vehicle.shown(vehicle.heading), 2 * kPi)) > 0.01f;
+            const real_t turning = turn ? std::fabs(std::remainder(shown - vehicle.heading, 2 * kPi)) / turn_speed : 0;
+            if (turning + distance / std::max(weapon.shell_speed, 1.0f) > time) continue;
+            // Rather wait a little than turn away from where one will come.
+            const real_t cost = time + (turn ? kStayPut : 0);
+            if (found && cost >= best) break;
+            if (!space.is_path_clear(vehicle.position, vehicle.position + to, kShellRadius, kLayerWorld)) continue;
+            best = cost;
+            found = true;
+            *heading = turn ? shown : vehicle.heading;
+            break;
+        }
+    }
+    return found;
+}
+
 bool BotVehicleController::wants_fire(const ControlledVehicle& vehicle) {
+    if (fixed_gun_) {
+        for (Node* node : get_tree()->get_nodes_in_group("vehicles")) {
+            const auto* other = static_cast<const Vehicle*>(node);
+            Vec2 aim;
+            if (other->team == vehicle.get_team() || !other->is_targetable() ||
+                !find_shot(vehicle, vehicle.position, *other, &aim)) {
+                continue;
+            }
+            const Vec2 to = aim - vehicle.position;
+            const real_t off = std::remainder(std::atan2(to.y, to.x) - vehicle.shown(vehicle.heading), 2 * kPi);
+            if (std::fabs(off) * to.length() < kHitWidth) return true;
+        }
+        return false;
+    }
     const Node2D* target = has_received_order_ ? received_target_ : vehicle.nearest_opponent();
     if (!target) return false;
     const Vec2 to = target->position - vehicle.position;
@@ -1297,6 +1418,9 @@ void BotVehicleController::_save_state(StateBuffer& out) const {
     out.put(head_on_cooldown_);
     out.put(has_reconsider_timer_);
     out.put_vector(penalties_);
+    out.put(may_stop_);
+    out.put(may_wait_);
+    out.put(aiming_);
 }
 
 void BotVehicleController::_load_state(StateBuffer& in) {
@@ -1306,6 +1430,9 @@ void BotVehicleController::_load_state(StateBuffer& in) {
     in.get(head_on_cooldown_);
     in.get(has_reconsider_timer_);
     in.get_vector(penalties_);
+    in.get(may_stop_);
+    in.get(may_wait_);
+    in.get(aiming_);
 }
 
 CosmeticLayer::CosmeticLayer() {
@@ -1351,6 +1478,7 @@ void CosmeticLayer::forget_before(uint64_t tick) {
 
 bool BotVehicleController::_set(std::string_view key, const Value& value) {
     if (key == "fire_range") return value.get(&fire_range_);
+    if (key == "fixed_gun") return value.get(&fixed_gun_);
     return Controller::_set(key, value);
 }
 

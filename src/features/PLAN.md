@@ -90,6 +90,23 @@ rally unattended. The rally's `RallyAutopilot` enters controls as a
 keyboard player would and steers with `PathFollower`; `rally_tests`
 checks that it wins all eight stages solo through input actions alone.
 
+Town Sweep's `TownAutopilot` decides nothing itself. It asks a
+`BotController`, the class that drives the enemies, and presses the keys
+for its answer; `AutoKeys` does the pressing for both games. The bot's
+`hunt` role chooses between attacking, collecting items and taking cover.
+The kit's `fixed_gun` setting aims with the hull. Out of every enemy's
+sight, the bot points at a place where one is about to come out, and
+waits, but only for a few seconds: the enemy may be waiting too. Two bots
+share the work by watching each other's tanks, so nothing extra is sent.
+In 42 test games they headed for the same corner about 14% of the time,
+down from 61% without this, and won the whole tour in 28. Alone the bot
+usually loses (9 of 60 tours); without the waiting it won 25 of 42.
+
+`town_net_tests report` includes two bots. With 100 ms one way for one
+player, a teammate played by the bot moves unevenly in 18% of ticks,
+between a calm script (5%) and the most erratic one (23%). Enemies stay
+below 2%.
+
 Not yet: windows placed side by side, and the same party across the
 handheld and a PC.
 

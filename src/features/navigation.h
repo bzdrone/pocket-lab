@@ -119,6 +119,8 @@ public:
 
     void set_path(const NavPath& path, Vec2 current_position);
     void set_direct_target(Vec2 target);
+    // Goes on from the end of the path to `target`.
+    void extend_path(Vec2 target);
     void clear();
     void mark_blocked() {
         if (status_ == MoveStatus::Moving) status_ = MoveStatus::Blocked;

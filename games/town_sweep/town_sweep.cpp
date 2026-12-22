@@ -15,6 +15,7 @@
 #include "engine/sprite_2d.h"
 #include "engine/trace.h"
 #include "engine/value.h"
+#include "features/auto_keys.h"
 #include "features/navigation.h"
 #include "features/vehicle_combat.h"
 #include "game/common.h"
@@ -56,12 +57,16 @@ private:
     RoadGraph graph_;
 };
 
+bool is_repair(const Node2D& item);
+
 // A bot that drives Town Sweep's street network with tactical intent
 // (flanking, intercepting, or holding street standoff angles around the
 // opponent), rather than bumping randomly into city blocks.
 //
 // Properties: seed, chase_range (< 0 pursues anywhere in town), role
-// ("flank", "intercept", or "standoff"), fire_range.
+// ("flank", "intercept", "standoff" or "hunt"), and the kit's fire_range and
+// fixed_gun. "hunt" plays as the player's side does: it also collects items
+// and takes cover.
 class BotController : public BotVehicleController {
 public:
     explicit BotController(bool simulation_bot = true)
@@ -95,6 +100,8 @@ protected:
                 role_ = Role::Intercept;
             } else if (r == "standoff") {
                 role_ = Role::Standoff;
+            } else if (r == "hunt") {
+                role_ = Role::Hunt;
             } else {
                 return false;
             }
@@ -105,7 +112,7 @@ protected:
     }
 
 private:
-    enum class Role { Flank, Intercept, Standoff };
+    enum class Role { Flank, Intercept, Standoff, Hunt };
 
     // A small deterministic generator (xorshift32).
     uint32_t next_random() {
@@ -180,9 +187,117 @@ private:
         return best != kInvalidNavNode ? best : opp_node;
     }
 
+    const ControlledVehicle* find_nearest_vehicle(const ControlledVehicle& vehicle, bool teammate,
+                                                  const ControlledVehicle* partner) const {
+        const ControlledVehicle* best = nullptr;
+        real_t best_cost = 0;
+        for (Node* node : get_tree()->get_nodes_in_group("vehicles")) {
+            const ControlledVehicle* other = as_controlled_vehicle(node);
+            if (other == &vehicle || (other->get_team() == vehicle.get_team()) != teammate || !other->visible ||
+                other->get_health() <= 0) {
+                continue;
+            }
+            const real_t cost = get_shared_distance(vehicle, partner, other->position);
+            if (best && cost >= best_cost) continue;
+            best = other;
+            best_cost = cost;
+        }
+        return best;
+    }
+
+    // How far away something is, and further if the partner is nearer to it.
+    static real_t get_shared_distance(const ControlledVehicle& vehicle, const ControlledVehicle* partner, Vec2 at) {
+        const real_t distance = (at - vehicle.position).length();
+        return partner && (at - partner->position).length() < distance ? distance + kLeaveToPartner : distance;
+    }
+
+    // Take cover after a hit, collect what is near (or a repair from
+    // anywhere), or go to a corner with a shot at an opponent. It shares the
+    // work with a partner, bot or human, by what it sees of them: where they
+    // are and where they are going.
+    MoveOrder choose_hunt_order(const NavGraph& graph, const ControlledVehicle& vehicle) {
+        const ControlledVehicle* partner = find_nearest_vehicle(vehicle, true, nullptr);
+        const ControlledVehicle* opponent = find_nearest_vehicle(vehicle, false, partner);
+        // How much a corner would double up on the partner: the same place,
+        // or the same side of the opponent.
+        auto get_overlap = [&](Vec2 at) {
+            if (!partner) return 0.0f;
+            const Vec2 going = partner->position + partner->velocity;  // in a second
+            const real_t distance = std::min((at - partner->position).length(), (at - going).length());
+            real_t overlap = std::max(0.0f, kKeepApart - distance);
+            if (opponent) {
+                const Vec2 mine = (at - opponent->position).normalized();
+                const Vec2 theirs = (going - opponent->position).normalized();
+                overlap += kOtherSide * mine.dot(theirs);
+            }
+            return overlap;
+        };
+        const bool hit = vehicle.get_health() < last_health_;
+        const bool hurt = vehicle.get_health() * 2 <= vehicle.get_max_health();
+        last_health_ = vehicle.get_health();
+        auto nearest = [&](auto accepts, real_t variety) {
+            NavNodeId best = kInvalidNavNode;
+            real_t best_cost = 0;
+            for (NavNodeId corner = 0; corner < graph.get_node_count(); ++corner) {
+                const Vec2 at = graph.get_node_position(corner);
+                const real_t cost = (at - vehicle.position).length() + get_overlap(at) +
+                                    variety * static_cast<real_t>(next_random() % 100) / 100;
+                if ((best != kInvalidNavNode && cost >= best_cost) || !accepts(at)) continue;
+                best = corner;
+                best_cost = cost;
+            }
+            return best;
+        };
+        if (hit && next_random() % 2 == 0) {
+            const NavNodeId cover = nearest([&](Vec2 at) { return count_lines_to(vehicle, at) == 0; }, 0);
+            if (cover != kInvalidNavNode) return {graph.get_node_position(cover), true, 1.2, false, false};
+        }
+        const Node2D* item = nullptr;
+        real_t item_distance = 0;
+        for (Node* node : get_tree()->get_nodes_in_group("town_items")) {
+            const auto* other = static_cast<const Node2D*>(node);
+            const bool repair = is_repair(*other);
+            if (!other->visible || (repair && vehicle.get_health() >= vehicle.get_max_health())) continue;
+            // Items are collected on the way in. One it is on already did
+            // nothing for it.
+            if ((other->position - vehicle.position).length() < kOnItem) continue;
+            const real_t distance = get_shared_distance(vehicle, partner, other->position);
+            const real_t range = !opponent || (repair && hurt) ? 1000.0f : 200.0f;
+            if (distance >= range || (item && distance >= item_distance)) continue;
+            item = other;
+            item_distance = distance;
+        }
+        if (item) return {item->position, true, 2.0, true, !hurt};
+        if (!opponent) return {graph.get_node_position(pick_patrol_node(graph, kInvalidNavNode)), true, 1.5};
+        // Rather wait out of sight, one street from where it is, but not for
+        // long: it may be waiting too.
+        const uint64_t now = get_tree()->get_physics_tick();
+        const uint64_t second = static_cast<uint64_t>(get_tree()->get_physics_ticks_per_second());
+        if (now >= wait_until_ + kAttackSeconds * second) wait_until_ = now + (2 + next_random() % 3) * second;
+        const bool attack = now >= wait_until_;
+        NavNodeId corner = kInvalidNavNode;
+        if (!attack) {
+            corner = nearest([&](Vec2 at) {
+                const real_t distance = (at - opponent->position).length();
+                return distance > 80 && distance < 260 && count_lines_to(vehicle, at) == 0;
+            }, 120);
+        }
+        if (corner == kInvalidNavNode) {
+            corner = nearest([&](Vec2 at) {
+                Vec2 aim;
+                return (at - opponent->position).length() > 100 && find_shot(vehicle, at, *opponent, &aim);
+            }, 120);
+        }
+        if (corner == kInvalidNavNode) corner = graph.find_nearest_node(opponent->position);
+        return {graph.get_node_position(corner), true, 1.0, false, true, !attack};
+    }
+
     MoveOrder choose_move_order(const ControlledVehicle& vehicle, MoveStatus last_status) override {
         const NavGraph* graph = find_nav_graph(get_tree());
         const Node2D* opp = vehicle.nearest_opponent();
+        if (role_ == Role::Hunt && graph && graph->get_node_count() > 0) {
+            return choose_hunt_order(*graph, vehicle);
+        }
         const bool can_pursue =
             opp && (chase_range_ < 0.0f || (opp->position - vehicle.position).length() <= chase_range_);
 
@@ -199,12 +314,21 @@ private:
         return {graph->get_node_position(goal), true, can_pursue ? 1.0 : 1.5};
     }
 
+    // Sharing the work with a partner, in pixels of detour.
+    static constexpr real_t kLeaveToPartner = 150;
+    static constexpr real_t kKeepApart = 200;
+    static constexpr real_t kOtherSide = 100;
+    static constexpr uint64_t kAttackSeconds = 5;
+    static constexpr real_t kOnItem = 30;  // the item and the tank overlap
+
     bool simulation_bot_;  // external input decisions are not agreed simulation samples
     void _save_state(StateBuffer& out) const override {
         if (!simulation_bot_) return;  // the wingman's thinking is not simulation state
         BotVehicleController::_save_state(out);
         out.put(rng_);
         out.put(last_goal_node_);
+        out.put(last_health_);
+        out.put(wait_until_);
     }
 
     void _load_state(StateBuffer& in) override {
@@ -212,6 +336,8 @@ private:
         BotVehicleController::_load_state(in);
         in.get(rng_);
         in.get(last_goal_node_);
+        in.get(last_health_);
+        in.get(wait_until_);
     }
 
     uint32_t rng_ = 1;
@@ -220,6 +346,8 @@ private:
     Role role_ = Role::Flank;
     NavNodeId last_goal_node_ = kInvalidNavNode;
     real_t chase_range_ = -1.0f;
+    int last_health_ = 0;  // when it last chose, hunting
+    uint64_t wait_until_ = 0;  // then it attacks for a while
 };
 
 // --- Waves (Town Sweep) ------------------------------------------------
@@ -555,6 +683,70 @@ private:
     Color surface_{71, 75, 83, 255};
 };
 
+// Plays the local tank when the tree's autoplay is on: it asks the bot that
+// drives the enemies what to do, and presses the player's own keys for it.
+class TownAutopilot : public Node {
+public:
+    TownAutopilot() : Node("TownAutopilot") {}
+
+protected:
+    void _ready() override {
+        bot_ = add_child<BotController>(false);
+        Value role;
+        role.type = Value::Type::String;
+        role.string = "hunt";
+        bot_->set("role", role);
+        Value fixed_gun;
+        fixed_gun.type = Value::Type::Bool;
+        fixed_gun.boolean = true;
+        bot_->set("fixed_gun", fixed_gun);
+        // Another game each time, and the same one from a recording.
+        bot_->set("seed", Value::of(static_cast<double>(1 + get_tree()->get_physics_tick() % 1000000)));
+    }
+
+    void _process(double delta) override {
+        SceneTree& tree = *get_tree();
+        const TownNetSession* net = find_town_net_session(&tree);
+        const TownClient* client = net ? net->client() : nullptr;
+        const Match* match = find_match(&tree);
+        const ControlledVehicle* tank = nullptr;
+        if ((!client || client->is_welcomed()) && match && match->is_playing()) {
+            tank = find_tank(tree, client ? client->get_local_slot() : 0);
+        }
+        if (tank && tank != tank_) bot_->possessed(*tank);
+        tank_ = tank;
+
+        const Drive want = tank ? bot_->drive(*tank, delta) : Drive{};
+        Input& input = tree.input();
+        keys_.hold(input, "move_left", want.turn < -kTurnKey);
+        keys_.hold(input, "move_right", want.turn > kTurnKey);
+        keys_.hold(input, "move_up", want.drive > 0);
+        keys_.hold(input, "move_down", want.drive < 0);
+        keys_.hold(input, "fire", tank && bot_->wants_fire(*tank));
+
+        // The results stay up for a while. The host starts the next tour.
+        const bool over = match && !match->is_playing() && match->auto_reload && (!client || net->is_hosting());
+        over_time_ = over ? over_time_ + delta : 0;
+        if (over_time_ > kResultsSeconds) keys_.tap(input, "restart");
+    }
+
+private:
+    static constexpr real_t kTurnKey = 0.25f;  // of full steering; below this the keys stay up
+    static constexpr double kResultsSeconds = 4;
+
+    static const ControlledVehicle* find_tank(SceneTree& tree, int slot) {
+        const auto crews = tree.get_nodes_in_group("town_crew");
+        if (crews.empty()) return nullptr;
+        const auto* tank = as_controlled_vehicle(crews.front()->get_node(slot == 0 ? "You/Tank" : "Wingman/Tank"));
+        return tank && tank->visible ? tank : nullptr;
+    }
+
+    BotController* bot_ = nullptr;
+    const ControlledVehicle* tank_ = nullptr;
+    AutoKeys keys_;
+    double over_time_ = 0;
+};
+
 class TownStop : public Node {
 public:
     TownStop() : Node("TownStop") { add_to_group("town_stop"); }
@@ -624,6 +816,7 @@ protected:
 
     void _ready() override {
         add_child<TourResultsOverlay>(this);
+        if (get_tree()->autoplay) add_child<TownAutopilot>();
         for (int i = 0; i < get_child_count(); ++i) {
             Node* child = get_child(i);
             if (child->is_in_group("town_stop")) stops_.push_back(static_cast<TownStop*>(child));
@@ -827,10 +1020,13 @@ class Powerup : public Area2D {
 public:
     Powerup() : Area2D("Powerup") {
         add_to_group("town_items");
+        add_to_group("powerups");
         collision_layer = kLayerPickup;
         collision_mask = kLayerPlayer | opponent_layers(0);
         add_child<CollisionShape2D>(Shape2D::circle(14));
     }
+
+    const std::string& get_kind() const { return kind_; }
 
 protected:
     void _ready() override {
@@ -973,6 +1169,10 @@ private:
     double bob_time_ = 0;
     Sprite2D* icon_ = nullptr;
 };
+
+bool is_repair(const Node2D& item) {
+    return item.is_in_group("powerups") && static_cast<const Powerup&>(item).get_kind() == "repair";
+}
 
 // Shows the player tank's active weapon powerup timers on the HUD by
 // reading directly from the tank's simulation state.

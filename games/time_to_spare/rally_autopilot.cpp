@@ -10,7 +10,6 @@
 namespace pocket {
 namespace {
 
-constexpr int kTapDownFrames = 6;  // about 100 ms held, then as long released
 constexpr real_t kWaypointSpacing = 30;
 constexpr real_t kTurnKey = 0.25f;  // below this the keys stay up
 
@@ -121,22 +120,13 @@ void RallyAutopilot::finish(RallyStage& stage, double /*delta*/) {
 }
 
 bool RallyAutopilot::tap(const char* action) {
-    SceneTree* tree = get_tree();
-    ++tap_frames_;
-    if (tap_frames_ <= kTapDownFrames) {
-        tree->input().press(action);
-        return true;
-    }
-    tree->input().release(action);
-    if (tap_frames_ < 2 * kTapDownFrames) return true;
-    tap_frames_ = 0;
+    if (keys_.tap(get_tree()->input(), action)) return true;
     tapping_ = nullptr;
     return false;
 }
 
 void RallyAutopilot::hold(const char* action, bool down) {
-    Input& input = get_tree()->input();
-    if (input.is_action_pressed(action) != down) input.set_action_strength(action, down ? 1.0f : 0.0f);
+    keys_.hold(get_tree()->input(), action, down);
 }
 
 void RallyAutopilot::release_controls() {
@@ -144,7 +134,7 @@ void RallyAutopilot::release_controls() {
         hold(action, false);
     }
     tapping_ = nullptr;
-    tap_frames_ = 0;
+    keys_.forget_tap();
 }
 
 }  // namespace pocket

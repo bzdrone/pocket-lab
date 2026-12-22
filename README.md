@@ -447,7 +447,9 @@ itself: the rally driver presses the same actions a keyboard player uses,
 steering with the kit's `PathFollower` along the stage, fits the next
 surface's tyre in the Service Park when it can, readies up, and after the
 final standings returns to the room. In solo play it starts a new rally.
-Autoplay is recorded with the session too.
+Town Sweep (`--room-scene townsweep`) is played by the bot that drives its
+enemies, in a role of its own; the host starts the next tour. Autoplay is
+recorded with the session too.
 
 `--replay FILE --screenshot OUT --frames N` saves what the window showed
 at frame N, then stops. Debug builds stop in the debugger when one frame

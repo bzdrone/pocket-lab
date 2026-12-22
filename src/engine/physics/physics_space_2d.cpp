@@ -1,6 +1,7 @@
 #include "engine/physics/physics_space_2d.h"
 
 #include <algorithm>
+#include <cmath>
 
 #include "engine/physics/area_2d.h"
 #include "engine/physics/character_body_2d.h"
@@ -83,6 +84,41 @@ bool PhysicsSpace2D::find_overlap(const CollisionObject2D& body, Vec2 motion, Co
     }
     if (found) *contact = best;
     return found;
+}
+
+bool PhysicsSpace2D::is_path_clear(Vec2 from, Vec2 to, real_t radius, uint32_t mask) const {
+    const Vec2 motion = to - from;
+    for (const CollisionObject2D* object : objects_) {
+        if (object->kind() == CollisionObject2D::Kind::Area || (object->collision_layer & mask) == 0) continue;
+        for (const CollisionShape2D* node : object->get_shapes()) {
+            if (node->disabled) continue;
+            const Vec2 start = from - node->get_global_position();
+            if (node->shape.type == Shape2D::Type::Circle) {
+                const real_t length_squared = motion.dot(motion);
+                const real_t t = length_squared > 0 ? std::clamp(-start.dot(motion) / length_squared, 0.0f, 1.0f) : 0;
+                if ((start + motion * t).length() < node->shape.radius + radius) return false;
+                continue;
+            }
+            // The part of the way inside the rectangle, grown by the radius.
+            const Vec2 half{node->shape.size.x / 2 + radius, node->shape.size.y / 2 + radius};
+            real_t enter = 0;
+            real_t leave = 1;
+            auto clip = [&](real_t position, real_t step, real_t extent) {
+                if (step == 0) {
+                    if (std::fabs(position) >= extent) leave = -1;
+                    return;
+                }
+                const real_t a = (-extent - position) / step;
+                const real_t b = (extent - position) / step;
+                enter = std::max(enter, std::min(a, b));
+                leave = std::min(leave, std::max(a, b));
+            };
+            clip(start.x, motion.x, half.x);
+            clip(start.y, motion.y, half.y);
+            if (enter < leave) return false;
+        }
+    }
+    return true;
 }
 
 void PhysicsSpace2D::save_state(StateBuffer& out) const {

@@ -289,6 +289,10 @@ void PathFollower::set_direct_target(Vec2 target) {
     no_progress_time_ = 0;
 }
 
+void PathFollower::extend_path(Vec2 target) {
+    if (status_ == MoveStatus::Moving) path_.waypoints.push_back(target);
+}
+
 void PathFollower::clear() {
     path_ = {};
     waypoint_index_ = 0;
