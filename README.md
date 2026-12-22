@@ -457,6 +457,18 @@ Town Sweep (`--room-scene townsweep`) is played by the bot that drives its
 enemies, in a role of its own; the host starts the next tour. Autoplay is
 recorded with the session too.
 
+To playtest with bots, take over any window: click it and press a game
+control. It is yours at once, and stays yours until the window loses the
+keyboard; then its bot plays on. Clicking alone, Esc, P and F1 don't take
+over. The title says who is playing, and only the window you are in is heard.
+Take window 2, 3 or 4 to play as a client; window 1 is the host. Closing
+window 1 closes the others, each saving its recording.
+
+```sh
+scripts/pl party 4 --autoplay                            # rally
+scripts/pl party 2 --room-scene townsweep --autoplay     # Town Sweep
+```
+
 `--replay FILE --screenshot OUT --frames N` saves what the window showed
 at frame N, then stops. Debug builds stop in the debugger when one frame
 runs over two seconds and print a warning without one (on Windows, GDB

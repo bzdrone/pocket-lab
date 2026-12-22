@@ -90,6 +90,12 @@ rally unattended. The rally's `RallyAutopilot` enters controls as a
 keyboard player would and steers with `PathFollower`; `rally_tests`
 checks that it wins all eight stages solo through input actions alone.
 
+The player can take over any window from its bot, to playtest as a client or
+as the host. `Input` keeps the bot's key presses apart from the player's: a
+game control pressed on a real device makes only the player's count, until
+the window loses the keyboard. There is no time limit, because waiting is
+part of playing.
+
 Town Sweep's `TownAutopilot` decides nothing itself. It asks a
 `BotController`, the class that drives the enemies, and presses the keys
 for its answer; `AutoKeys` does the pressing for both games. The bot's

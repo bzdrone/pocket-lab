@@ -851,6 +851,41 @@ protected:
     }
 };
 
+// The player takes a bot's controls by using them, and gives them back.
+void test_input_takeover() {
+    Input in;
+    in.set_device_strength("fire", 1);
+    in.set_device_strength("fire", 0);
+    CHECK(!in.has_autopilot() && !in.is_player_in_control());
+
+    in.set_autopilot_strength("accelerate", 1);
+    in.end_physics_tick();
+    CHECK(in.is_action_pressed("accelerate") && !in.is_player_in_control());
+    // Leaving and the debug view work without taking over.
+    in.set_device_strength("back", 1);
+    in.set_device_strength("debug_collisions", 1);
+    CHECK(in.is_action_just_pressed("back") && in.is_action_pressed("accelerate") && !in.is_player_in_control());
+
+    // The bot's keys go up at once, and it can press what it likes.
+    in.set_device_strength("move_left", 1);
+    CHECK(in.is_player_in_control() && in.is_action_just_pressed("move_left"));
+    CHECK(!in.is_action_pressed("accelerate") && in.is_action_just_released("accelerate"));
+    in.set_autopilot_strength("move_left", 0);
+    in.set_autopilot_strength("move_right", 1);
+    CHECK(in.get_axis("move_left", "move_right") == -1);
+    in.set_device_strength("move_left", 0);
+    CHECK(in.is_player_in_control() && in.get_axis("move_left", "move_right") == 0);
+
+    // Given back with a stick still held: only the bot's keys count.
+    in.set_device_strength("move_left", 1);
+    in.end_physics_tick();
+    in.give_back_controls();
+    CHECK(!in.is_player_in_control() && in.get_axis("move_left", "move_right") == 1);
+    CHECK(in.is_action_pressed("accelerate"));
+    in.set_device_strength("move_left", 0);
+    CHECK(!in.is_player_in_control());
+}
+
 void test_input_device_and_gamepad() {
     Input in;
     CHECK(in.active_device() == InputDevice::KeyboardMouse);
@@ -1165,6 +1200,7 @@ int main() {
     test_signals();
     test_fixed_tick();
     test_input();
+    test_input_takeover();
     test_input_device_and_gamepad();
     test_input_prompts();
     test_audio_queue_and_mixer();

@@ -56,7 +56,7 @@ _pl_complete() {
   COMPREPLY=()
 
   if (( COMP_CWORD == 1 )); then
-    COMPREPLY=( $(compgen -W "build test run afterparty package copy create show check help" -- "$cur") )
+    COMPREPLY=( $(compgen -W "build test run afterparty party package copy create show check help" -- "$cur") )
     return
   fi
 
@@ -154,6 +154,19 @@ _pl_complete() {
         else
           COMPREPLY=( $(compgen -W "--save-dir --ports" -- "$cur") )
         fi
+      fi
+      ;;
+    party)
+      case "$prev" in
+        --room-scene)
+          COMPREPLY=( $(compgen -W "time_to_spare townsweep" -- "$cur") )
+          return
+          ;;
+      esac
+      if (( COMP_CWORD == 2 )) && [[ "$cur" != -* ]]; then
+        COMPREPLY=( $(compgen -W "2 3 4 replay" -- "$cur") )
+      else
+        COMPREPLY=( $(compgen -W "--autoplay --room-scene --preset --service-url --gdb" -- "$cur") )
       fi
       ;;
     run|afterparty)

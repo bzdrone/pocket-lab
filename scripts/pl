@@ -73,6 +73,10 @@ Verbs:
                          Window 1 hosts a room, the rest join it, and the room
                          opens the game (default: time_to_spare) once all are in.
                          The windows are tiled so all of them can be seen.
+                         With --autoplay a bot plays each window. Click one and
+                         press a game control to take over; click elsewhere to
+                         give it back. Windows 2 to 4 are clients. Closing
+                         window 1, the host, then closes the others.
   party   replay K [FILE] [--gdb] [--preset P] [args...]
                          Play back window K's newest session recording (or FILE)
                          alone, under GDB with --gdb.
@@ -271,6 +275,16 @@ cmd_party_replay() {
   fi
 }
 
+# Asks a program this script started to quit, as its close button would, so
+# it still saves its recording.
+close_window() {
+  if [ -r "/proc/$1/winpid" ]; then
+    MSYS_NO_PATHCONV=1 taskkill /PID "$(cat "/proc/$1/winpid")" >/dev/null 2>&1 || true
+  else
+    kill -TERM "$1" 2>/dev/null || true
+  fi
+}
+
 cmd_party() {
   if [ "${1-}" = "replay" ]; then
     shift
@@ -318,6 +332,11 @@ cmd_party() {
   done
   echo "room $room: window 1 hosts; output in build/party/p<K>/output.log" >&2
   local status=0 pid
+  if has_opt "--autoplay" ${extra[@]+"${extra[@]}"}; then
+    echo "click a window and press a game control to take over from its bot; close window 1 to end" >&2
+    wait "${pids[0]}" || status=1
+    for pid in "${pids[@]:1}"; do close_window "$pid"; done
+  fi
   for pid in "${pids[@]}"; do
     wait "$pid" || status=1
   done

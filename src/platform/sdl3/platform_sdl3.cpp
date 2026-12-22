@@ -186,13 +186,14 @@ bool Sdl3Platform::init(const char* title, std::string res_root, int window_scal
         return false;
     }
     initialized_ = true;
-    std::string full_title = title;
+    title_ = title;
     SDL_WindowFlags flags = SDL_WINDOW_RESIZABLE;
     if (tile.count) {
-        full_title += " - window " + std::to_string(tile.number) + " of " + std::to_string(tile.count);
+        is_tiled_ = true;
+        title_ += " - window " + std::to_string(tile.number) + " of " + std::to_string(tile.count);
         flags |= SDL_WINDOW_HIDDEN;  // shown once it is in place
     }
-    if (!SDL_CreateWindowAndRenderer(full_title.c_str(), kScreenWidth * window_scale,
+    if (!SDL_CreateWindowAndRenderer(title_.c_str(), kScreenWidth * window_scale,
                                      kScreenHeight * window_scale, flags,
                                      &window_, &renderer_)) {
         std::fprintf(stderr, "SDL_CreateWindowAndRenderer failed: %s\n", SDL_GetError());
@@ -397,6 +398,7 @@ void Sdl3Platform::handle_event(Input& input, SDL_Event& event) {
         case SDL_EVENT_WINDOW_FOCUS_LOST:
             std::fill(key_down_.begin(), key_down_.end(), 0);
             sync_actions(input);
+            input.give_back_controls();
             break;
 
         case SDL_EVENT_GAMEPAD_ADDED:
@@ -602,6 +604,24 @@ bool Sdl3Platform::finish_capture() {
     return ok;
 }
 
+// The title says who is playing. Of several tiled windows, only the one with
+// the keyboard is heard.
+void Sdl3Platform::update_window(const Input& input) {
+    if (!window_) return;
+    if (input.has_autopilot()) {
+        const char* who = input.is_player_in_control() ? " - YOU" : " - BOT (press a control to take over)";
+        if (who != title_suffix_) {
+            title_suffix_ = who;
+            SDL_SetWindowTitle(window_, (title_ + title_suffix_).c_str());
+        }
+    }
+    const bool heard = !is_tiled_ || (SDL_GetWindowFlags(window_) & SDL_WINDOW_INPUT_FOCUS) != 0;
+    if (audio_stream_ && heard != heard_) {
+        heard_ = heard;
+        SDL_SetAudioStreamGain(audio_stream_, heard ? 1.0f : 0.0f);
+    }
+}
+
 bool Sdl3Platform::begin_frame(Input& input, double& elapsed) {
     if (start_controls_ && replay_.has_controls()) {
         start_controls_ = false;
@@ -631,6 +651,7 @@ bool Sdl3Platform::begin_frame(Input& input, double& elapsed) {
     }
     // SDL also sends device-added events for pads already present at launch.
     startup_events_processed_ = true;
+    update_window(input);
     if (quit_requested_ || (replay_.get_error() && !replay_.automatic())) return false;
 
     const uint64_t now = replay_.SDL_GetTicksNS();
@@ -683,7 +704,7 @@ void Sdl3Platform::sync_actions(Input& input) {
             }
         }
         if (strength != prev_action_strength_[i]) {
-            input.set_action_strength(name, strength);
+            input.set_device_strength(name, strength);
             prev_action_strength_[i] = strength;
         }
     }

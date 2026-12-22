@@ -4,6 +4,7 @@
 #include <fstream>
 #include <iterator>
 
+#include "platform/sdl3/platform_sdl3.h"
 #include "platform/sdl3/replay_sdl3.h"
 #include "game/replay_history.h"
 
@@ -141,6 +142,41 @@ void test_session(const std::string& path) {
     CHECK(reader.finish());
 }
 
+// A key takes a bot's controls over; losing the keyboard gives them back.
+void test_takeover() {
+    using namespace pocket;
+    SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
+    SDL_SetHint(SDL_HINT_AUDIO_DRIVER, "dummy");
+    SDL_SetHint(SDL_HINT_RENDER_DRIVER, "software");
+    Sdl3Platform platform;
+    CHECK(platform.init("takeover", "."));
+    Input in;
+    double elapsed = 0;
+    const auto send = [&](Uint32 type, SDL_Scancode key = SDL_SCANCODE_UNKNOWN) {
+        SDL_Event event{};
+        event.type = type;
+        if (key != SDL_SCANCODE_UNKNOWN) {
+            event.key.scancode = key;
+            event.key.down = type == SDL_EVENT_KEY_DOWN;
+        }
+        CHECK(SDL_PushEvent(&event));
+        CHECK(platform.begin_frame(in, elapsed));
+    };
+    in.set_autopilot_strength("accelerate", 1);
+    send(SDL_EVENT_WINDOW_FOCUS_GAINED);
+    send(SDL_EVENT_KEY_DOWN, SDL_SCANCODE_F1);
+    CHECK(!in.is_player_in_control() && in.is_action_pressed("accelerate"));
+    send(SDL_EVENT_KEY_DOWN, SDL_SCANCODE_A);
+    CHECK(in.is_player_in_control() && in.is_action_pressed("move_left") && !in.is_action_pressed("accelerate"));
+    send(SDL_EVENT_WINDOW_FOCUS_LOST);
+    CHECK(!in.is_player_in_control() && !in.is_action_pressed("move_left") && in.is_action_pressed("accelerate"));
+    // Coming back isn't enough; a key is.
+    send(SDL_EVENT_WINDOW_FOCUS_GAINED);
+    CHECK(!in.is_player_in_control());
+    send(SDL_EVENT_KEY_DOWN, SDL_SCANCODE_A);
+    CHECK(in.is_player_in_control());
+}
+
 void test_history(const std::string& base) {
     namespace fs = std::filesystem;
     const fs::path folder = base + ".history-" + std::to_string(fs::file_time_type::clock::now().time_since_epoch().count());
@@ -231,6 +267,7 @@ int main(int argc, char** argv) {
     test_pad(argv[1]);
     test_session(argv[1]);
     test_history(argv[1]);
+    test_takeover();
     CHECK(std::remove(argv[1]) == 0);
     return 0;
 }

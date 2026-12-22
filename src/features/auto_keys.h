@@ -5,11 +5,12 @@
 namespace pocket {
 
 // Presses a player's actions for an autopilot, the way a keyboard does:
-// each is down or up, and changes only when it has to. Called once a frame.
+// each is down or up. Called once a frame, also while the player has taken
+// over; Input decides whose keys count.
 class AutoKeys {
 public:
     void hold(Input& input, const char* action, bool down) {
-        if (input.is_action_pressed(action) != down) input.set_action_strength(action, down ? 1.0f : 0.0f);
+        input.set_autopilot_strength(action, down ? 1.0f : 0.0f);
     }
 
     // Holds `action` for a few frames, then lets go for a few. Returns false

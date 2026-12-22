@@ -420,6 +420,7 @@ void Sdl2Platform::handle_event(Input& input, const SDL_Event& event) {
             if (event.window.event == SDL_WINDOWEVENT_FOCUS_LOST) {
                 std::fill(key_down_.begin(), key_down_.end(), 0);
                 sync_actions(input);
+                input.give_back_controls();
             }
             break;
 
@@ -584,7 +585,7 @@ void Sdl2Platform::sync_actions(Input& input) {
             }
         }
         if (strength != prev_action_strength_[i]) {
-            input.set_action_strength(name, strength);
+            input.set_device_strength(name, strength);
             prev_action_strength_[i] = strength;
         }
     }

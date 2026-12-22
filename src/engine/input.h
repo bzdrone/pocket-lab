@@ -86,6 +86,17 @@ public:
     void release(std::string_view action) { set_action_strength(action, 0); }
     void release_all();
 
+    // With --autoplay a bot plays until the player presses a game control on
+    // a real device, and again once the player gives the controls back (the
+    // window lost the keyboard). The two are kept apart, so neither holds or
+    // releases the other's keys. Leaving, pausing and the debug view don't
+    // take over: they are for watching, too.
+    void set_device_strength(std::string_view action, real_t strength);  // from the platform
+    void set_autopilot_strength(std::string_view action, real_t strength);
+    void give_back_controls();
+    bool has_autopilot() const { return has_autopilot_; }
+    bool is_player_in_control() const { return player_in_control_; }
+
     real_t get_action_strength(std::string_view action) const;
     bool is_action_pressed(std::string_view action) const;
     bool is_action_just_pressed(std::string_view action) const;
@@ -118,9 +129,14 @@ private:
         std::string name;
         real_t strength = 0;
         real_t previous = 0;
+        real_t autopilot = 0;
     };
     const Action* find(std::string_view name) const;
+    Action& find_or_add(std::string_view name);
+    real_t get_strength(const Action& action) const;
     std::vector<Action> actions_;
+    bool has_autopilot_ = false;
+    bool player_in_control_ = false;
 };
 
 }  // namespace pocket

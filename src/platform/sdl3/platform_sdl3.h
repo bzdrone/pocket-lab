@@ -55,6 +55,7 @@ public:
 private:
     void handle_event(Input& input, SDL_Event& event);
     void tile_window(WindowTile tile, int window_scale);
+    void update_window(const Input& input);
     void sync_actions(Input& input);
     int load_clip(std::string_view path);
     void play_sound(std::string_view path, real_t gain);
@@ -66,6 +67,10 @@ private:
     double remainder_ = 0;
     std::string res_root_;
     SDL_Window* window_ = nullptr;
+    std::string title_;
+    std::string title_suffix_;
+    bool is_tiled_ = false;
+    bool heard_ = true;
     SDL_Renderer* renderer_ = nullptr;
     std::unique_ptr<Sdl3Canvas> canvas_;
     SoundMixer mixer_;

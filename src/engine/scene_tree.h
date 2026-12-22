@@ -168,7 +168,8 @@ public:
     // Optional --service-url CLI override for testing against a local backend.
     std::string service_url_override;
     // Unattended play (--autoplay): games that support it play the local
-    // player themselves, through the same input actions a player uses.
+    // player themselves, through the same input actions a player uses. The
+    // player can take over (Input::is_player_in_control).
     bool autoplay = false;
 
     // "res://x" -> res_root + "/x"; other paths are returned as they are.
