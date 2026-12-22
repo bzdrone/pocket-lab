@@ -1334,7 +1334,8 @@ struct CoopRun {
     Node* crew = nullptr;
 
     CoopRun(const char* resources, AgreedStep mode, bool predict, std::vector<TownInputs>& tape, bool record,
-            bool wrong_guesses = false, const ReplicationOptions* options = nullptr) {
+            bool wrong_guesses = false, const ReplicationOptions* options = nullptr, int sim_hz = 60)
+        : tree(sim_hz) {
         tree.registry = &registry;
         tree.res_root = resources;
         tree.sim_trace = &trace;
@@ -1590,6 +1591,16 @@ void test_visual_smoother() {
     CHECK(slow.get_offset().position.x < 20 && slow.get_offset().position.x > 10);
     for (int i = 0; i < 120; ++i) fast.decay(1.0 / 60);
     CHECK(fast.get_offset().position == Vec2{} && fast.get_offset().heading == 0);
+
+    // Received every tick, nothing is predicted: driving isn't an error,
+    // even though no timeline has a step to show the speed.
+    s = {};
+    s.decay_rate = 10;
+    for (uint64_t tick = 1; tick < 10; ++tick) {
+        s.reach(tick, at(static_cast<real_t>(tick) * 7));
+        s.finish(tick, at(static_cast<real_t>(tick) * 7));
+        CHECK(s.get_offset().position == Vec2{});
+    }
 
     // Too far to glide, or moved on purpose: shown there at once.
     s = {};
@@ -2055,6 +2066,195 @@ void print_interp_delays(const char* resources) {
             std::snprintf(name, sizeof name, "%uB, %u ticks behind", budget, ticks);
             run_remotes(resources, {name, AgreedStep::Fixed, PredictionPolicy::Local, budget, 4, 20, ticks}, true)
                 .print(name);
+        }
+    }
+}
+
+void test_tick_poses() {
+    const auto at = [](real_t x, real_t heading = 0) { return VisualPose{{x, 0}, heading, heading}; };
+    TickPoses poses;
+    poses.reach(4, at(10, 3.1f), false);
+    CHECK(near(poses.sample(3.5).position.x, 10));  // nothing known before it
+    poses.reach(5, at(14, -3.1f), false);
+    poses.finish();
+    CHECK(near(poses.sample(4).position.x, 10) && near(poses.sample(4.25).position.x, 11));
+    CHECK(near(std::fabs(poses.sample(4.5).heading), 3.14159265, 1e-3));
+    CHECK(near(poses.sample(3).position.x, 10) && near(poses.sample(9).position.x, 14));
+
+    // The corrected timeline is blended within itself, not with the old one.
+    poses.reach(3, at(26), false);
+    poses.reach(4, at(30), false);
+    poses.reach(5, at(34), false);
+    poses.reach(6, at(38), false);
+    poses.finish();
+    CHECK(near(poses.sample(5).position.x, 34) && near(poses.sample(5.5).position.x, 36));
+    // One that starts at the present has no earlier pose: work back at the
+    // last speed.
+    poses.reach(7, at(52), false);
+    poses.finish();
+    CHECK(near(poses.sample(6).position.x, 48) && near(poses.sample(7).position.x, 52));
+    // A two-tick step is spread over both ticks.
+    poses.reach(7, at(52), false);
+    poses.reach(9, at(60), false);
+    poses.finish();
+    CHECK(near(poses.sample(7.5).position.x, 54));
+    // Received at every tick: the path between them is real.
+    TickPoses received;
+    for (uint64_t tick = 1; tick < 5; ++tick) {
+        received.reach(tick, at(static_cast<real_t>(tick) * 6), false);
+        received.finish();
+    }
+    CHECK(near(received.sample(3).position.x, 18) && near(received.sample(3.5).position.x, 21));
+    // A respawn isn't travel.
+    poses.reach(9, at(60), false);
+    poses.reach(10, at(300), true);
+    poses.finish();
+    CHECK(near(poses.sample(9).position.x, 300));
+}
+
+template <int Hz>
+void script_at(uint64_t tick, Input& input) {
+    long_run_script(tick * 60 / Hz, input);
+}
+
+struct RenderMode {
+    const char* name;
+    int sim_hz;
+    double frame_hz;
+    AgreedStep step;
+    bool replicate = false;
+    PredictionPolicy policy = PredictionPolicy::Full;
+    unsigned budget = 512;
+    unsigned delay = 4;
+    bool smooth = true;
+};
+
+// How evenly vehicles moved from one drawn frame to the next.
+struct RenderRun {
+    std::string trace;
+    std::vector<Vec2> view;
+    struct Track {
+        Vec2 position{}, step{}, simulated{};
+        int frames = 0;
+    };
+    struct Total {
+        real_t worst_step = 0;
+        double change_squared = 0;
+        int changes = 0;
+        double roughness() const { return changes > 0 ? std::sqrt(change_squared / changes) : 0; }
+    } p1, others;
+    real_t worst_backward = 0;  // P1, which only ever drives forward
+    // Frames where P1 stood still on screen although it was driving.
+    int stalled = 0, driving = 0;
+    double predicted_age = 0, snapshot_age = 0;  // milliseconds, mean
+    bool went_back = false;
+
+    void print(const char* name) const {
+        std::printf("%s: P1 worst step %.2f px, roughness %.2f, stood still %d of %d driving frames | "
+                    "others worst %.2f, roughness %.2f | shown %.1f ms late",
+                    name, static_cast<double>(p1.worst_step), p1.roughness(), stalled, driving,
+                    static_cast<double>(others.worst_step), others.roughness(), predicted_age);
+        if (snapshot_age > 0) std::printf(", from snapshots %.1f ms", snapshot_age);
+        std::printf("\n");
+    }
+};
+
+RenderRun run_rendered(const char* resources, const RenderMode& mode, bool interpolate) {
+    ReplicationOptions options;
+    options.policy = mode.policy;
+    options.budget = mode.budget;
+    options.delay = mode.delay;
+    options.interpolate = mode.policy == PredictionPolicy::Local;
+    std::vector<TownInputs> tape;
+    CoopRun co(resources, mode.step, true, tape, true, false, mode.replicate ? &options : nullptr, mode.sim_hz);
+    RenderRun run;
+    if (!co.crew) return run;
+    co.session->script = mode.sim_hz == 20 ? script_at<20> : mode.sim_hz == 30 ? script_at<30> : long_run_script;
+    co.session->set_smoothing({mode.smooth, 20, 10});
+    co.session->set_render_interpolation(interpolate);
+    std::map<int, RenderRun::Track> tracks;
+    const int frames = static_cast<int>(25 * mode.frame_hz);
+    double last_render = 0;
+    int moving = 0;
+    for (int i = 0; i < frames; ++i) {
+        const int ticks = static_cast<int>(co.tree.get_physics_tick());
+        co.tree.advance(1.0 / mode.frame_hz);
+        const bool ticked = static_cast<int>(co.tree.get_physics_tick()) != ticks;
+        const double fraction = co.tree.get_physics_interpolation_fraction();
+        const double tick_ms = 1000.0 / mode.sim_hz;
+        const double render = co.session->get_render_tick();
+        run.went_back = run.went_back || render < last_render;
+        last_render = render;
+        const double now = static_cast<double>(co.tree.get_physics_tick()) + fraction;
+        run.predicted_age += (interpolate ? now - render : fraction) * tick_ms;
+        if (options.interpolate) run.snapshot_age += (now - co.session->replication()->get_view_tick()) * tick_ms;
+        for (Node* node : co.tree.get_nodes_in_group("vehicles")) {
+            const auto* body = as_controlled_vehicle(node);
+            const bool own = node->is_in_group("players") && !node->is_in_group("wingman");
+            run.view.push_back(body->position);
+            RenderRun::Track& track = tracks[body->get_owner_id()];
+            const Vec2 drawn = body->get_drawn_pose().position;
+            const Vec2 step = drawn - track.position;
+            if (step.length() > 100) track.frames = 0;  // a respawn, or a new vehicle
+            RenderRun::Total& total = own ? run.p1 : run.others;
+            if (track.frames > 0) total.worst_step = std::max(total.worst_step, step.length());
+            if (track.frames > 1) {
+                total.change_squared += static_cast<double>((step - track.step).dot(step - track.step));
+                ++total.changes;
+            }
+            if (own) {
+                // Driving: the last tick moved it, and so has this one.
+                if (ticked) moving = (body->position - track.simulated).length() > 0.5f ? moving + 1 : 0;
+                if (moving >= 2 && track.frames > 1) {
+                    ++run.driving;
+                    if (step.length() < 0.01f) ++run.stalled;
+                    const real_t heading = body->shown(body->heading);
+                    const real_t back = -step.dot({std::cos(heading), std::sin(heading)});
+                    run.worst_backward = std::max(run.worst_backward, back);
+                }
+                if (ticked) track.simulated = body->position;
+            }
+            track.position = drawn;
+            track.step = step;
+            ++track.frames;
+        }
+    }
+    run.predicted_age /= frames;
+    run.snapshot_age /= frames;
+    co.check_rollback();
+    run.trace = co.trace.bytes;
+    return run;
+}
+
+// Drawing between ticks changes what is drawn and nothing else.
+void test_render_interpolation(const char* resources) {
+    constexpr auto kFixed = AgreedStep::Fixed;
+    constexpr auto kLocal = PredictionPolicy::Local;
+    const RenderMode modes[] = {
+        {"predict no delay, sim 60, 60 fps", 60, 60, AgreedStep::Normal},
+        {"predict no delay, sim 60, 144 fps", 60, 144, AgreedStep::Normal},
+        {"predict fixed, sim 60, 144 fps", 60, 144, kFixed},
+        {"predict no delay, sim 20, 60 fps", 20, 60, AgreedStep::Normal},
+        {"predict fixed, sim 20, 60 fps", 20, 60, kFixed},
+        {"replicate no delay, sim 20, 60 fps", 20, 60, AgreedStep::Normal, true},
+        {"replicate full, sim 60, 144 fps", 60, 144, kFixed, true},
+        {"replicate reduced, sim 60, 144 fps", 60, 144, kFixed, true, PredictionPolicy::Reduced},
+        {"replicate p1, sim 60, 60 fps", 60, 60, kFixed, true, kLocal, 512, 6},
+        {"replicate p1, sim 20, 60 fps", 20, 60, kFixed, true, kLocal, 512, 2},
+    };
+    for (const RenderMode& mode : modes) {
+        const RenderRun plain = run_rendered(resources, mode, false);
+        const RenderRun smooth = run_rendered(resources, mode, true);
+        CHECK(!smooth.trace.empty() && smooth.trace == plain.trace);
+        CHECK(smooth.view == plain.view);
+        plain.print(mode.name);
+        smooth.print("    with --render-interp");
+        CHECK(!smooth.went_back);
+        CHECK(smooth.driving > 100);
+        CHECK(smooth.worst_backward < 0.05f);
+        if (mode.frame_hz > mode.sim_hz) {
+            CHECK(plain.stalled > smooth.driving / 4 && smooth.stalled <= smooth.driving / 100);
+            CHECK(smooth.p1.roughness() < plain.p1.roughness() / 2);
         }
     }
 }
@@ -3000,6 +3200,11 @@ int main(int argc, char** argv) {
     if (argc == 3 && std::string_view(argv[1]) == "--town-interpolation") {
         test_snapshot_buffer();
         test_interpolation(argv[2]);
+        return g_failures == 0 ? 0 : 1;
+    }
+    if (argc == 3 && std::string_view(argv[1]) == "--town-render") {
+        test_tick_poses();
+        test_render_interpolation(argv[2]);
         return g_failures == 0 ? 0 : 1;
     }
     if (argc == 3 && std::string_view(argv[1]) == "--town-coop") {

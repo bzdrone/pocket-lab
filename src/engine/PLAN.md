@@ -92,8 +92,8 @@ latest simulation transform. A node type can override
 `Node2D::get_draw_transform()` to be drawn elsewhere, as Town Sweep's
 smoothed vehicles do. See
 [Town Sweep's smoothing and interpolation slices](../../games/town_sweep/PLAN.md#visual-smoothing-snapshot-interpolation-and-render-interpolation)
-for wiring presentation-only `(prev, curr)` interpolation cleanly alongside
-rollback without touching `StateBuffer` or `sim_trace`.
+for how they combine this with rollback without touching `StateBuffer` or
+`sim_trace`. Moving it into the engine for every game is still open.
 
 ## Platform work
 

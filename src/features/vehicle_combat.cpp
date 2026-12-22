@@ -701,6 +701,7 @@ public:
             position = start_position_;
             heading = start_heading_;
             smoother.snap();
+            respawned = true;
             velocity = {};
             health = max_health;
             safe_time_ = kRespawnSafe;
@@ -886,6 +887,7 @@ private:
         heading = start_heading_;
         turret_heading = heading;
         smoother.snap();
+        respawned = true;
         health = max_health;
         clear_weapon_boosts();
         clear_temporary_weapon();

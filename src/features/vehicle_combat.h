@@ -7,6 +7,7 @@
 #include "engine/camera_2d.h"
 #include "engine/physics/character_body_2d.h"
 #include "features/navigation.h"
+#include "features/tick_poses.h"
 #include "features/visual_smoothing.h"
 
 namespace pocket {
@@ -82,8 +83,20 @@ public:
     VisualSmoother smoother;
     // Drawing only: shown instead of the simulated pose when set.
     std::optional<VisualPose> view_pose;
-    // The last update applied was a respawn, not movement.
+    TickPoses tick_poses;
+    // The last step or update applied was a respawn, not movement.
     bool respawned = false;
+    // A session tells the drawing where its timeline has the vehicle once
+    // `tick` ticks are complete, in order, and when that timeline ends.
+    void reach_tick(uint64_t tick) {
+        smoother.reach(tick, get_pose());
+        tick_poses.reach(tick, get_pose(), respawned);
+        respawned = false;
+    }
+    void finish_timeline(uint64_t tick) {
+        smoother.finish(tick, get_pose());
+        tick_poses.finish();
+    }
     VisualPose get_pose() const { return {position, heading, turret_heading}; }
     VisualPose get_drawn_pose() const {
         const VisualPose base = view_pose.value_or(get_pose());

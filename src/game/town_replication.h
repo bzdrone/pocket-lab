@@ -2,6 +2,7 @@
 
 #include <deque>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -62,8 +63,9 @@ public:
     bool start(SceneTree& client, bool wingman);
     void advance(SceneTree& client, TownSession& session);
     // Chooses where each vehicle is drawn. Called every frame, also between
-    // ticks. `present` ticks are complete.
-    void present(SceneTree& client, uint64_t present);
+    // ticks. `present` ticks are complete. With a `render_tick`, predicted
+    // vehicles are drawn between their last two ticks.
+    void present(SceneTree& client, uint64_t present, std::optional<double> render_tick);
     // The server tick at which vehicles that aren't predicted are drawn.
     double get_view_tick() const { return view_tick_; }
     const ReplicationStats& stats() const { return stats_; }
@@ -93,7 +95,8 @@ private:
         MovementIntent intent;
         SnapshotBuffer poses;
         VisualPose drawn_from{};  // last frame, before smoothing
-        bool drawn = false;
+        // How drawn_from was chosen: a change of view needs a glide.
+        enum class View { None, Simulated, HalfRate, Snapshots } view = View::None;
     };
     struct Record {
         size_t offset, length;

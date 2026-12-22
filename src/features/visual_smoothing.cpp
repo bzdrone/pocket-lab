@@ -12,7 +12,8 @@ constexpr real_t kHeadingEpsilon = 0.002f;
 
 real_t wrap(real_t angle) { return std::remainder(angle, 2 * kPi); }
 
-// `pose` moved on by `t` times `step`.
+}  // namespace
+
 VisualPose advance(const VisualPose& pose, const VisualPose& step, real_t t) {
     return {pose.position + step.position * t, pose.heading + step.heading * t,
             pose.turret_heading + step.turret_heading * t};
@@ -22,8 +23,6 @@ VisualPose difference(const VisualPose& to, const VisualPose& from) {
     return {to.position - from.position, wrap(to.heading - from.heading),
             wrap(to.turret_heading - from.turret_heading)};
 }
-
-}  // namespace
 
 VisualPose blend(const VisualPose& from, const VisualPose& to, real_t t) {
     return advance(from, difference(to, from), t);
@@ -36,11 +35,17 @@ void VisualSmoother::reach(uint64_t tick, const VisualPose& pose) {
             // A reduced-rate step jumped over the tick that was shown.
             const real_t t = static_cast<real_t>(shown_.tick - reached_.tick) / static_cast<real_t>(tick - reached_.tick);
             correct(shown_.pose, blend(reached_.pose, pose, t));
+        } else if (tick > shown_.tick && !shown_.predicted) {
+            // Both poses were received, so the difference is real motion.
+            const VisualPose step = difference(pose, shown_.pose);
+            motion_ = snapped_ ? VisualPose{} : advance({}, step, 1.0f / static_cast<real_t>(tick - shown_.tick));
+            correct(pose, pose);
         } else {
             correct(advance(shown_.pose, motion_, static_cast<real_t>(tick - shown_.tick)), pose);
         }
     }
     if (reached_.valid && tick > reached_.tick) {
+        stepped_ = true;
         const VisualPose step = difference(pose, reached_.pose);
         motion_ = snapped_ ? VisualPose{} : advance({}, step, 1.0f / static_cast<real_t>(tick - reached_.tick));
     }
@@ -51,7 +56,10 @@ void VisualSmoother::finish(uint64_t tick, const VisualPose& pose) {
     if (decay_rate <= 0) return;
     // A timeline that stops short of what was shown: the view stepped back.
     if (shown_.valid && !resolved_) correct(shown_.pose, pose);
-    shown_ = {tick, pose, true};
+    // Waiting at the same tick doesn't make a predicted pose a received one.
+    const bool waited = shown_.valid && shown_.tick == tick && shown_.predicted;
+    shown_ = {tick, pose, true, stepped_ || waited};
+    stepped_ = false;
     reached_.valid = false;
     resolved_ = false;
     snapped_ = false;

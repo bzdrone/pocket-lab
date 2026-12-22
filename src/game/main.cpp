@@ -216,6 +216,8 @@ int main(int argc, char** argv) {
     bool stepping_option = false;
     bool predict = false;
     SmoothingOptions smoothing;
+    bool render_interpolation = false;
+    int sim_hz = 60;
     bool replicate = false;
     bool tuned = false, delay_given = false;
     ReplicationOptions options;
@@ -276,6 +278,15 @@ int main(int argc, char** argv) {
                 return 2;
             }
             tuned = options.interpolate = true;
+        } else if (std::strcmp(argv[i], "--render-interp") == 0) {
+            render_interpolation = true;
+        } else if (std::strcmp(argv[i], "--sim-hz") == 0 && i + 1 < argc) {
+            const char* arg = argv[++i];
+            const auto parsed = std::from_chars(arg, arg + std::strlen(arg), sim_hz);
+            if (parsed.ec != std::errc{} || *parsed.ptr || sim_hz < 20 || sim_hz > 120) {
+                std::fprintf(stderr, "--sim-hz takes 20 to 120\n");
+                return 2;
+            }
         } else if (std::strcmp(argv[i], "--smooth") == 0) {
             smoothing.on = true;
         } else if (std::strcmp(argv[i], "--smooth-rate") == 0 && i + 1 < argc) {
@@ -371,7 +382,7 @@ int main(int argc, char** argv) {
             std::fprintf(stderr,
                          "usage: %s [--scene NAME|PATH] [--headless | --screenshot FILE] [--frames N]"
                          " [--wingman] [--agreed-step normal|fixed|jitter] [--predict | --replicate full|p1|distance|reduced]"
-                         " [--smooth] [--smooth-rate N] [--send-hz N] [--budget BYTES] [--delay TICKS] [--interp-remotes] [--interp-delay TICKS] [--rewind-all] [--repeat-inputs]"
+                         " [--smooth] [--smooth-rate N] [--render-interp] [--sim-hz N] [--send-hz N] [--budget BYTES] [--delay TICKS] [--interp-remotes] [--interp-delay TICKS] [--rewind-all] [--repeat-inputs]"
                          " [--save-dir DIR] [--service-url URL] [--server-port PORT] [--wan-port PORT] [--local-ip IP]"
                          " [--host-room NAME [--players N] | --join-room NAME] [--room-scene NAME] [--autoplay]"
                          " [--no-auto-record] [--record FILE | --replay FILE]"
@@ -386,8 +397,12 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "Replication options require --replicate without --predict\n");
         return 2;
     }
-    if (smoothing.on && !predict && !replicate) {
-        std::fprintf(stderr, "Smoothing requires --predict or --replicate\n");
+    if ((smoothing.on || render_interpolation || sim_hz != 60) && !predict && !replicate) {
+        std::fprintf(stderr, "Smoothing, --render-interp and --sim-hz require --predict or --replicate\n");
+        return 2;
+    }
+    if (replicate && options.send_hz > static_cast<unsigned>(sim_hz)) {
+        std::fprintf(stderr, "--send-hz can't be higher than --sim-hz\n");
         return 2;
     }
     if (replicate && !stepping_option) agreed = AgreedStep::Fixed;
@@ -442,17 +457,18 @@ int main(int argc, char** argv) {
     RecordedSaveData recorded_saves(&saves, &recording_slot);
     std::unique_ptr<HttpTransport> transport;
     std::unique_ptr<OnlineStack> online;
-    SceneTree tree;
+    SceneTree tree(sim_hz);
     tree.service_url_override = service_url_override;
     tree.autoplay = autoplay;
     if (!headless && !replay_experiment && !town_experiment) tree.saves = &recorded_saves;
     TownSession* experiment = nullptr;
-    if (replicate) experiment = tree.get_root()->add_child<TownSession>(wingman, agreed, options);
-    else if (town_experiment) {
-        auto* session = tree.get_root()->add_child<TownSession>(wingman, agreed, predict);
+    if (town_experiment) {
+        auto* session = replicate ? tree.get_root()->add_child<TownSession>(wingman, agreed, options)
+                                  : tree.get_root()->add_child<TownSession>(wingman, agreed, predict);
         session->set_smoothing(smoothing);
+        session->set_render_interpolation(render_interpolation);
+        if (replicate) experiment = session;
     }
-    if (experiment) experiment->set_smoothing(smoothing);
     tree.registry = &registry;
     tree.res_root = exe_dir(argv[0]);
     tree.get_root()->add_child<DebugToggles>();

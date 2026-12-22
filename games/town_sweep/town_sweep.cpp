@@ -1231,7 +1231,23 @@ void TownSession::_ready() {
 // and the tick that restarts replication.
 void TownSession::_process(double) {
     SceneTree& tree = *get_tree();
-    if (replication_ && client_scene_ == tree.get_current_scene()) replication_->present(tree, local_tick_);
+    if (replication_ && client_scene_ != tree.get_current_scene()) return;
+    std::optional<double> view;
+    if (render_interpolation_) {
+        // Tick n is on screen once n + 1 is known, so motion between them is
+        // real. It waits rather than going back while the world is paused.
+        const uint64_t complete = replication_ ? local_tick_ : tree.get_physics_tick();
+        render_tick_ = std::max(render_tick_, static_cast<double>(complete) - 1 + tree.get_physics_interpolation_fraction());
+        view = render_tick_;
+    }
+    if (replication_) {
+        replication_->present(tree, local_tick_, view);
+    } else if (view && predict_) {
+        for (Node* node : tree.get_nodes_in_group("vehicles")) {
+            ControlledVehicle* body = as_controlled_vehicle(node);
+            body->view_pose = body->tick_poses.sample(*view);
+        }
+    }
 }
 
 void TownSession::_exit_tree() { get_tree()->tick_driver = nullptr; }
@@ -1267,17 +1283,17 @@ void TownSession::restore(SceneTree& tree) {
     }
 }
 
-// Tells each vehicle's smoother where the rebuilt timeline has it now, and
-// whether that is what will be drawn.
-void TownSession::smooth_vehicles(SceneTree& tree, bool finished) {
-    if (!smoothing_.on || !predict_) return;
+// Tells each vehicle's drawing where the rebuilt timeline has it now, and
+// whether that timeline is complete.
+void TownSession::reach_tick(SceneTree& tree, bool finished) {
+    if (!predict_) return;
     const uint64_t tick = tree.get_physics_tick();
     for (Node* node : tree.get_nodes_in_group("vehicles")) {
         ControlledVehicle* body = as_controlled_vehicle(node);
         apply_smoothing(*body, smoothing_);
         if (!body->visible) body->smoother.snap();
-        if (finished) body->smoother.finish(tick, body->get_pose());
-        else body->smoother.reach(tick, body->get_pose());
+        if (finished) body->finish_timeline(tick);
+        else body->reach_tick(tick);
     }
 }
 
@@ -1287,6 +1303,7 @@ void TownSession::advance_input_tick(SceneTree& tree) {
             client_scene_ = tree.get_current_scene();
             pending_.clear();
             local_tick_ = agreed_tick_ = phase_ = 0;
+            render_tick_ = 0;
             if (!replication_->start(tree, wingman_)) {
                 tree.quit();
                 return;
@@ -1298,7 +1315,7 @@ void TownSession::advance_input_tick(SceneTree& tree) {
     // Read P1 against what P1 sees, then go back to the agreed world.
     const PlayerInput local = collect_local();
     restore(tree);
-    smooth_vehicles(tree, false);
+    reach_tick(tree, false);
     const PlayerInput remote = collect_remote();
     pending_.push_back({local, remote});
     tree.present_tick = local_tick_++;
@@ -1320,7 +1337,7 @@ void TownSession::advance_input_tick(SceneTree& tree) {
         pending_.pop_front();
         if (crew) crew->apply(last_agreed_);
         tree.step_physics();
-        smooth_vehicles(tree, false);
+        reach_tick(tree, false);
         ++agreed_tick_;
         crew = find_crew(tree);  // a restart may have replaced it
     }
@@ -1328,7 +1345,7 @@ void TownSession::advance_input_tick(SceneTree& tree) {
 
     const Match* match = find_match(&tree);
     if (!predict_ || pending_.empty() || !crew || !match || !match->is_playing() || tree.has_trace_error()) {
-        smooth_vehicles(tree, true);
+        reach_tick(tree, true);
         return;
     }
     if (auto* cosmetics = static_cast<CosmeticLayer*>(tree.cosmetic_root)) {
@@ -1342,10 +1359,10 @@ void TownSession::advance_input_tick(SceneTree& tree) {
         tree.tick_role = first_showing(tree.get_physics_tick()) ? TickRole::Present : TickRole::Repredicted;
         crew->apply(guess_inputs(queued));
         tree.step_predicted();
-        smooth_vehicles(tree, false);
+        reach_tick(tree, false);
     }
     tree.tick_role = TickRole::Live;
-    smooth_vehicles(tree, true);
+    reach_tick(tree, true);
 }
 
 void register_town_sweep_types(NodeRegistry& registry) {

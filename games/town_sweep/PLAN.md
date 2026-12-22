@@ -12,8 +12,8 @@
   are ready for writing. Optional playtests cover narrow-road corrections,
   P2 jitter and reduced-rate contacts.
 - The [smoothing and interpolation slices](#visual-smoothing-snapshot-interpolation-and-render-interpolation)
-  continue with Slice 3 (`--render-interp`). Slices 1 (`--smooth`) and 2
-  (`--interp-remotes`) need a hand playtest.
+  are implemented (`--smooth`, `--interp-remotes`, `--render-interp`) and
+  need a hand playtest.
 
 When extracting [multiplayer sessions](../../src/features/PLAN.md#multiplayer-sessions),
 check the live two-player game and late entry separately from the
@@ -546,18 +546,17 @@ conditions tested. The article can leave the choice of policy open.
      tank. An enemy leaving the radius can drift backward for a few frames as
      it moves from the present to the past.
 3. **Slice 3 — Fixed-timestep render interpolation under rollback (`--render-interp` + `--sim-hz`):**
-   - Presentation-only `(prev, curr)` pose capture blended by
-     `SceneTree::get_physics_interpolation_fraction()` (see
-     [engine plan](../../src/engine/PLAN.md#render-interpolation)), plus an
-     optional `--sim-hz` flag (default 60; allow e.g. 20 or 30 Hz) to make
-     sub-tick stepping visible on a 60 Hz display.
-   - Under rollback, capture `prev` right before the final predicted tick
-     (`N - 1`) and `curr` after tick `N`, leaving both untouched on 0-tick
-     render frames so `alpha` glides across sub-tick frames.
-   - Compose `drawn = lerp(prev, curr, alpha) + error_offset`, compute
-     correction offsets against the new interpolated pose, and bypass fixed-tick
-     render interpolation on snapshot-interpolated remotes.
-   - **Checks:** CTest confirms `sim_trace` unchanged off vs. on (at matching
-     sim rate), monotonic sub-tick interpolation across 0-tick render frames
-     under both zero delay and rollback, and concrete stacked-delay numbers at
-     60 Hz vs. 20 Hz sim + 20 Hz send rate.
+   - Implemented in `src/features/tick_poses.{h,cpp}` and
+     `TownSession::_process()`; see
+     [the game guide](README.md#drawing-between-ticks) for the behaviour.
+   - Both poses come from the newest timeline. A correction is never blended
+     across; it goes into Slice 1's offset, which is measured at the tick on
+     screen, so the drawn position stays continuous.
+   - If a timeline starts at the present it has no earlier pose. Two poses
+     that were both received are one real path; after a prediction the
+     earlier pose is worked back from the last known speed.
+   - Half-rate vehicles are drawn one tick further back, where a complete
+     two-tick step always exists.
+   - **Open:** a hand playtest of the added delay on P1's own tank. Only
+     vehicles are interpolated; other games would need the same capture for
+     their moving nodes.

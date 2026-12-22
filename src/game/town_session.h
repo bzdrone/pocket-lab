@@ -36,6 +36,11 @@ public:
     // Draws corrections of predicted vehicles as a short glide. Presentation
     // only: the agreed and predicted simulations are the same either way.
     void set_smoothing(const SmoothingOptions& options) { smoothing_ = options; }
+    // Draws predicted vehicles between their last two ticks, up to a tick
+    // behind the present. Drawing only.
+    void set_render_interpolation(bool on) { render_interpolation_ = on; }
+    // The tick predicted vehicles are drawn at, when they are.
+    double get_render_tick() const { return render_tick_; }
     TownReplication* replication() const { return replication_.get(); }
     bool has_wingman() const { return wingman_; }
     void advance_input_tick(SceneTree& tree) final;
@@ -63,11 +68,13 @@ private:
     const Node* client_scene_ = nullptr;
     unsigned agreed_steps();
     void restore(SceneTree& tree);
-    void smooth_vehicles(SceneTree& tree, bool finished);
+    void reach_tick(SceneTree& tree, bool finished);
 
     bool wingman_;
     bool predict_;
     SmoothingOptions smoothing_;
+    bool render_interpolation_ = false;
+    double render_tick_ = 0;
     AgreedStep schedule_;
     std::deque<TownInputs> pending_;
     TownInputs last_agreed_{};

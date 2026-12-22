@@ -12,6 +12,10 @@ struct VisualPose {
     real_t turret_heading = 0;
 };
 
+// `pose` moved on by `t` times `step`.
+VisualPose advance(const VisualPose& pose, const VisualPose& step, real_t t);
+// The step from `from` to `to`, turning the short way round.
+VisualPose difference(const VisualPose& to, const VisualPose& from);
 // `from` moved toward `to` by `t` (0 to 1), turning the short way round.
 VisualPose blend(const VisualPose& from, const VisualPose& to, real_t t);
 
@@ -24,7 +28,8 @@ VisualPose blend(const VisualPose& from, const VisualPose& to, real_t t);
 // tick against the corrected timeline's pose at that same tick. Ordinary
 // motion since then isn't an error, so it never builds up an offset. If the
 // corrected timeline only starts later, the shown pose is first carried
-// forward at its last speed.
+// forward at its last speed. A shown pose that was received, not predicted,
+// can't have been wrong.
 class VisualSmoother {
 public:
     // Share of the offset removed per second (exponential); 0 is off.
@@ -59,12 +64,14 @@ private:
         uint64_t tick = 0;
         VisualPose pose;
         bool valid = false;
+        bool predicted = true;
     };
 
     VisualPose offset_;
     Sample shown_;    // drawn after the last finish()
     Sample reached_;  // the last pose of the timeline being rebuilt
     VisualPose motion_;  // per tick, over the last step
+    bool stepped_ = false;  // this timeline has more than one pose
     bool resolved_ = false;
     bool snapped_ = false;
     real_t last_correction_ = 0;

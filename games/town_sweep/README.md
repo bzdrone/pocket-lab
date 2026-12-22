@@ -96,6 +96,7 @@ pocket_lab --scene townsweep --wingman --replicate full --rewind-all --repeat-in
 pocket_lab --headless --scene townsweep --wingman --replicate p1 --send-hz 10 --frames 1500 --fire
 pocket_lab --scene townsweep --wingman --replicate reduced --delay 16 --budget 160 --smooth
 pocket_lab --scene townsweep --wingman --replicate distance --interp-remotes --smooth
+pocket_lab --scene townsweep --wingman --replicate p1 --delay 2 --sim-hz 20 --interp-remotes --smooth --render-interp
 ~~~
 
 | Policy | Vehicles the client advances |
@@ -213,6 +214,34 @@ the option does nothing with them. Networked matches don't use it.
 `ctest --preset windows-debug -R town_sweep_interpolation` compares runs
 with and without it. `combat_tests --interp-delays DIR` prints what each
 delay buys.
+
+## Drawing between ticks
+
+`--render-interp` works with `--predict` or `--replicate`. The simulation
+steps 60 times a second, and a faster display otherwise shows each step more
+than once. With this option a predicted vehicle is drawn between its last
+two ticks, so it moves on every frame. `--sim-hz N` (20 to 120, default 60)
+runs the simulation at another rate, which makes the effect easy to see on
+a 60 Hz display.
+
+| | Drawn behind the present, 60 Hz | 20 Hz |
+|---|---|---|
+| Predicted vehicle, without | under 1 tick | under 1 tick |
+| Predicted vehicle, `--render-interp` | 1 tick, 17 ms | 1 tick, 50 ms |
+| Half-rate vehicle, `--render-interp` | 2 ticks, 33 ms | 2 ticks, 100 ms |
+
+That delay includes P1's own tank. When every frame has exactly one tick it
+only adds the delay.
+
+Vehicles drawn from snapshots skip this: their view already moves with the
+frame. Shells do too. All three options can be combined: the pose between
+ticks or snapshots is chosen first, then the `--smooth` offset is added.
+Only drawing changes. A different `--sim-hz` does change the game: options
+counted in ticks last longer at a lower rate, and the rules are tuned for
+60.
+
+`ctest --preset windows-debug -R town_sweep_render_interpolation` compares
+runs with and without it.
 
 ## Files
 

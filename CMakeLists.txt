@@ -81,7 +81,7 @@ add_library(pocket_navigation STATIC src/features/navigation.cpp)
 target_link_libraries(pocket_navigation PUBLIC pocket_engine)
 
 add_library(pocket_vehicle_combat STATIC src/features/vehicle_combat.cpp src/features/visual_smoothing.cpp
-            src/features/snapshot_buffer.cpp)
+            src/features/snapshot_buffer.cpp src/features/tick_poses.cpp)
 target_link_libraries(pocket_vehicle_combat PUBLIC pocket_navigation PRIVATE pocket_game_common)
 
 add_library(pocket_multiplayer STATIC src/features/multiplayer.cpp)
@@ -348,6 +348,7 @@ add_test(NAME town_sweep_replication COMMAND combat_tests --town-replication "${
 add_test(NAME town_sweep_coop COMMAND combat_tests --town-coop "${CMAKE_CURRENT_BINARY_DIR}")
 add_test(NAME town_sweep_smoothing COMMAND combat_tests --town-smoothing "${CMAKE_CURRENT_BINARY_DIR}")
 add_test(NAME town_sweep_interpolation COMMAND combat_tests --town-interpolation "${CMAKE_CURRENT_BINARY_DIR}")
+add_test(NAME town_sweep_render_interpolation COMMAND combat_tests --town-render "${CMAKE_CURRENT_BINARY_DIR}")
 add_test(NAME town_sweep_net COMMAND combat_tests --town-net "${CMAKE_CURRENT_BINARY_DIR}")
 add_executable(multiplayer_tests tests/multiplayer_tests.cpp)
 target_include_directories(multiplayer_tests PRIVATE ${CMAKE_SOURCE_DIR})

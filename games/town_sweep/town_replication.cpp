@@ -371,7 +371,8 @@ void TownReplication::predict(SceneTree& client, uint64_t present, const Smoothi
         }
         // Otherwise a vehicle that isn't predicted moves in snapshot steps.
         if (r.rate == 0 || !r.body->visible) r.body->smoother.snap();
-        r.body->smoother.reach(r.through, r.body->get_pose());
+        if (r.rate == 0) r.body->respawned = true;  // it has no speed to work back from
+        r.body->reach_tick(r.through);
     }
     std::vector<Node*> group;
     // Each pass holds the other group still. An odd trailing tick waits
@@ -393,39 +394,45 @@ void TownReplication::predict(SceneTree& client, uint64_t present, const Smoothi
             client.tick_role = end == present ? TickRole::Present : TickRole::Repredicted;
             client.step_prediction_group(group, end - 1, dt * rate);
             for (Node* node : group) {
-                auto* body = as_controlled_vehicle(node);
-                body->smoother.reach(end, body->get_pose());
+                as_controlled_vehicle(node)->reach_tick(end);
             }
         }
     }
     for (auto& r : replicas_) {
-        if (!is_interpolated(r)) r.body->smoother.finish(r.through, r.body->get_pose());
+        if (!is_interpolated(r)) r.body->finish_timeline(r.through);
     }
     client.tick_role = TickRole::Live;
     stats_.predict_us += micros(predict_start);
 }
 
-void TownReplication::present(SceneTree& client, uint64_t present) {
-    if (!options_.interpolate) return;
-    // The view runs on the client's own clock, so uneven arrival doesn't
-    // reach the screen. It waits rather than going back if the lag grows.
+void TownReplication::present(SceneTree& client, uint64_t present, std::optional<double> render_tick) {
+    if (!options_.interpolate && !render_tick) return;
+    // The view of received poses runs on the client's own clock, so uneven
+    // arrival doesn't reach the screen. It waits rather than going back if
+    // the lag grows.
     const unsigned hz = client.get_physics_ticks_per_second();
     const unsigned delay = options_.interp_delay ? options_.interp_delay : (2 * hz + options_.send_hz - 1) / options_.send_hz;
     const double now = static_cast<double>(present) + client.get_physics_interpolation_fraction();
     view_tick_ = std::max(view_tick_, now - static_cast<double>(lag_ + delay));
     for (auto& r : replicas_) {
-        const bool interpolated = is_interpolated(r);
-        const VisualPose pose = interpolated ? r.poses.sample(view_tick_) : r.body->get_pose();
-        if (r.drawn && interpolated != r.body->view_pose.has_value()) r.body->smoother.carry(r.drawn_from, pose);
-        if (interpolated) {
-            r.body->view_pose = pose;
+        Replica::View view = Replica::View::Simulated;
+        VisualPose pose = r.body->get_pose();
+        if (is_interpolated(r)) {
+            view = Replica::View::Snapshots;
+            pose = r.poses.sample(view_tick_);
             ++stats_.views;
             if (view_tick_ > static_cast<double>(r.poses.get_newest_tick())) ++stats_.held_views;
-        } else {
-            r.body->view_pose.reset();
+        } else if (render_tick) {
+            // A half-rate step ends only every second tick. One tick further
+            // back there is always a complete step to draw from.
+            if (r.rate == 2) view = Replica::View::HalfRate;
+            pose = r.body->tick_poses.sample(*render_tick - (r.rate == 2 ? 1 : 0));
         }
+        if (r.view != Replica::View::None && r.view != view) r.body->smoother.carry(r.drawn_from, pose);
+        if (view == Replica::View::Snapshots || render_tick) r.body->view_pose = pose;
+        else r.body->view_pose.reset();
         r.drawn_from = pose;
-        r.drawn = true;
+        r.view = view;
     }
 }
 
