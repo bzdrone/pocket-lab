@@ -1,6 +1,6 @@
 # Server browser: game server expectations
 
-**Status: host/browse/join lobby built locally (2026-12-15); gameplay transport and backend deployment remain proposed.** Pocket Lab now implements the signed-in `SERVERS` menu entry (`scenes/menu.scene`), `scenes/servers.scene` (`ServersScreen`), `ServerSession`, `GameServicesClient` server routes, `OnlineAccount` background ops, and `SystemLocalIpProvider` (`pocketlab.1`) and passes unit/menu/headless tests with a fake transport. Real gameplay UDP/WebRTC wiring and backend deployment of `/v1/servers` are still pending. See [online requirements](ONLINE.md) and [design principles](DESIGN-PRINCIPLES.md).
+**Status:** rooms can be hosted, found and joined through the development deployment of the game services backend, and Town Sweep and Time to Spare play in them over TCP. Dedicated servers are still proposed. In the code: the `SERVERS` and `ROOM` screens (`scenes/servers.scene`, `scenes/room.scene`), `ServerSession`, `GameServicesClient`'s server routes, `OnlineAccount`'s background requests and `SystemLocalIpProvider`. The tests use a fake transport. See [online requirements](ONLINE.md) and [design principles](DESIGN-PRINCIPLES.md).
 
 This document covers what a Pocket Lab game server (listen or dedicated) is expected to do to advertise itself through the game services backend, how it discovers its local address without guessing NAT state, and where the responsibility sits across Pocket Lab's platform, engine, kit, and game layers.
 
@@ -26,6 +26,17 @@ Behind the platform boundary (`detect_local_ipv4()`), a server finds its real ou
 - **Local test fallback:** when the configured backend URL points at `localhost` or a loopback address (`127.x`), dialing the API host would yield `127.0.0.1` (which the backend rejects). Fall back to a non-loopback target such as `192.0.2.1:443` for the UDP `connect()` so the OS still picks the LAN interface.
 - **Override:** support an explicit bind/advertise address flag or setting for multi-homed hosts and deterministic tests (see `ONLINE.md` ON9).
 - **IPv4 to the backend:** Pocket Lab's HTTP transport should reach the backend over IPv4 so devices on the same home NAT share one public IPv4 source address.
+
+## What a room does not protect
+
+Rooms are for playing with people you trust. Requests to the backend use HTTPS and an access token, but the connection between players doesn't:
+
+- **Not encrypted.** Room and game messages are plain TCP. Anyone on the path can read or change them.
+- **Not authenticated.** The host believes the player ID and name a client gives. Someone who can reach the port and knows a member's ID, which every member is sent and the public leaderboard shows, can take that member's place in the room. A fix needs the backend to vouch for a player to the host.
+- **Addresses are shared.** Players connect to the host directly, so whoever finds the room is given an address for the host, and the host sees theirs.
+- **No defence against floods.** Message sizes, waiting game messages and the time to say hello are limited. The number of connections and the data waiting to be sent are not.
+
+The host decides everything in a match and limits a client's controls to what a player could press. It listens only while a room is open.
 
 ## Authentication and identity
 
@@ -128,9 +139,9 @@ Joining clients query `GET /v1/servers?service=<service>` (plus optional `region
   - **Platform (`src/platform/net/`):** `SystemLocalIpProvider` (`detect_local_ipv4()`) using WinSock on Windows and POSIX sockets on Linux/handheld, plus IPv4 pinning (`CURLOPT_IPRESOLVE = CURL_IPRESOLVE_V4`) in `CurlTransport`.
   - **Engine (`src/engine/online/`):** `LocalIpProvider` / `FixedLocalIpProvider`, `GameServicesClient` (`register_server`, `set_server_wan_port`, `clear_server_wan_port`, `delete_server`, `search_servers`), `OnlineAccount` background server ops with `401` refresh retry, and `ServerSession` (30s heartbeats, throttled metadata updates, WAN-port toggle, clean-exit `shutdown()`).
   - **Game (`src/game/`, `scenes/`):** signed-in-only `SERVERS` button on `LabMenu` (`scenes/menu.scene`) and `ServersScreen` (`scenes/servers.scene`, service `pocketlab.1`) for hosting, toggling WAN port, browsing/filtering, and joining/leaving a lobby session.
+- **Games (`games/`):** Town Sweep and Time to Spare run their matches over the room's connection, through the kit's [multiplayer sessions](../src/features/PLAN.md#multiplayer-sessions).
 - **Later (proposed):**
   - **Kit (`src/features/`):** reusable in-game server browser widgets once multiple games need them.
-  - **Game (`games/`):** bind a real gameplay socket and wire `TownSession` / game sessions to the joined endpoint.
 
 ## Checks that would demonstrate the boundary
 
@@ -143,7 +154,6 @@ Following `ONLINE.md` ON9 (tests never touch the network or real save directory)
 
 ## Open questions
 
-- Which Pocket Lab game is the first multiplayer client, and what `service` name and protocol version will it use?
 - How will hosts/admins set `wan-port` in practice: an in-game host UI control, a dedicated server CLI/flag, or both?
 - Should Pocket Lab also support offline LAN UDP broadcast discovery as a complement when the game services backend is unreachable or the host is signed out?
-- What gameplay transport will real cross-device play use (raw UDP for native desktop/handheld vs WebSockets/WebRTC if web builds participate)?
+- Should games move from TCP to another transport (raw UDP for native desktop/handheld, or WebSockets/WebRTC if web builds participate)?

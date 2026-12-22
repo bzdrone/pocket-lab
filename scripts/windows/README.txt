@@ -57,6 +57,10 @@ be reset or turned off.
 - When a signed-in run finishes or ends as a DNF, its score is posted. The
   public leaderboard shows your guest name, a random player ID, your best
   score and the date of that run.
+- Rooms: opening a room under Servers lists it with the service. Other
+  players connect to your computer directly, so they are given your network
+  address and you see theirs. These connections are not encrypted, and names
+  are not checked. Only play in rooms with people you trust.
 - To have your guest and its scores removed, ask the person who gave you
   this build.
 

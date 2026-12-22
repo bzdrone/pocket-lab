@@ -502,6 +502,8 @@ events have arrived.
   shoulder button to browse rooms. Use up/down to move through the
   list, scroll with the mouse wheel, swipe the list or drag the scrollbar.
   Release over a row to select it. The same shortcut reopens an active room.
+  Players connect to the host directly, without encryption, so play with
+  people you trust; see [what a room does not protect](docs/SERVER-BROWSER.md#what-a-room-does-not-protect).
 - **`afterparty`** is [Boy Band Brawl: Afterparty Tag](games/afterparty/README.md),
   an offline 3v3 match. Pick a role, two traits and a habit with the
   arrows and Enter. Move with WASD and hold Space to fire. First to
