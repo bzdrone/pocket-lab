@@ -115,7 +115,7 @@ private:
         RallyInput command;
     };
 
-    void restore_snapshot(SceneTree& client_tree) override;
+    void restore_snapshot(SceneTree& client_tree, uint64_t tick) override;
     void collect_bodies(SceneTree& client_tree, std::vector<RollbackBody*>& bodies) override;
     void apply_local_input(SceneTree& client_tree, StateBuffer& input) override;
     void send_input(uint64_t tick, const StateBuffer& input) override;

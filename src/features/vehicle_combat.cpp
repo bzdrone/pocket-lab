@@ -411,7 +411,6 @@ protected:
 
     void _process(double delta) override {
         flash_ = std::max(0.0, flash_ - delta);
-        smoother.decay(delta);
         update_sprites();
         // A red tint just after a hit.
         Color tint = flash_ > 0 ? Color{255, 120, 120} : base_tint_;
@@ -1110,6 +1109,16 @@ void WeaponMount::tick(double delta) {
         temporary_weapon_remaining = std::max(0.0, temporary_weapon_remaining - delta);
         if (temporary_weapon_remaining <= 0) temporary_weapon_active = false;
     }
+}
+
+void ControlledVehicle::save_state(StateBuffer& out) const {
+    save_prediction(out);
+    if (prediction_controller) prediction_controller->save_prediction(out);
+}
+
+void ControlledVehicle::load_state(StateBuffer& in) {
+    restore_prediction(in);
+    if (prediction_controller) prediction_controller->restore_prediction(in);
 }
 
 void BotVehicleController::possessed(const ControlledVehicle& vehicle) {

@@ -317,6 +317,14 @@ public:
     Runner() : Node2D("Runner") { add_to_group("runners"); }
     Node& get_rollback_node() override { return *this; }
     VisualPose get_pose() const override { return {position, 0, 0}; }
+    void save_state(StateBuffer& out) const override {
+        out.put(position.x);
+        out.put(speed);
+    }
+    void load_state(StateBuffer& in) override {
+        in.get(position.x);
+        in.get(speed);
+    }
 
     int speed = 0;
     std::vector<uint64_t>* feedback = nullptr;  // ticks that played feedback
@@ -350,11 +358,15 @@ struct Track {
 struct RunnerClient : RollbackGame {
     explicit RunnerClient(int local) : slot(local) { rollback.reset(0, 12); }
 
-    void restore_snapshot(SceneTree&) override {
+    bool has_partial_snapshots() const override { return partial; }
+    void restore_snapshot(SceneTree&, uint64_t tick) override {
+        while (!snapshots.empty() && snapshots.front().tick < tick) snapshots.pop_front();
+        CHECK(!snapshots.empty() && snapshots.front().tick == tick);
+        if (snapshots.empty()) return;
         for (int i = 0; i < 2; ++i) {
-            track.runners[i]->position.x = snapshot_x[i];
-            track.runners[i]->speed = snapshot_speed[i];
+            if (snapshots.front().has[i]) track.runners[i]->load_state(snapshots.front().state[i]);
         }
+        snapshots.pop_front();
     }
     void collect_bodies(SceneTree&, std::vector<RollbackBody*>& bodies) override {
         for (Runner* runner : track.runners) bodies.push_back(runner);
@@ -365,15 +377,25 @@ struct RunnerClient : RollbackGame {
     Track track;
     RollbackClient rollback{*this};
     int slot = 0;
-    real_t snapshot_x[2] = {};
-    int snapshot_speed[2] = {};
+    bool partial = false;
+    struct Snapshot {
+        uint64_t tick = 0;
+        bool has[2] = {};
+        StateBuffer state[2];
+    };
+    std::deque<Snapshot> snapshots;
     std::deque<std::pair<uint64_t, StateBuffer>> sent;
 };
 
 // A host and two clients, with the same delay each way.
 struct RunnerMatch {
-    explicit RunnerMatch(uint64_t delay_ticks) : delay(delay_ticks) {
-        for (RunnerClient& client : clients) client.track.runners[client.slot]->feedback = &feedback[client.slot];
+    // Partial: a snapshot every third tick, with one of the runners in it.
+    explicit RunnerMatch(uint64_t delay_ticks, bool partial_snapshots = false)
+        : delay(delay_ticks), partial(partial_snapshots) {
+        for (RunnerClient& client : clients) {
+            client.track.runners[client.slot]->feedback = &feedback[client.slot];
+            client.partial = partial;
+        }
     }
 
     struct Mail {
@@ -394,15 +416,16 @@ struct RunnerMatch {
         }
         host.tree.step_physics();
         truth[now] = {host.runners[0]->position.x, host.runners[1]->position.x};
-        for (int slot = 0; slot < 2 && !silent; ++slot) {
+        const bool sends = !silent && (!partial || now % 3 == 0);
+        for (int slot = 0; slot < 2 && sends; ++slot) {
             Mail mail{now + delay, slot, now, {}};
             SnapshotTiming timing;
             timing.tick = now;
             inputs[slot].report_arrival(timing);
             timing.write(mail.bytes);
-            for (const Runner* runner : host.runners) {
-                mail.bytes.put(runner->position.x);
-                mail.bytes.put(runner->speed);
+            for (uint64_t i = 0; i < 2; ++i) {
+                mail.bytes.put(!partial || now / 3 % 2 == i);
+                host.runners[i]->save_state(mail.bytes);
             }
             to_clients.push_back(std::move(mail));
         }
@@ -411,9 +434,16 @@ struct RunnerMatch {
             RunnerClient& client = clients[mail.slot];
             SnapshotTiming timing;
             if (!timing.read(mail.bytes) || !client.rollback.on_snapshot(timing)) continue;
+            RunnerClient::Snapshot& snapshot = client.snapshots.emplace_back();
+            snapshot.tick = timing.tick;
             for (int i = 0; i < 2; ++i) {
-                mail.bytes.get(client.snapshot_x[i]);
-                mail.bytes.get(client.snapshot_speed[i]);
+                real_t x = 0;
+                int speed = 0;
+                mail.bytes.get(snapshot.has[i]);
+                mail.bytes.get(x);
+                mail.bytes.get(speed);
+                snapshot.state[i].put(x);
+                snapshot.state[i].put(speed);
             }
         }
         const int speeds[2] = {speed0, speed1};
@@ -442,6 +472,7 @@ struct RunnerMatch {
     }
 
     uint64_t delay = 0;
+    bool partial = false;
     bool silent = false;  // the host's snapshots stop arriving
     Track host;
     RunnerClient clients[2]{RunnerClient(0), RunnerClient(1)};
@@ -477,9 +508,38 @@ void test_input_queue() {
     // The input with the least to spare is the one reported, once.
     SnapshotTiming timing;
     queue.report_arrival(timing);
-    CHECK(timing.arrival_tick == 14 && timing.arrival_margin == -2);
+    CHECK(timing.arrival_tick == 14 && timing.arrival_margin == -2 && timing.late_ticks == 1);
     queue.report_arrival(timing);
-    CHECK(timing.arrival_tick == 0);
+    CHECK(timing.arrival_tick == 0 && timing.late_ticks == 0);
+    // Late ticks are counted, not late inputs.
+    CHECK(!queue.add(15, make(9), 17) && !queue.add(16, make(9), 17) && !queue.add(16, make(9), 18));
+    queue.report_arrival(timing);
+    CHECK(timing.late_ticks == 2);
+}
+
+// The same with snapshots that hold one runner at a time.
+void test_rollback_with_partial_snapshots() {
+    for (const uint64_t delay : {0, 1, 4, 9}) {
+        RunnerMatch match(delay, true);
+        for (int i = 0; i < 200; ++i) match.tick(2, 1);
+        CHECK(match.host.runners[1]->position.x - match.host.runners[0]->position.x == 11);
+        CHECK(match.count_wrong(60) == 0);
+        const uint64_t turned = match.host.tree.get_physics_tick();
+        for (int i = 0; i < 200; ++i) match.tick(2, -3);
+        CHECK(match.count_wrong(60) > 0);
+        // Up to two more snapshots until the runner who turned is in one.
+        CHECK(match.count_wrong(turned + 4 * delay + 18) == 0);
+        CHECK(match.late == 0);
+        for (const std::vector<uint64_t>& ticks : match.feedback) {
+            for (size_t i = 1; i < ticks.size(); ++i) CHECK(ticks[i] > ticks[i - 1]);
+        }
+        // Nothing for five seconds, then it finds its way back.
+        match.silent = true;
+        for (int i = 0; i < 300; ++i) match.tick(2, 1);
+        match.silent = false;
+        for (int i = 0; i < 90; ++i) match.tick(2, 1);
+        CHECK(match.count_wrong(match.host.tree.get_physics_tick()) == 0);
+    }
 }
 
 void test_rollback() {
@@ -653,6 +713,7 @@ int main(int argc, char** argv) {
     test_input_lead_does_not_hunt();
     test_input_queue();
     test_rollback();
+    test_rollback_with_partial_snapshots();
     test_rollback_waits_for_a_quiet_host();
     test_ready_gate();
     test_match_host_four_channels();

@@ -10,10 +10,15 @@
 #include "engine/scene_tree.h"
 #include "engine/state_buffer.h"
 #include "features/multiplayer.h"
+#include "features/rollback.h"
 #include "features/vehicle_combat.h"
 #include "game/town_replication.h"
 
 namespace pocket {
+
+// Ticks ahead of the estimated server tick that a player first stamps
+// controls, until the host has reported how early they arrive.
+constexpr uint64_t kTownStartLead = 12;
 
 // Embedded dedicated Town Sweep server driving an authoritative world from
 // connected clients' PlayerInput frames and emitting snapshots + events over
@@ -32,6 +37,8 @@ public:
     SceneTree& world() { return *world_; }
     const ReplicationStats& stats() const { return stats_; }
     size_t connected_client_count() const;
+    // Commands that came after their tick had run.
+    int get_late_commands() const { return late_commands_; }
 
 private:
     struct Sender {
@@ -50,11 +57,6 @@ private:
         double priority = 0;
     };
 
-    struct TimedInput {
-        uint64_t client_tick = 0;
-        PlayerInput input{};
-    };
-
     struct ClientSlot {
         int slot = 0;
         std::unique_ptr<Connection> conn;
@@ -65,9 +67,8 @@ private:
         StateBuffer last_status;
         StateBuffer shots;
         uint16_t shot_count = 0;
-        std::deque<TimedInput> input_queue;
-        PlayerInput last_input{};
-        uint64_t next_unacked_input_tick = 0;
+        InputQueue inputs;
+        uint64_t sent_tick = 0;  // of the last snapshot
         bool initial_sent = false;
     };
 
@@ -88,21 +89,31 @@ private:
     uint64_t tick_ = 0;
     unsigned send_phase_ = 0;
     int player_slots_ = 2;
+    int late_commands_ = 0;
 };
 
-// Unified predicting/rollback Town Sweep client driven over one Connection,
-// identical for both the host's local slot and remote room members.
-class TownClient : public MatchClient {
+// One player's view of a networked match, the same for the host's own slot
+// and for a remote room member. The kit's RollbackClient simulates every
+// vehicle up to the present: the teammate is expected to keep the controls
+// the host last used, and enemies to follow the orders it last sent. Shells
+// aren't simulated. The host's budget leaves vehicles out of snapshots.
+class TownClient : public MatchClient, private RollbackGame {
 public:
-    TownClient(std::unique_ptr<Connection> conn, ReplicationOptions options = {});
+    explicit TownClient(std::unique_ptr<Connection> conn);
     ~TownClient() override;
 
     bool is_connected() const;
     bool is_welcomed() const { return welcomed_; }
     bool is_refused() const override { return refused_; }
     int get_local_slot() const { return local_slot_; }
-    uint64_t get_last_server_tick() const { return server_tick_.get_last(); }
-    const ReplicationStats& stats() const { return stats_; }
+    // The tick everything is shown at.
+    uint64_t get_present_tick() const { return rollback_.get_present_tick(); }
+    const RollbackClient& get_rollback() const { return rollback_; }
+    // Vehicles the host has added and removed.
+    int get_creates() const { return creates_; }
+    int get_removes() const { return removes_; }
+    // Snapshots that couldn't be read to the end.
+    int get_bad_snapshots() const { return bad_snapshots_; }
 
     void advance_tick(SceneTree& client_tree) override;
 
@@ -112,44 +123,46 @@ private:
         ControlledVehicle* body = nullptr;
         CommandController* commands = nullptr;
         BotVehicleController* brain = nullptr;
-        StateBuffer latest;
         uint64_t received = 0;
-        uint64_t through = 0;
-        Vec2 received_position{};
         int received_health = 0;
-        unsigned rate = 0;
-        bool updated = false;
-        PlayerInput input{};
         MovementIntent intent;
+        Vec2 drawn{};  // where the last tick left it on screen
     };
 
-    struct TimedInput {
-        uint64_t client_tick = 0;
-        PlayerInput input{};
+    // A snapshot as it came, after its timing.
+    struct Unread {
+        uint64_t tick = 0;
+        StateBuffer rest;
     };
+
+    bool has_partial_snapshots() const override { return true; }
+    void restore_snapshot(SceneTree& client_tree, uint64_t tick) override;
+    void collect_bodies(SceneTree& client_tree, std::vector<RollbackBody*>& bodies) override;
+    void apply_local_input(SceneTree& client_tree, StateBuffer& input) override;
+    void send_input(uint64_t tick, const StateBuffer& input) override;
+    InputLead::Pace get_pace(uint64_t next_tick) const override;
 
     void poll_network(SceneTree& client_tree);
-    bool handle_snapshot(SceneTree& client_tree, StateBuffer& in);
-    bool apply_record(SceneTree& client_tree, StateBuffer& in, uint64_t tick);
-    void predict(SceneTree& client_tree);
+    void handle_welcome(SceneTree& client_tree, const SessionWelcome& welcome);
+    bool read_snapshot(SceneTree& client_tree, StateBuffer& in, uint64_t tick);
+    bool read_record(SceneTree& client_tree, StateBuffer& in, uint64_t tick);
+    bool read_shots(SceneTree& client_tree, StateBuffer& in);
+    void forget_vehicles(SceneTree& client_tree);
     Replica* lookup(uint32_t id);
     bool is_local_vehicle(const ControlledVehicle& body) const;
 
     std::unique_ptr<Connection> conn_;
-    ReplicationOptions options_;
-    ReplicationStats stats_;
-    std::vector<Replica> replicas_;
-    std::deque<TimedInput> input_history_;
+    RollbackClient rollback_{*this};
+    std::vector<Replica> replicas_;  // in the order the host steps them
+    std::deque<Unread> unread_;
     bool welcomed_ = false;
     bool refused_ = false;
-    bool reset_pending_ = false;
+    bool playing_ = false;
     int local_slot_ = 0;
-    int player_slots_ = 2;
-    ServerTickEstimate server_tick_;
-    uint64_t next_input_tick_ = 0;
-    uint64_t next_unacked_input_tick_ = 0;
-    uint64_t local_acked_tick_ = 0;
-    uint64_t local_predicted_through_ = 0;
+    uint64_t settled_at_ = 0;  // until then the clock may change freely
+    int creates_ = 0;
+    int removes_ = 0;
+    int bad_snapshots_ = 0;
 };
 
 // Networked Town Sweep matches through the shared MultiplayerSession, without

@@ -164,11 +164,11 @@ void InputLead::count_change(int ticks) {
     last_change_ = direction;
 }
 
-void InputLead::on_arrival(uint64_t input_tick, int margin) {
+void InputLead::on_arrival(uint64_t input_tick, int margin, int ticks, int late_ticks) {
     if (catch_up_ > 0 || input_tick < counts_from_) return;
     worst_ = std::min(worst_, margin);
-    ++reports_;
-    if (margin < 0) ++late_reports_;
+    reports_ += ticks;
+    if (margin < 0) late_reports_ += std::max(late_ticks, 1);
 }
 
 int InputLead::advance(uint64_t next_tick, Pace pace) {

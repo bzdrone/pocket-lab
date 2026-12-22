@@ -506,7 +506,7 @@ InputLead::Pace RallyClient::get_pace(uint64_t next_tick) const {
     return next_tick <= go_tick_ ? InputLead::Pace::Fixed : InputLead::Pace::Moving;
 }
 
-void RallyClient::restore_snapshot(SceneTree& client_tree) {
+void RallyClient::restore_snapshot(SceneTree& client_tree, uint64_t) {
     for (Racer& racer : racers_) {
         RallyCar* car = find_rally_car(&client_tree, racer.slot);
         if (!car) continue;

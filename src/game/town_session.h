@@ -63,6 +63,7 @@ protected:
     void _exit_tree() override;
 
 private:
+    void place_vehicles();
     friend class TownReplication;
     std::unique_ptr<TownReplication> replication_;
     const Node* client_scene_ = nullptr;

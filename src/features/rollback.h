@@ -4,14 +4,14 @@
 #include <deque>
 #include <vector>
 
+#include "engine/scene_tree.h"
 #include "engine/state_buffer.h"
 #include "features/multiplayer.h"
-#include "features/visual_smoothing.h"
+#include "features/rollback_body.h"
 
 namespace pocket {
 
 class Node;
-class SceneTree;
 
 // Rollback for a networked match. The host runs the real simulation. Each
 // client runs a little ahead of it, and on every snapshot goes back to the
@@ -26,6 +26,8 @@ struct SnapshotTiming {
     // and by how many ticks. Tick 0: none arrived.
     uint64_t arrival_tick = 0;
     int16_t arrival_margin = 0;
+    // Host ticks since the last snapshot in which an input came too late.
+    uint8_t late_ticks = 0;
 
     void write(StateBuffer& out) const;
     bool read(StateBuffer& in);
@@ -55,18 +57,8 @@ private:
     bool has_last_ = false;
     uint64_t arrival_tick_ = 0;
     int16_t arrival_margin_ = 0;
-};
-
-// Something the client simulates and draws.
-class RollbackBody {
-public:
-    virtual ~RollbackBody() = default;
-    virtual Node& get_rollback_node() = 0;
-    virtual VisualPose get_pose() const = 0;
-
-    // Hides corrections. The game sets decay_rate, and draws the body at
-    // its pose plus the smoother's offset.
-    VisualSmoother smoother;
+    uint64_t late_at_ = 0;  // the last host tick with a late input
+    uint8_t late_ticks_ = 0;
 };
 
 // What a game supplies to RollbackClient.
@@ -74,9 +66,15 @@ class RollbackGame {
 public:
     virtual ~RollbackGame() = default;
 
-    // Puts every body at the newest snapshot's state, with the controls the
-    // host last used for it.
-    virtual void restore_snapshot(SceneTree& tree) = 0;
+    // Snapshots may leave bodies out, to save bandwidth. The client then
+    // keeps its own copy of the world at the last snapshot and steps it to
+    // each new one first, so what was left out is at the same tick.
+    virtual bool has_partial_snapshots() const { return false; }
+    // Puts every body in the snapshot for `tick` at its state there, with the
+    // controls the host last used for it. Called for the newest snapshot
+    // only, or for each in turn when they are partial. This is also where
+    // the game adds and removes bodies.
+    virtual void restore_snapshot(SceneTree& tree, uint64_t tick) = 0;
     // Everything to simulate, in the order the host steps it.
     virtual void collect_bodies(SceneTree& tree, std::vector<RollbackBody*>& bodies) = 0;
     // Gives the local player's body its controls for the next step.
@@ -127,7 +125,16 @@ private:
         StateBuffer input;
     };
 
+    // A body in the client's copy of the world at the last snapshot.
+    struct Saved {
+        RollbackBody* body = nullptr;
+        StateBuffer state;
+    };
+
     void move_clock(const StateBuffer& input);
+    void restore(SceneTree& tree);
+    void collect(SceneTree& tree);
+    void step(SceneTree& tree, uint64_t tick, TickRole role);
     void simulate(SceneTree& tree);
 
     RollbackGame& game_;
@@ -136,6 +143,9 @@ private:
     std::deque<Timed> history_;  // inputs since the newest snapshot, and the one before them
     std::vector<RollbackBody*> bodies_;
     std::vector<Node*> nodes_;
+    std::vector<uint64_t> unread_;  // ticks of partial snapshots not restored yet
+    std::vector<Saved> copy_;
+    uint64_t copy_tick_ = 0;
     uint64_t next_tick_ = 0;
     uint64_t snapshot_tick_ = 0;
     uint64_t simulated_through_ = 0;

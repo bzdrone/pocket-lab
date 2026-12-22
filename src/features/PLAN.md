@@ -60,7 +60,8 @@ only on `pocket_engine`), and Town Sweep's
 
 `multiplayer_tests` covers four independent channels, a refused fifth
 join, duplicate joins, slot reuse after a disconnect and the loading
-deadline. `town_sweep_net` covers entry, exit and a third member refused
+deadline. `town_net_tests` compares both players' screens with the host.
+`town_sweep_net` covers entry, exit and a third member refused
 without evicting the second seat.
 
 Time to Spare sends its own reliable GO tick and uses `ReadyGate` for
@@ -132,7 +133,8 @@ handheld and a PC.
      speed on made-up connections.
    - **Open:** the same measurements over the real internet, and a playtest
      there. The made-up connections decided the numbers above. Town Sweep's
-     networked client has no lead of its own and doesn't use this yet.
+     networked client uses the same lead. It hears back only 20 times a
+     second, so a report covers several ticks and counts for as many.
 2. **Slice 2 — Shared rollback (the kit, Time to Spare):** implemented in
    [`rollback.h`](rollback.h). [Rollback](../../docs/ROLLBACK.md) describes the
    ideas and what a game supplies.
@@ -145,9 +147,22 @@ handheld and a PC.
    - The price is wrong guesses: at 150 ms and with erratic drivers, rivals
      moved unevenly in 13% of ticks.
    - `rally_net_tests report` prints these figures.
-3. **Next — Town Sweep on the shared loop.** It needs snapshots that leave
-   objects out (rule 5 in the document), guesses from the AI's goals, and shots.
-   Then its own loop can go.
+3. **Slice 3 — Town Sweep on the shared loop:** implemented. The kit now
+   takes snapshots that leave objects out (rule 5 in the document), and
+   `TownClient` has no loop of its own.
+   - It used to take other vehicles only to the host's tick and restart that
+     count at every snapshot. On one PC, enemies moved unevenly in 8% of ticks
+     and the teammate in 8 to 11%; the host's own world has under 1%. Enemies
+     are now at 0 to 0.3% at any delay.
+   - Two players 100 ms from the host each way see a tank 3.5 px apart instead
+     of 20.
+   - Once a change of controls has been heard of, a screen matches the host
+     exactly. A player's own tank always does.
+   - The price is a teammate who changes their mind often. Tanks turn round at
+     once, so at 150 ms a teammate can be 90 px from where the host has them,
+     and moved unevenly in 28% of ticks instead of 11%. Those corrections glide
+     up to 120 px instead of the usual 48.
+   - `town_net_tests report` prints these figures.
 
 **Open**
 
@@ -155,6 +170,8 @@ handheld and a PC.
   tick or two. Drawing between ticks would even that out.
 - The cost on the handheld. An optimized PC build took under 0.2 ms a tick at
   150 ms, before the road search got faster.
+- Every connection so far delivers in order. On one that doesn't, a snapshot
+  that adds or removes a vehicle could arrive after a newer one and be ignored.
 - Players with different delays run different distances ahead, so their
   screens differ by that many ticks. Whether to even that out is undecided.
 

@@ -1229,7 +1229,13 @@ void TownSession::_ready() {
 // The session comes before the scene under the root, so vehicles are placed
 // before they pick their sprites. A frame can come between a scene change
 // and the tick that restarts replication.
-void TownSession::_process(double) {
+void TownSession::_process(double delta) {
+    place_vehicles();
+    if (get_tree()->paused) return;
+    for (Node* node : get_tree()->get_nodes_in_group("vehicles")) as_controlled_vehicle(node)->smoother.decay(delta);
+}
+
+void TownSession::place_vehicles() {
     SceneTree& tree = *get_tree();
     if (replication_ && client_scene_ != tree.get_current_scene()) return;
     std::optional<double> view;

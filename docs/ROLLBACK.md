@@ -75,7 +75,9 @@ are hard to trace.
 When a snapshot leaves an object out, to save bandwidth, that object can't
 keep its present state: it has to go back to the same tick as the others.
 Keep the client's own copy of the world at the last snapshot, step the copy to
-the new one, and then put in what arrived.
+the new one, and then put in what arrived. Take every snapshot in turn: an
+object may be in only one of them. Adding and removing objects can't be left
+out or lost, so those messages have to arrive, and in order.
 
 ### 6. Guess the others simply
 
@@ -93,7 +95,8 @@ When a guess was wrong, the simulated object jumps to where it belongs
 immediately. The drawing glides there over a few frames. Compare the old
 picture with the new timeline **at the same tick**: ordinary motion isn't an
 error. Never feed the drawn position back into the simulation. A very large
-correction is better shown as a jump.
+correction is better shown as a jump. How large depends on the game: something
+that can turn round at once is soon far from where it was guessed.
 
 ### 8. A tick may run many times, its effects once
 
@@ -123,6 +126,9 @@ waits.
   host. Players sitting side by side do.
 - **Make arrivals uneven in the test.** A test in perfect lockstep hides
   timing faults.
+- **Split what differs from the host in two.** A change the client hadn't
+  heard of yet is an honest wrong guess. A difference after the news arrived is
+  a bug, and there should be none.
 - **Use drivers who change their minds.** Steady ones make guessing look
   better than it is.
 
@@ -139,12 +145,14 @@ game keeps its own messages and rules.
 | `RollbackClient` | The whole client loop: clock, sending inputs, their history, going back, simulating to the present, effects once, smoothing |
 | `InputQueue` | The host's side of rule 4, and the report for rule 2 |
 | `SnapshotTiming` | The first fields of every snapshot |
-| `RollbackBody` | Something simulated and drawn, with its smoother |
+| [`RollbackBody`](../src/features/rollback_body.h) | Something simulated and drawn, with its smoother |
 | `RollbackGame` | What a game supplies, below |
 
 | A game supplies | Expected |
 |---|---|
-| `restore_snapshot` | Every body at the newest snapshot, with its last controls (rule 5) |
+| `restore_snapshot` | Every body in the snapshot at its state there, with its last controls (rule 5). Bodies are added and removed here. |
+| `has_partial_snapshots` | Optional: true if snapshots leave bodies out. The kit then keeps the client's own copy and restores each snapshot in turn. |
+| `save_state`, `load_state` | On each body, for that copy: everything a step reads or changes |
 | `collect_bodies` | All of them, in the host's order (rule 1). They have to outlive the tick. |
 | `apply_local_input` | The player's controls, from the bytes the game encoded |
 | `guess_controls` | Optional: something better than "the same as last time" (rule 6) |
@@ -159,10 +167,11 @@ The smallest complete example is the runners in
 
 ### Who follows it
 
-- **Time to Spare** follows all the rules. Every snapshot has every car, so
-  the second half of rule 5 doesn't come up.
+- **Time to Spare** sends every car in every snapshot, once a tick.
   `rally_net_tests report` prints what the drivers see for a range of delays.
-- **Town Sweep** has its own older loop. It simulates everything, but takes
-  the other vehicles only as far as the host's tick and the player's own tank
-  further, which breaks rule 1. Its snapshots leave vehicles out, so it needs
-  the second half of rule 5, which the kit doesn't have yet.
+- **Town Sweep** sends 20 snapshots a second and leaves out vehicles that
+  don't fit its budget. Enemies are guessed from the orders the host's AI gave
+  them. Shells aren't simulated: the host decides hits, and a shell is only
+  drawn. `town_net_tests report` prints what the two players see.
+- Town Sweep's `--predict` and `--replicate` options are older experiments in
+  one process, with loops of their own.

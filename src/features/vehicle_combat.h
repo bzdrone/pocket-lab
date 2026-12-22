@@ -7,8 +7,8 @@
 #include "engine/camera_2d.h"
 #include "engine/physics/character_body_2d.h"
 #include "features/navigation.h"
+#include "features/rollback_body.h"
 #include "features/tick_poses.h"
-#include "features/visual_smoothing.h"
 
 namespace pocket {
 
@@ -67,7 +67,7 @@ class Controller;
 
 // Vehicle state and weapon controls exposed to controllers and game rules.
 // The combat kit applies commands and owns movement, damage, and firing.
-class ControlledVehicle : public CharacterBody2D {
+class ControlledVehicle : public CharacterBody2D, public RollbackBody {
 public:
     using CharacterBody2D::CharacterBody2D;
 
@@ -79,8 +79,6 @@ public:
     PlayerInput last_input{};
     std::string unit_scene;
 
-    // Drawing only: hides prediction corrections when a session turns it on.
-    VisualSmoother smoother;
     // Drawing only: shown instead of the simulated pose when set.
     std::optional<VisualPose> view_pose;
     TickPoses tick_poses;
@@ -97,7 +95,8 @@ public:
         smoother.finish(tick, get_pose());
         tick_poses.finish();
     }
-    VisualPose get_pose() const { return {position, heading, turret_heading}; }
+    Node& get_rollback_node() override { return *this; }
+    VisualPose get_pose() const override { return {position, heading, turret_heading}; }
     VisualPose get_drawn_pose() const {
         const VisualPose base = view_pose.value_or(get_pose());
         const VisualPose& offset = smoother.get_offset();
@@ -111,6 +110,9 @@ public:
     // image includes gameplay fields that don't appear in the update.
     void save_prediction(StateBuffer& out) const { _save_state(out); }
     void restore_prediction(StateBuffer& in) { _load_state(in); }
+    // The same, with the state of the prediction controller.
+    void save_state(StateBuffer& out) const override;
+    void load_state(StateBuffer& in) override;
     virtual void save_update(StateBuffer& out) const = 0;
     virtual void apply_update(StateBuffer& in) = 0;
     // Shows a hit known only from received health: it happened after server
@@ -148,6 +150,9 @@ struct Drive {
 class Controller : public Node {
 public:
     explicit Controller(std::string name) : Node(std::move(name)) { add_to_group("controllers"); }
+
+    void save_prediction(StateBuffer& out) const { _save_state(out); }
+    void restore_prediction(StateBuffer& in) { _load_state(in); }
 
     virtual void possessed(const ControlledVehicle&) {}
     virtual void respawned(const ControlledVehicle&) {}

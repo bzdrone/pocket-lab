@@ -2744,8 +2744,8 @@ void run_town_net_tests(const char* resources) {
         CHECK(server.add_client(1, std::move(p2_pair.a)));
 
         Connection* c2_conn = p2_pair.b.get();
-        TownClient c1(std::move(p1_pair.b), opts);
-        TownClient c2(std::move(p2_pair.b), opts);
+        TownClient c1(std::move(p1_pair.b));
+        TownClient c2(std::move(p2_pair.b));
 
         ControlledVehicle* srv_p1 = find_slot_tank(server.world(), 0);
         ControlledVehicle* srv_p2 = find_slot_tank(server.world(), 1);
@@ -2781,7 +2781,7 @@ void run_town_net_tests(const char* resources) {
         CHECK((srv_p2->position - p2_start).length() > 10.0f);
         CHECK((c1_p1->position - srv_p1->position).length() < 1.0f);
         CHECK((c2_p2->position - srv_p2->position).length() < 1.0f);
-        CHECK(c1.stats().creates >= 2 && c2.stats().creates >= 2);
+        CHECK(c1.get_creates() >= 2 && c2.get_creates() >= 2);
         CHECK(server.stats().packets > 0 && server.stats().bytes > 0);
 
         // Disconnecting P2 lets P1 and server keep running cleanly.
@@ -2825,8 +2825,8 @@ void run_town_net_tests(const char* resources) {
         CHECK(server.add_client(0, std::move(p1_pair.a)));
         CHECK(server.add_client(1, std::move(delayed_srv_ptr)));
 
-        TownClient c1(std::move(p1_pair.b), opts);
-        TownClient c2(std::move(delayed_cli_ptr), opts);
+        TownClient c1(std::move(p1_pair.b));
+        TownClient c2(std::move(delayed_cli_ptr));
 
         ControlledVehicle* srv_p2 = find_slot_tank(server.world(), 1);
         ControlledVehicle* c2_p2 = find_slot_tank(c2_tree, 1);
@@ -3035,7 +3035,7 @@ void run_town_net_tests(const char* resources) {
         CHECK(view.change_scene_now("res://scenes/townsweep.scene", &err));
         CHECK(server.start(view, 2));
         CHECK(server.add_client(0, std::move(pair.a)));
-        TownClient client(std::move(pair.b), opts);
+        TownClient client(std::move(pair.b));
         ControlledVehicle* target = add_enemy_tank_ahead(server.world(), 90.0f);
         int heard = 0;
         for (int i = 0; i < 60; ++i) {
@@ -3066,7 +3066,7 @@ void run_town_net_tests(const char* resources) {
 
         CHECK(server.start(cA_tree, 2));
         CHECK(server.add_client(0, std::move(p1_pair.a)));
-        TownClient cA(std::move(p1_pair.b), opts);
+        TownClient cA(std::move(p1_pair.b));
 
         ControlledVehicle* srv_p1 = find_slot_tank(server.world(), 0);
         CHECK(srv_p1 != nullptr);
@@ -3144,7 +3144,7 @@ void run_town_net_tests(const char* resources) {
         cB_tree.audio().clear_pending();
 
         CHECK(server.add_client(1, std::move(p2_pair.a)));
-        TownClient cB(std::move(p2_pair.b), opts);
+        TownClient cB(std::move(p2_pair.b));
 
         for (int i = 0; i < 20; ++i) {
             server.step_tick();

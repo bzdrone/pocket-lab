@@ -21,6 +21,28 @@ enum class TownMsg : uint8_t { Input = 2, Snapshot = 3, TownCleared = 4, JoinCat
 enum class Change : uint8_t { Create = 0, Update = 1, Destroy = 2 };
 enum class Unit : uint8_t { Local = 0, Teammate = 1, Spawn = 2 };
 
+// The player's own tank has to feel exact, so its corrections fade fastest.
+constexpr real_t kOwnSmoothing = 20;
+constexpr real_t kOthersSmoothing = 10;
+// A teammate who turns round is off by twice the distance driven since: up
+// to 100 px with 150 ms each way. That is still better glided than jumped.
+constexpr real_t kOthersSnapDistance = 120;
+// Ticks after joining in which the clock may still jump.
+constexpr uint64_t kSettleTicks = 90;
+
+void put_input(StateBuffer& out, const PlayerInput& input) {
+    out.put(input.turn);
+    out.put(input.drive);
+    out.put(input.fire);
+}
+
+bool get_input(StateBuffer& in, PlayerInput* input) {
+    in.get(input->turn);
+    in.get(input->drive);
+    in.get(input->fire);
+    return in.ok();
+}
+
 void put_town_result(StateBuffer& out, const TownResult& r) {
     out.put(r.town_index);
     out.put_string(r.title);
@@ -124,6 +146,7 @@ bool TownServer::start(const SceneTree& host_tree, int player_slots) {
     tick_ = 0;
     send_phase_ = 0;
     broadcasted_results_ = 0;
+    late_commands_ = 0;
     stats_ = ReplicationStats{};
 
     world_ = std::make_unique<SceneTree>(host_tree.get_physics_ticks_per_second());
@@ -183,7 +206,7 @@ void TownServer::connect_arena_events() {
             for (auto& c : clients_) {
                 if (!c.conn || c.conn->get_state() == Connection::State::Closed) continue;
                 c.shots.put(identity_for(c.senders, shot.owner));
-                c.shots.put(shot.tick);
+                c.shots.put(tick_ + 1);  // the tick being run
                 c.shots.put(shot.at);
                 c.shots.put(shot.velocity);
                 c.shots.put(shot.life);
@@ -240,6 +263,7 @@ void TownServer::broadcast_town_cleared(const TownResult& result) {
 
 bool TownServer::send_snapshot(ClientSlot& client, uint64_t tick) {
     if (!world_ || !client.conn) return false;
+    if (client.initial_sent && client.sent_tick == tick) return true;
     const auto world_nodes = world_->get_nodes_in_group("vehicle_world");
     if (world_nodes.empty()) return true;
 
@@ -276,9 +300,7 @@ bool TownServer::send_snapshot(ClientSlot& client, uint64_t tick) {
             snapshot.put(s.known ? Change::Update : Change::Create);
             snapshot.put(s.id);
             if (!s.known) save_creation(snapshot, *body);
-            snapshot.put(body->last_input.turn);
-            snapshot.put(body->last_input.drive);
-            snapshot.put(body->last_input.fire);
+            put_input(snapshot, body->last_input);
             if (driver(*body)) {
                 const auto order = compute_intent(*body);
                 snapshot.put(order.valid);
@@ -334,8 +356,10 @@ bool TownServer::send_snapshot(ClientSlot& client, uint64_t tick) {
     const bool is_initial_sync = !client.initial_sent;
     StateBuffer out;
     out.put(TownMsg::Snapshot);
-    out.put(tick);
-    out.put(client.next_unacked_input_tick);
+    SnapshotTiming timing;
+    timing.tick = tick;
+    client.inputs.report_arrival(timing);
+    timing.write(out);
     out.put(static_cast<uint8_t>(is_initial_sync ? 1 : 0));
     out.put(static_cast<uint8_t>(status_changed ? 1 : 0));
     if (status_changed) {
@@ -368,6 +392,7 @@ bool TownServer::send_snapshot(ClientSlot& client, uint64_t tick) {
     stats_.peak_packet = std::max(stats_.peak_packet, out.size());
     stats_.save_us += micros(start);
     client.initial_sent = true;
+    client.sent_tick = tick;
     return true;
 }
 
@@ -385,19 +410,17 @@ void TownServer::step_tick() {
             TownMsg type{};
             in.get(type);
             if (!in.ok() || type != TownMsg::Input) continue;
-            TimedInput ti;
-            in.get(ti.client_tick);
-            in.get(ti.input.turn);
-            in.get(ti.input.drive);
-            in.get(ti.input.fire);
-            if (!in.ok()) continue;
-            if (c.input_queue.size() >= 6) c.input_queue.pop_front();
-            c.input_queue.push_back(ti);
+            uint64_t input_tick = 0;
+            PlayerInput input;
+            in.get(input_tick);
+            if (!get_input(in, &input)) continue;
+            StateBuffer checked;
+            put_input(checked, input);
+            if (!c.inputs.add(input_tick, checked, tick_ + 1)) ++late_commands_;
         }
         if (c.conn->get_state() == Connection::State::Closed) {
             c.conn.reset();
-            c.last_input = {};
-            c.input_queue.clear();
+            c.inputs.clear();
         }
     }
 
@@ -408,17 +431,7 @@ void TownServer::step_tick() {
     PlayerInput slot_inputs[2]{};
     for (auto& c : clients_) {
         if (c.slot < 0 || c.slot > 1) continue;
-        if (!c.conn) {
-            slot_inputs[c.slot] = {};
-            continue;
-        }
-        if (!c.input_queue.empty()) {
-            const TimedInput ti = c.input_queue.front();
-            c.input_queue.pop_front();
-            c.last_input = ti.input;
-            c.next_unacked_input_tick = std::max(c.next_unacked_input_tick, ti.client_tick + 1);
-        }
-        slot_inputs[c.slot] = c.last_input;
+        if (StateBuffer* input = c.inputs.take(tick_ + 1)) get_input(*input, &slot_inputs[c.slot]);
     }
 
     apply_town_commands(*world_, slot_inputs[0], slot_inputs[1]);
@@ -450,8 +463,7 @@ void TownServer::step_tick() {
 
 // --- TownClient ------------------------------------------------------------
 
-TownClient::TownClient(std::unique_ptr<Connection> conn, ReplicationOptions options)
-    : conn_(std::move(conn)), options_(options) {}
+TownClient::TownClient(std::unique_ptr<Connection> conn) : conn_(std::move(conn)) {}
 
 TownClient::~TownClient() = default;
 
@@ -471,7 +483,112 @@ bool TownClient::is_local_vehicle(const ControlledVehicle& body) const {
     return (local_slot_ == 0 && u == Unit::Local) || (local_slot_ == 1 && u == Unit::Teammate);
 }
 
-bool TownClient::apply_record(SceneTree& client_tree, StateBuffer& in, uint64_t tick) {
+void TownClient::forget_vehicles(SceneTree& client_tree) {
+    replicas_.clear();
+    if (auto* layer = static_cast<CosmeticLayer*>(client_tree.cosmetic_root)) {
+        layer->forget_before(UINT64_MAX);
+        while (layer->get_child_count()) layer->remove_child(layer->get_child(0));
+    }
+}
+
+void TownClient::handle_welcome(SceneTree& client_tree, const SessionWelcome& welcome) {
+    const bool re_welcome = welcomed_;
+    welcomed_ = true;
+    refused_ = false;
+    local_slot_ = welcome.slot;
+    unread_.clear();
+    rollback_.reset(welcome.server_tick, kTownStartLead);
+    settled_at_ = welcome.server_tick + kTownStartLead + kSettleTicks;
+    forget_vehicles(client_tree);
+    clear_town_results(client_tree);
+    if (re_welcome) enter_replica_town(client_tree, 0);
+}
+
+void TownClient::poll_network(SceneTree& client_tree) {
+    if (!conn_) return;
+    std::vector<std::string> incoming;
+    conn_->poll(&incoming);
+    for (const std::string& raw : incoming) {
+        if (is_session_message(raw)) {
+            SessionWelcome welcome;
+            const SessionMessage kind = read_session_message(raw, &welcome);
+            if (kind == SessionMessage::Refused) refused_ = true;
+            if (kind == SessionMessage::Welcome) handle_welcome(client_tree, welcome);
+            continue;
+        }
+
+        StateBuffer in;
+        in.assign_bytes(raw);
+        TownMsg type{};
+        in.get(type);
+        if (!in.ok() || !welcomed_) continue;
+
+        if (type == TownMsg::JoinCatchup) {
+            uint16_t count = 0;
+            in.get(count);
+            for (uint16_t i = 0; i < count && in.ok(); ++i) {
+                TownResult r;
+                if (get_town_result(in, r)) record_town_result(client_tree, std::move(r));
+            }
+        } else if (type == TownMsg::TownCleared) {
+            TownResult r;
+            if (get_town_result(in, r)) record_town_result(client_tree, std::move(r));
+        } else if (type == TownMsg::Snapshot) {
+            SnapshotTiming timing;
+            if (timing.read(in) && rollback_.on_snapshot(timing)) unread_.push_back({timing.tick, std::move(in)});
+        }
+    }
+}
+
+void TownClient::restore_snapshot(SceneTree& client_tree, uint64_t tick) {
+    while (!unread_.empty() && unread_.front().tick < tick) unread_.pop_front();
+    if (unread_.empty() || unread_.front().tick != tick) return;
+    StateBuffer in = std::move(unread_.front().rest);
+    unread_.pop_front();
+    Trace* trace = client_tree.sim_trace;
+    client_tree.sim_trace = nullptr;  // building a client's bots must not trace RNG draws
+    if (!read_snapshot(client_tree, in, tick) && bad_snapshots_++ == 0) {
+        std::fprintf(stderr, "town client: invalid snapshot at tick %llu\n", static_cast<unsigned long long>(tick));
+    }
+    client_tree.sim_trace = trace;
+    // Any of them may have appeared or gone.
+    for (auto& r : replicas_) {
+        if (!r.brain) continue;
+        Replica* target = lookup(static_cast<uint32_t>(r.intent.target));
+        r.brain->track_received_target(target ? target->body : nullptr);
+    }
+}
+
+bool TownClient::read_snapshot(SceneTree& client_tree, StateBuffer& in, uint64_t tick) {
+    uint8_t initial_sync = 0;
+    uint8_t has_status = 0;
+    in.get(initial_sync);
+    in.get(has_status);
+    if (!in.ok()) return false;
+    if (has_status) {
+        StateBuffer status;
+        if (!in.get_bytes(status)) return false;
+        uint32_t next_town = 0;
+        status.get(next_town);
+        if (!status.ok()) return false;
+        status.rewind();
+        if (town_index(client_tree) != next_town) forget_vehicles(client_tree);
+        if (!apply_town_status(client_tree, status, initial_sync != 0)) return false;
+    }
+
+    uint16_t record_count = 0;
+    in.get(record_count);
+    if (!in.ok()) return false;
+    for (uint16_t i = 0; i < record_count; ++i) {
+        StateBuffer record;
+        if (!in.get_bytes(record) || !read_record(client_tree, record, tick)) return false;
+    }
+    if (!read_shots(client_tree, in)) return false;
+    if (auto* layer = static_cast<CosmeticLayer*>(client_tree.cosmetic_root)) layer->forget_before(tick);
+    return true;
+}
+
+bool TownClient::read_record(SceneTree& client_tree, StateBuffer& in, uint64_t tick) {
     Change change{};
     uint32_t id = 0;
     in.get(change);
@@ -481,13 +598,11 @@ bool TownClient::apply_record(SceneTree& client_tree, StateBuffer& in, uint64_t 
     Replica* r = lookup(id);
     if (change == Change::Destroy) {
         if (!r) return false;
-        if (auto* layer = static_cast<CosmeticLayer*>(client_tree.cosmetic_root)) {
-            layer->add_burst(r->body->position, 24);
-        }
+        if (auto* layer = static_cast<CosmeticLayer*>(client_tree.cosmetic_root)) layer->add_burst(r->drawn, 24);
         Node* player = r->body->get_parent();
         player->get_parent()->remove_child(player);
         std::erase_if(replicas_, [id](const Replica& row) { return row.id == id; });
-        ++stats_.removes;
+        ++removes_;
         return true;
     }
 
@@ -501,342 +616,104 @@ bool TownClient::apply_record(SceneTree& client_tree, StateBuffer& in, uint64_t 
         r->brain = driver(*body);
         r->commands = static_cast<CommandController*>(body->get_parent()->get_node("Commands"));
         if (!r->commands) r->commands = body->get_parent()->add_child<CommandController>();
-        ++stats_.creates;
+        body->smoother.decay_rate = is_local_vehicle(*body) ? kOwnSmoothing : kOthersSmoothing;
+        if (!is_local_vehicle(*body)) body->smoother.snap_distance = kOthersSnapDistance;
+        ++creates_;
     }
 
-    if (!r || !in.ok()) return false;
-    in.get(r->input.turn);
-    in.get(r->input.drive);
-    in.get(r->input.fire);
+    PlayerInput input;
+    if (!r || !get_input(in, &input)) return false;
     if (r->brain) {
         in.get(r->intent.valid);
         if (r->intent.valid) in.get(r->intent.goal);
         in.get(r->intent.target);
     }
-    const uint64_t previous = r->received;
-    r->received = tick;
-    r->updated = true;
     r->body->apply_update(in);
+    if (r->brain) {
+        r->brain->follow_received_order(*r->body, r->intent.valid, r->intent.goal);
+        r->body->prediction_controller = r->brain;
+    } else {
+        r->commands->set_input(input);
+        r->body->prediction_controller = r->commands;
+    }
     // Shells are never predicted, so lower health is the first sign of a hit.
     const int health = r->body->get_health();
     if (change != Change::Create && health > 0 && health < r->received_health) {
-        r->body->show_received_hit(previous, tick);
+        r->body->show_received_hit(r->received, tick);
     }
+    r->received = tick;
     r->received_health = health;
-    r->received_position = r->body->position;
-    r->latest.clear();
-    r->body->save_prediction(r->latest);
+    r->drawn = r->body->position;
     return in.ok();
 }
 
-bool TownClient::handle_snapshot(SceneTree& client_tree, StateBuffer& in) {
-    uint64_t server_tick = 0;
-    uint64_t next_unacked = 0;
-    uint8_t initial_sync = 0;
-    uint8_t has_status = 0;
-    in.get(server_tick);
-    in.get(next_unacked);
-    in.get(initial_sync);
-    in.get(has_status);
-    if (!in.ok()) return false;
-    if (!reset_pending_ && server_tick < server_tick_.get_last()) return true;
-    reset_pending_ = false;
-
-    const auto start = Clock::now();
-    if (has_status) {
-        StateBuffer status_buf;
-        if (!in.get_bytes(status_buf)) return false;
-        uint32_t next_town = 0;
-        status_buf.get(next_town);
-        if (!status_buf.ok()) return false;
-        status_buf.rewind();
-        if (town_index(client_tree) != next_town) {
-            replicas_.clear();
-            if (auto* layer = static_cast<CosmeticLayer*>(client_tree.cosmetic_root)) {
-                layer->forget_before(UINT64_MAX);
-                while (layer->get_child_count()) layer->remove_child(layer->get_child(0));
-            }
-        }
-        if (!apply_town_status(client_tree, status_buf, initial_sync != 0)) return false;
+bool TownClient::read_shots(SceneTree& client_tree, StateBuffer& in) {
+    uint16_t count = 0;
+    in.get(count);
+    if (!in.ok() || count == 0) return in.ok();
+    StateBuffer shots;
+    if (!in.get_bytes(shots)) return false;
+    auto* layer = static_cast<CosmeticLayer*>(client_tree.cosmetic_root);
+    for (uint16_t i = 0; i < count; ++i) {
+        uint32_t id = 0;
+        FiredShot shot{};
+        shots.get(id);
+        shots.get(shot.tick);
+        shots.get(shot.at);
+        shots.get(shot.velocity);
+        shots.get(shot.life);
+        shots.get(shot.team);
+        shots.get(shot.bright);
+        if (!shots.ok()) return false;
+        const Replica* shooter = lookup(id);
+        if (!layer || (shooter && layer->was_shown(shooter->body, shot.tick))) continue;
+        const uint64_t ahead = client_tree.present_tick - std::min(client_tree.present_tick, shot.tick);
+        const double age = std::min(static_cast<double>(ahead) * client_tree.get_physics_delta(), 0.5);
+        layer->add_shot(shot.at, shot.velocity, shot.life, shot.team, shot.bright, age);
+        ++layer->late_shots;
     }
-
-    uint16_t record_count = 0;
-    in.get(record_count);
-    if (!in.ok()) return false;
-
-    Trace* trace = client_tree.sim_trace;
-    client_tree.sim_trace = nullptr;
-    for (uint16_t i = 0; i < record_count; ++i) {
-        StateBuffer rec_buf;
-        if (!in.get_bytes(rec_buf) || !apply_record(client_tree, rec_buf, server_tick)) {
-            client_tree.sim_trace = trace;
-            return false;
-        }
-    }
-    client_tree.sim_trace = trace;
-
-    uint16_t shot_count = 0;
-    in.get(shot_count);
-    if (!in.ok()) return false;
-    if (shot_count > 0) {
-        StateBuffer shots_buf;
-        if (!in.get_bytes(shots_buf)) return false;
-        auto* layer = static_cast<CosmeticLayer*>(client_tree.cosmetic_root);
-        const double dt = client_tree.get_physics_delta();
-        for (uint16_t i = 0; i < shot_count; ++i) {
-            uint32_t id = 0;
-            FiredShot shot{};
-            shots_buf.get(id);
-            shots_buf.get(shot.tick);
-            shots_buf.get(shot.at);
-            shots_buf.get(shot.velocity);
-            shots_buf.get(shot.life);
-            shots_buf.get(shot.team);
-            shots_buf.get(shot.bright);
-            if (!shots_buf.ok()) return false;
-            const auto* shooter = lookup(id);
-            if (!layer || (shooter && layer->was_shown(shooter->body, shot.tick))) continue;
-            const uint64_t ahead_ticks =
-                client_tree.present_tick > shot.tick ? (client_tree.present_tick - shot.tick) : 0;
-            const double age = std::clamp(static_cast<double>(ahead_ticks) * dt, 0.0, 0.5);
-            layer->add_shot(shot.at, shot.velocity, shot.life, shot.team, shot.bright, age);
-            ++layer->late_shots;
-        }
-    }
-
-    if (auto* layer = static_cast<CosmeticLayer*>(client_tree.cosmetic_root)) {
-        layer->forget_before(server_tick);
-    }
-
-    server_tick_.on_server_tick(server_tick);
-    next_unacked_input_tick_ = next_unacked;
-    for (const auto& r : replicas_) {
-        if (is_local_vehicle(*r.body) && r.updated) {
-            local_acked_tick_ = next_unacked;
-        }
-    }
-    while (!input_history_.empty() && input_history_.front().client_tick < local_acked_tick_) {
-        input_history_.pop_front();
-    }
-
-    stats_.restore_us += micros(start);
     return true;
 }
 
-void TownClient::poll_network(SceneTree& client_tree) {
-    if (!conn_) return;
-    std::vector<std::string> incoming;
-    conn_->poll(&incoming);
-    for (const std::string& raw : incoming) {
-        if (is_session_message(raw)) {
-            SessionWelcome welcome;
-            const SessionMessage kind = read_session_message(raw, &welcome);
-            if (kind == SessionMessage::Refused) {
-                refused_ = true;
-                continue;
-            }
-            if (kind != SessionMessage::Welcome) continue;
-
-            const bool re_welcome = welcomed_;
-            welcomed_ = true;
-            refused_ = false;
-            reset_pending_ = true;
-            local_slot_ = welcome.slot;
-            player_slots_ = welcome.slot_count;
-            replicas_.clear();
-            input_history_.clear();
-            server_tick_.reset(welcome.server_tick);
-            next_input_tick_ = 0;
-            next_unacked_input_tick_ = 0;
-            local_acked_tick_ = 0;
-            local_predicted_through_ = 0;
-            if (auto* layer = static_cast<CosmeticLayer*>(client_tree.cosmetic_root)) {
-                layer->forget_before(UINT64_MAX);
-                while (layer->get_child_count()) layer->remove_child(layer->get_child(0));
-            }
-            clear_town_results(client_tree);
-            if (re_welcome) enter_replica_town(client_tree, 0);
-            continue;
-        }
-
-        StateBuffer in;
-        in.assign_bytes(raw);
-        TownMsg type{};
-        in.get(type);
-        if (!in.ok()) continue;
-
-        if (type == TownMsg::JoinCatchup && welcomed_) {
-            uint16_t count = 0;
-            in.get(count);
-            for (uint16_t i = 0; i < count && in.ok(); ++i) {
-                TownResult r;
-                if (get_town_result(in, r)) record_town_result(client_tree, std::move(r));
-            }
-        } else if (type == TownMsg::TownCleared && welcomed_) {
-            TownResult r;
-            if (get_town_result(in, r)) record_town_result(client_tree, std::move(r));
-        } else if (type == TownMsg::Snapshot && welcomed_) {
-            handle_snapshot(client_tree, in);
-        }
+void TownClient::collect_bodies(SceneTree&, std::vector<RollbackBody*>& bodies) {
+    for (const Replica& r : replicas_) {
+        if (r.body->visible) bodies.push_back(r.body);
     }
 }
 
-void TownClient::predict(SceneTree& client_tree) {
-    const auto start = Clock::now();
-    const bool corrections = std::any_of(replicas_.begin(), replicas_.end(),
-                                         [](const Replica& r) { return r.updated; });
-    Vec2 origin{};
-    for (const auto& r : replicas_) {
-        if (is_local_vehicle(*r.body)) origin = r.received_position;
+void TownClient::apply_local_input(SceneTree&, StateBuffer& input) {
+    PlayerInput command;
+    if (!get_input(input, &command)) return;
+    for (Replica& r : replicas_) {
+        if (is_local_vehicle(*r.body)) r.commands->set_input(command);
     }
+}
 
-    bool refresh = corrections;
-    bool local_reset = false;
-    const uint64_t estimated_server_tick = server_tick_.get_estimate();
-    const uint64_t last_server_tick = server_tick_.get_last();
-    uint64_t remote_first = estimated_server_tick;
-    for (auto& r : replicas_) {
-        const bool is_local = is_local_vehicle(*r.body);
-        const bool distant =
-            unit_type(*r.body) == Unit::Spawn && (r.received_position - origin).length() > options_.radius;
-        const unsigned previous_rate = r.rate;
-        r.rate = 1;
-        if (options_.policy == PredictionPolicy::Local && !is_local) r.rate = 0;
-        if (distant && options_.policy == PredictionPolicy::Distance) r.rate = 0;
-        if (distant && options_.policy == PredictionPolicy::Reduced) r.rate = 2;
+void TownClient::send_input(uint64_t tick, const StateBuffer& input) {
+    if (!conn_ || !conn_->is_connected()) return;
+    StateBuffer msg;
+    msg.put(TownMsg::Input);
+    msg.put(tick);
+    msg.append(input);
+    conn_->send(msg.as_string_view(), Delivery::Unreliable);
+}
 
-        if (r.updated || (previous_rate && !r.rate) ||
-            (corrections && options_.rewind_all && r.rate != 0)) {
-            if (!r.updated) {
-                refresh = true;
-                r.latest.rewind();
-                r.body->restore_prediction(r.latest);
-            }
-            r.through = r.received;
-            if (is_local) local_reset = true;
-            if (r.brain && options_.use_intent) {
-                r.brain->follow_received_order(*r.body, r.intent.valid, r.intent.goal);
-                r.body->prediction_controller = r.brain;
-                if (r.intent.valid) ++stats_.orders;
-            } else {
-                r.commands->set_input(r.input);
-                r.body->prediction_controller = r.commands;
-            }
-            r.updated = false;
-            if (r.rate) ++stats_.rewinds;
-        }
-        if (r.brain) {
-            Replica* target = lookup(r.intent.target);
-            r.brain->track_received_target(target ? target->body : nullptr);
-        }
-        if (!is_local && r.rate != 0) remote_first = std::min(remote_first, r.through);
-    }
-
-    if (local_reset) local_predicted_through_ = local_acked_tick_;
-
-    if (refresh) {
-        client_tree.physics_space().finish_corrections();
-        size_t saved = 0;
-        for (const auto& r : replicas_) saved += r.latest.size();
-        stats_.checkpoint_bytes = std::max(stats_.checkpoint_bytes, saved);
-    }
-    stats_.restore_us += micros(start);
-
-    const auto predict_start = Clock::now();
-    const double dt = client_tree.get_physics_delta();
-    const int64_t unacked_offset =
-        static_cast<int64_t>(next_input_tick_) - 1 - static_cast<int64_t>(local_acked_tick_);
-    client_tree.present_tick =
-        last_server_tick + static_cast<uint64_t>(std::max<int64_t>(0, unacked_offset));
-
-    // Step remote replicas (enemies and teammates) across the estimated server horizon.
-    std::vector<Node*> group;
-    for (unsigned rate : {2u, 1u}) {
-        for (uint64_t end = remote_first + 1; end <= estimated_server_tick; ++end) {
-            group.clear();
-            for (auto& r : replicas_) {
-                if (is_local_vehicle(*r.body)) continue;
-                if (r.rate != rate || end < r.through + rate || !r.body->visible) continue;
-                group.push_back(r.body);
-                r.through = end;
-            }
-            if (group.empty()) continue;
-            stats_.steps += group.size();
-            if (rate == 2) stats_.half_steps += group.size();
-            client_tree.tick_role =
-                end == estimated_server_tick ? TickRole::Present : TickRole::Repredicted;
-            client_tree.step_prediction_group(group, end - 1, dt * rate);
-        }
-    }
-
-    // Step local player's vehicle across unacked inputs from local_predicted_through_.
-    Replica* local_replica = nullptr;
-    for (auto& r : replicas_) {
-        if (is_local_vehicle(*r.body) && r.body->visible) {
-            local_replica = &r;
-            break;
-        }
-    }
-    if (local_replica && local_replica->rate != 0) {
-        std::vector<Node*> local_group{local_replica->body};
-        for (size_t i = 0; i < input_history_.size(); ++i) {
-            const TimedInput& ti = input_history_[i];
-            if (ti.client_tick < local_predicted_through_) continue;
-            local_replica->commands->set_input(ti.input);
-            const bool is_present = (i + 1 == input_history_.size());
-            client_tree.tick_role = is_present ? TickRole::Present : TickRole::Repredicted;
-            const uint64_t step_tick =
-                ti.client_tick >= local_acked_tick_
-                    ? last_server_tick + (ti.client_tick - local_acked_tick_)
-                    : last_server_tick;
-            client_tree.step_prediction_group(local_group, step_tick, dt);
-            ++stats_.steps;
-            ++local_replica->through;
-            local_predicted_through_ = ti.client_tick + 1;
-        }
-    }
-
-    client_tree.tick_role = TickRole::Live;
-    stats_.predict_us += micros(predict_start);
+InputLead::Pace TownClient::get_pace(uint64_t next_tick) const {
+    return !playing_ || next_tick < settled_at_ ? InputLead::Pace::Still : InputLead::Pace::Moving;
 }
 
 void TownClient::advance_tick(SceneTree& client_tree) {
-    const auto start_time = Clock::now();
-    const double before = stats_.restore_us + stats_.predict_us;
-
     poll_network(client_tree);
-    if (!welcomed_) {
-        if (auto* match = find_match(&client_tree)) match->step_client(client_tree.get_physics_delta());
-        client_tree.finish_client_tick();
-        return;
-    }
-
-    const PlayerInput local_input =
-        client_tree.paused ? PlayerInput{} : collect_town_slot_input(client_tree, local_slot_);
-    if (conn_ && conn_->is_connected()) {
-        StateBuffer msg;
-        msg.put(TownMsg::Input);
-        msg.put(next_input_tick_);
-        msg.put(local_input.turn);
-        msg.put(local_input.drive);
-        msg.put(local_input.fire);
-        conn_->send(msg.as_string_view(), Delivery::Unreliable);
-    }
-    if (input_history_.size() >= 64) input_history_.pop_front();
-    input_history_.push_back({next_input_tick_, local_input});
-    ++next_input_tick_;
-
-    server_tick_.advance();
-
-    if (auto* match = find_match(&client_tree)) {
-        match->step_client(client_tree.get_physics_delta());
-        predict(client_tree);
+    Match* match = find_match(&client_tree);
+    if (match) match->step_client(client_tree.get_physics_delta());
+    if (welcomed_ && match) {
+        playing_ = match->is_playing();
+        StateBuffer input;
+        put_input(input, client_tree.paused ? PlayerInput{} : collect_town_slot_input(client_tree, local_slot_));
+        rollback_.advance(client_tree, input);
+        for (Replica& r : replicas_) r.drawn = r.body->get_drawn_pose().position;
     }
     client_tree.finish_client_tick();
-
-    const double rollback = stats_.restore_us + stats_.predict_us - before;
-    stats_.worst_rollback_us = std::max(stats_.worst_rollback_us, rollback);
-    stats_.worst_us = std::max(stats_.worst_us, micros(start_time));
 }
 
 // --- TownNetSession --------------------------------------------------------

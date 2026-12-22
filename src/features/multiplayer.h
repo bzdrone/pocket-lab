@@ -109,9 +109,11 @@ public:
 
     // Starts over with inputs from `next_tick` on.
     void reset(uint64_t next_tick);
-    // The server's report on the input for `input_tick`. Inputs sent before
-    // the last change say nothing about the lead now, and are ignored.
-    void on_arrival(uint64_t input_tick, int margin);
+    // The server's report on the last `ticks` ticks: the input for
+    // `input_tick` had the least to spare, and in `late_ticks` of them one
+    // was too late. Inputs sent before the last change say nothing about the
+    // lead now, and are ignored.
+    void on_arrival(uint64_t input_tick, int margin, int ticks = 1, int late_ticks = 1);
     // How many ticks the input clock moves this tick: 1, 0 to hold, or more
     // to catch up. `next_tick` is the next input's tick.
     int advance(uint64_t next_tick, Pace pace);
@@ -126,11 +128,11 @@ public:
     const Changes& get_changes() const { return changes_; }
 
 private:
-    static constexpr int kWindow = 120;       // reports to judge a margin by
+    static constexpr int kWindow = 120;       // reported ticks to judge a margin by
     static constexpr int kStillWindow = 40;
     static constexpr int kMaxWindow = 960;
     static constexpr int kJump = 15;          // catch up further than this in one go
-    // Late reports that show a slower connection, and the ticks to wait for them.
+    // Late ticks that show a slower connection, and how long to wait for them.
     static constexpr int kLateReports = 3;
     static constexpr int kLateWait = 6;
 

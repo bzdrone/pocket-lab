@@ -178,8 +178,8 @@ respawn, or a vehicle being hidden, drops it too.
 A smoothed vehicle is drawn a little away from its simulated place while it
 glides. Shells still leave from the simulated muzzle, and collision shapes
 show simulated positions. Vehicles the client doesn't predict have no error
-to smooth; see [below](#interpolating-snapshots). Networked matches don't
-use smoothing.
+to smooth; see [below](#interpolating-snapshots). Networked matches always
+smooth, at the same rates. There a teammate glides from up to 120 units away.
 
 `ctest --preset windows-debug -R town_sweep_smoothing` compares runs with
 and without it. For what each fade rate buys and costs, run

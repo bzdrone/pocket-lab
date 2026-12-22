@@ -527,7 +527,8 @@ conditions tested. The article can leave the choice of policy open.
      and jump; 20 leaves visible steps.
    - **Open:** a hand playtest of P2 in that case, and of P1's rate, which
      the headless runs barely exercise because P1 is almost never corrected.
-     Networked matches (`TownClient`) don't use smoothing yet.
+   - Networked matches (`TownClient`) smooth through the kit's
+     [rollback loop](../../docs/ROLLBACK.md).
 2. **Slice 2 — Snapshot interpolation for non-predicted remotes (`--interp-remotes`):**
    - Implemented in `src/features/snapshot_buffer.{h,cpp}` and
      `TownReplication::present()`; see

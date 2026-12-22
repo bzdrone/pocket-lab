@@ -353,6 +353,17 @@ add_test(NAME town_sweep_smoothing COMMAND combat_tests --town-smoothing "${CMAK
 add_test(NAME town_sweep_interpolation COMMAND combat_tests --town-interpolation "${CMAKE_CURRENT_BINARY_DIR}")
 add_test(NAME town_sweep_render_interpolation COMMAND combat_tests --town-render "${CMAKE_CURRENT_BINARY_DIR}")
 add_test(NAME town_sweep_net COMMAND combat_tests --town-net "${CMAKE_CURRENT_BINARY_DIR}")
+add_executable(town_net_tests
+    tests/town_net_tests.cpp
+    games/town_sweep/town_sweep.cpp
+    games/town_sweep/town_replication.cpp
+    games/town_sweep/town_net.cpp)
+target_include_directories(town_net_tests PRIVATE ${CMAKE_SOURCE_DIR})
+target_link_libraries(town_net_tests PRIVATE pocket_game_common pocket_vehicle_combat pocket_multiplayer)
+add_dependencies(town_net_tests pocket_scenes)
+foreach(part agree even shells long_game)
+    add_test(NAME town_net_${part} COMMAND town_net_tests ${part})
+endforeach()
 add_executable(multiplayer_tests tests/multiplayer_tests.cpp)
 target_include_directories(multiplayer_tests PRIVATE ${CMAKE_SOURCE_DIR})
 target_link_libraries(multiplayer_tests PRIVATE pocket_multiplayer)
