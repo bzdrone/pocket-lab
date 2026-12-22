@@ -16,6 +16,7 @@
 #include "engine/scene_tree.h"
 #include "features/multiplayer.h"
 #include "features/rollback.h"
+#include "tests/late_input_rig.h"
 
 using namespace pocket;
 
@@ -204,84 +205,7 @@ void test_input_lead() {
     CHECK(counting.holds == 0 && counting.last_margin == InputLead::kTarget);
 }
 
-// A connection with uneven, in-order delivery, in milliseconds one way.
-struct UnevenLink {
-    const char* name;
-    double delay, jitter;       // the shortest trip, and the mean on top
-    double spike_chance, spike; // now and then a trip takes up to this much longer
-    double wander;              // the shortest trip itself rises and falls by this
-    double loss;
-};
-
-struct LeadReport {
-    double held = 0, caught_up = 0, reversals = 0;  // per minute
-    double late = 0;                                // percent of inputs
-    double margin = 0;                              // mean ticks early
-};
-
-// Runs a real InputLead over it for `minutes`, after 20 seconds to settle.
-LeadReport run_lead(const UnevenLink& net, int minutes) {
-    unsigned random = 7;
-    const auto chance = [&random] {
-        random = random * 1664525u + 1013904223u;
-        return (static_cast<double>(random >> 8) + 0.5) / (1u << 24);
-    };
-    const auto trip = [&](uint64_t now) {
-        double ms = net.delay - net.jitter * std::log(chance());
-        ms += net.wander * (1 + std::sin(static_cast<double>(now) / 1200));
-        if (chance() < net.spike_chance) ms += chance() * net.spike;
-        return ms * 60 / 1000;
-    };
-    struct Packet {
-        double at = 0;
-        uint64_t tick = 0;
-        int margin = 0;
-    };
-    std::deque<Packet> inputs, reports;
-    double last_input = 0, last_report = 0;
-    InputLead lead;
-    uint64_t next = 12;
-    lead.reset(next);
-    constexpr uint64_t kSettle = 1200;
-    const uint64_t end = kSettle + static_cast<uint64_t>(minutes) * 3600;
-    InputLead::Changes before;
-    LeadReport report;
-    double arrived = 0, late = 0;
-    for (uint64_t server = 0; server < end; ++server) {
-        if (server == kSettle) before = lead.get_changes();
-        Packet worst;
-        for (; !inputs.empty() && inputs.front().at <= static_cast<double>(server); inputs.pop_front()) {
-            const uint64_t tick = inputs.front().tick;
-            const int margin = static_cast<int>(tick) - static_cast<int>(server);
-            if (worst.tick == 0 || margin < worst.margin) worst = {0, tick, margin};
-            if (server < kSettle) continue;
-            ++arrived;
-            late += margin < 0;
-            report.margin += margin;
-        }
-        if (worst.tick != 0 && chance() >= net.loss) {
-            last_report = std::max(last_report, static_cast<double>(server) + trip(server));
-            reports.push_back({last_report, worst.tick, worst.margin});
-        }
-        for (; !reports.empty() && reports.front().at <= static_cast<double>(server); reports.pop_front()) {
-            lead.on_arrival(reports.front().tick, reports.front().margin);
-        }
-        for (int steps = lead.advance(next, InputLead::Pace::Moving); steps > 0; --steps, ++next) {
-            if (chance() < net.loss) continue;
-            last_input = std::max(last_input, static_cast<double>(server) + trip(server));
-            inputs.push_back({last_input, next, 0});
-        }
-    }
-    const InputLead::Changes& after = lead.get_changes();
-    report.held = static_cast<double>(after.held - before.held) / minutes;
-    report.caught_up = static_cast<double>(after.caught_up - before.caught_up) / minutes;
-    report.reversals = static_cast<double>(after.reversals - before.reversals) / minutes;
-    report.late = 100 * late / arrived;
-    report.margin /= arrived;
-    return report;
-}
-
-constexpr UnevenLink kConnections[] = {
+constexpr late_input::UnevenLink kConnections[] = {
     {"wired", 15, 1, 0, 0, 0, 0},
     {"home Wi-Fi", 20, 4, 0.002, 40, 0, 0.002},
     {"busy Wi-Fi", 30, 8, 0.01, 80, 0, 0.01},
@@ -291,23 +215,264 @@ constexpr UnevenLink kConnections[] = {
 
 // The clock settles instead of slowing down and speeding up in turns.
 void test_input_lead_does_not_hunt() {
-    for (const UnevenLink& net : kConnections) {
-        const LeadReport report = run_lead(net, 20);
+    for (const late_input::UnevenLink& net : kConnections) {
+        const late_input::Report report = late_input::run(net, 20 * 3600);
         CHECK(report.late < 0.5);
         CHECK(report.reversals < 3);
     }
-    CHECK(run_lead(kConnections[0], 20).held < 0.2);
+    CHECK(late_input::run(kConnections[0], 20 * 3600).held < 0.2);
 }
 
 // Prints how often the clock changes speed on made-up connections. Not a
 // test: run it by hand with multiplayer_tests --lead-report.
 void print_lead_report() {
-    for (const UnevenLink& net : kConnections) {
-        const LeadReport r = run_lead(net, 60);
+    for (const late_input::UnevenLink& net : kConnections) {
+        const late_input::Report r = late_input::run(net, 60 * 3600);
         std::printf("%-16s per minute: %4.1f held, %4.1f caught up, %4.1f reversals | late %.2f%% | "
                     "%.1f ticks early on average\n",
                     net.name, r.held, r.caught_up, r.reversals, r.late, r.margin);
     }
+}
+
+// What happens to late inputs. The loss is left out: a lost input is lost to
+// all of these alike.
+late_input::Report run_reliable(late_input::UnevenLink net, const late_input::Setup& setup, int minutes) {
+    net.loss = 0;
+    return late_input::run(net, static_cast<uint64_t>(minutes) * 3600, setup);
+}
+
+constexpr InputLead::Goal kAllOnTime{};
+constexpr InputLead::Goal kMostOnTime{0.98, 0};
+constexpr InputLead::Goal kOnTimeOnAverage{0.5, 0};
+
+// One slow trip at every point of the script, or a connection that stays
+// slower from there on, over a steady 33 ms connection.
+late_input::Report run_events(late_input::Handler handler, double spike, double slower) {
+    using namespace late_input;
+    const UnevenLink steady{"steady", 33, 0, 0, 0, 0, 0};
+    Report sum;
+    for (uint64_t at = 0; at < kCycle; ++at) {
+        Setup setup;
+        setup.handler = handler;
+        setup.event_at = kSettle + at;
+        setup.spike = spike;
+        setup.slower = slower;
+        const Report r = run(steady, 2 * kCycle, setup);
+        sum.taps += r.taps;
+        sum.taps_lost += r.taps_lost;
+        sum.path_error += r.path_error / static_cast<double>(kCycle);
+        sum.worst_path_error = std::max(sum.worst_path_error, r.worst_path_error);
+        sum.snaps += r.snaps * 2 * kCycle / 3600 / kCycle;  // per event
+        sum.worst_snap = std::max(sum.worst_snap, r.worst_snap);
+        sum.late += r.late * 2 * kCycle / 100 / kCycle;     // inputs per event
+    }
+    return sum;
+}
+
+// Prints what late inputs do to a car and to a character. Run it by hand
+// with multiplayer_tests --late-input-report.
+void print_late_input_report() {
+    using namespace late_input;
+    std::printf("Steering goals: lead over the host, and what it costs\n");
+    const std::pair<const char*, InputLead::Goal> goals[] = {
+        {"all on time", kAllOnTime}, {"98% on time", kMostOnTime}, {"on average", kOnTimeOnAverage}};
+    for (const UnevenLink& net : kConnections) {
+        for (const auto& [name, goal] : goals) {
+            Setup setup;
+            setup.goal = goal;
+            const Report r = run_reliable(net, setup, 60);
+            std::printf("  %-16s %-12s lead %4.1f ticks | margin %4.1f | late %6.2f%%, over %d ticks %5.2f%% | "
+                        "per minute %4.1f held, %4.1f caught up, %4.1f reversals\n",
+                        net.name, name, r.lead, r.margin, r.late, static_cast<int>(Host::kWindow), r.beyond_window,
+                        r.held, r.caught_up, r.reversals);
+        }
+    }
+
+    std::printf("\nA car, steering for all on time: one event at each point of a 4-second script\n");
+    const std::pair<const char*, Handler> queues[] = {{"drop and repeat", Handler::Repeat},
+                                                      {"apply next", Handler::ApplyNext}};
+    const auto print_events = [&](const char* what, double ticks, double spike, double slower) {
+        for (const auto& [name, handler] : queues) {
+            const Report r = run_events(handler, spike, slower);
+            std::printf("  %-13s %2.0f ticks  %-16s late %4.1f | taps lost %3d of %d | path off %5.1f px, worst %5.1f | "
+                        "%4.1f snaps, worst %5.1f px\n",
+                        what, ticks, name, r.late, r.taps_lost, r.taps, r.path_error, r.worst_path_error, r.snaps,
+                        r.worst_snap);
+        }
+    };
+    for (const double spike : {2, 3, 4, 6, 9}) print_events("one slow trip", spike, spike, 0);
+    for (const double slower : {2, 3, 4, 6, 9}) print_events("stays slower", slower, 0, slower);
+
+    const auto print_mover = [&](Mover mover, const std::vector<std::pair<const char*, std::pair<InputLead::Goal, Handler>>>& rows) {
+        for (const UnevenLink& net : kConnections) {
+            for (const auto& [name, how] : rows) {
+                Setup setup;
+                setup.mover = mover;
+                setup.goal = how.first;
+                setup.handler = how.second;
+                const Report r = run_reliable(net, setup, 60);
+                std::printf("  %-16s %-26s lead %4.1f | taps lost %4d of %d | path off %5.2f px, worst %5.1f | "
+                            "%5.1f snaps a minute, worst %5.1f px | uneven for others %5.2f%% | replayed %.2f a tick\n",
+                            net.name, name, r.lead, r.taps_lost, r.taps, r.path_error, r.worst_path_error, r.snaps,
+                            r.worst_snap, r.uneven, r.replayed);
+            }
+        }
+    };
+    std::printf("\nA car over the same connections\n");
+    print_mover(Mover::Car, {{"all on time, drop", {kAllOnTime, Handler::Repeat}},
+                             {"all on time, apply next", {kAllOnTime, Handler::ApplyNext}},
+                             {"98%, drop", {kMostOnTime, Handler::Repeat}},
+                             {"98%, apply next", {kMostOnTime, Handler::ApplyNext}},
+                             {"average, drop", {kOnTimeOnAverage, Handler::Repeat}}});
+    std::printf("\nA character over the same connections\n");
+    print_mover(Mover::Character, {{"all on time, drop", {kAllOnTime, Handler::Repeat}},
+                                   {"average, drop", {kOnTimeOnAverage, Handler::Repeat}},
+                                   {"average, move on inputs", {kOnTimeOnAverage, Handler::OnInput}},
+                                   {"average, rewind", {kOnTimeOnAverage, Handler::Rewind}}});
+
+    std::printf("\nRewinding a character next to things that move\n");
+    const auto print_crossing = [](const char* what, const Corridor& start, int late_ticks) {
+        const Corridor truth = cross(start, late_ticks, Replay::OnTime), alone = cross(start, late_ticks, Replay::Character);
+        std::printf("  %-28s %d ticks late | on time: at %.0f | rewound alone: at %.0f%s | crate %.0f, should be %.0f | "
+                    "everything rewound: %s\n",
+                    what, late_ticks, truth.character, alone.character, alone.overlaps() ? ", overlapping" : "",
+                    alone.crate, truth.crate, cross(start, late_ticks, Replay::Everything) == truth ? "exact" : "differs");
+    };
+    Corridor empty, crossing, crate;
+    crossing.cart_y = -36;
+    crate.crate = 35;
+    print_crossing("nothing there", empty, 6);
+    print_crossing("a cart in the way now", crossing, 6);
+    print_crossing("a cart that was in the way", crossing, 8);
+    print_crossing("a crate to push", crate, 6);
+}
+
+// The host may use a late input on the next tick instead of dropping it.
+void test_input_queue_applies_late_inputs_next() {
+    const auto make = [](int value) {
+        StateBuffer input;
+        input.put(value);
+        return input;
+    };
+    const auto take = [](InputQueue& queue, uint64_t tick) {
+        int value = -1;
+        if (StateBuffer* input = queue.take(tick)) input->get(value);
+        return value;
+    };
+    // A tap in tick 12 arrives with everything up to 13, in time for 13.
+    for (const InputQueue::Late late : {InputQueue::Late::Drop, InputQueue::Late::ApplyNext}) {
+        const bool next = late == InputQueue::Late::ApplyNext;
+        InputQueue queue(late);
+        CHECK(queue.add(10, make(0), 10) && take(queue, 10) == 0);
+        CHECK(take(queue, 11) == 0 && take(queue, 12) == 0);
+        CHECK(queue.add(11, make(0), 13) == next);
+        CHECK(queue.add(12, make(1), 13) == next);
+        CHECK(queue.add(13, make(0), 13));
+        CHECK(take(queue, 13) == (next ? 1 : 0));
+        CHECK(queue.get_input_tick() == (next ? 12u : 13u));
+        CHECK(queue.add(14, make(0), 14) && take(queue, 14) == 0);
+        CHECK(queue.add(15, make(0), 15) && take(queue, 15) == 0);
+        CHECK(queue.get_input_tick() == 15);  // back on time
+        // Either way the client hears that they were late.
+        SnapshotTiming timing;
+        queue.report_arrival(timing);
+        CHECK(timing.arrival_margin == -2 && timing.late_ticks == 1);
+    }
+
+    // Every input a tick late: used a tick late, not lost.
+    InputQueue queue(InputQueue::Late::ApplyNext);
+    for (uint64_t now = 11; now < 20; ++now) {
+        CHECK(queue.add(now - 1, make(static_cast<int>(now)), now));
+        CHECK(take(queue, now) == static_cast<int>(now) && queue.get_input_tick() == now - 1);
+    }
+    CHECK(queue.add(18, make(99), 20) && take(queue, 20) == 19);  // a duplicate changes nothing
+    // Only so late. clear() keeps the choice.
+    queue.clear();
+    CHECK(!queue.add(30, make(5), 31 + InputQueue::kMaxShift));
+    CHECK(queue.add(31, make(6), 31 + InputQueue::kMaxShift));
+    CHECK(take(queue, 31 + InputQueue::kMaxShift) == 6);
+}
+
+// Letting inputs be late brings the client closer to the host, without
+// hunting, and the late ones stay within reach.
+void test_steering_goals() {
+    for (const late_input::UnevenLink& net : kConnections) {
+        late_input::Setup setup;
+        const late_input::Report all = run_reliable(net, setup, 20);
+        setup.goal = kMostOnTime;
+        const late_input::Report most = run_reliable(net, setup, 20);
+        setup.goal = kOnTimeOnAverage;
+        const late_input::Report average = run_reliable(net, setup, 20);
+        CHECK(all.lead > most.lead + 0.5 && most.lead > average.lead + 0.5);
+        CHECK(most.late < 2 && average.late > 2 * most.late);
+        CHECK(std::abs(average.margin) < 1);
+        CHECK(average.beyond_window < 0.2);
+        CHECK(most.reversals < 3 && average.reversals < 3);
+    }
+    // It keeps up with a connection that slows down, too.
+    late_input::Setup slower;
+    slower.goal = kOnTimeOnAverage;
+    slower.event_at = late_input::kSettle;
+    slower.slower = 9;
+    const late_input::Report report = late_input::run(kConnections[0], 3600, slower);
+    CHECK(report.lead > 9 && std::abs(report.margin) < 1);
+}
+
+// A car can't be replayed alone. Using late inputs on the next tick saves
+// the taps, and helps most when the connection has become slower.
+void test_late_inputs_for_a_car() {
+    using late_input::Handler;
+    const late_input::Report drop = run_events(Handler::Repeat, 4, 0), next = run_events(Handler::ApplyNext, 4, 0);
+    CHECK(drop.taps_lost > 0 && next.taps_lost == 0);
+    CHECK(next.path_error < drop.path_error && next.snaps <= drop.snaps);
+    const late_input::Report slow_drop = run_events(Handler::Repeat, 0, 4);
+    const late_input::Report slow_next = run_events(Handler::ApplyNext, 0, 4);
+    CHECK(slow_drop.taps_lost > 0 && slow_next.taps_lost == 0);
+    CHECK(slow_next.path_error < slow_drop.path_error / 2);
+}
+
+// A lone character can use late inputs: it follows its controls although
+// many are late. Dropping them at the same lead does not work.
+void test_late_inputs_for_a_character() {
+    using late_input::Handler;
+    for (const late_input::UnevenLink& net : kConnections) {
+        late_input::Setup setup;
+        setup.mover = late_input::Mover::Character;
+        setup.goal = kOnTimeOnAverage;
+        const late_input::Report drop = run_reliable(net, setup, 20);
+        CHECK(drop.taps_lost > 10 && drop.snaps > 2 && drop.path_error > 0.5);
+        setup.handler = Handler::OnInput;
+        const late_input::Report moved = run_reliable(net, setup, 20);
+        CHECK(moved.taps_lost == 0 && moved.snaps == 0 && moved.path_error == 0);
+        setup.handler = Handler::Rewind;
+        const late_input::Report rewound = run_reliable(net, setup, 20);
+        CHECK(rewound.taps_lost <= 1 && rewound.snaps < 0.2 && rewound.path_error < 0.1);
+        // Others see it: less often when it's rewound.
+        CHECK(rewound.uneven > 0 && moved.uneven > rewound.uneven);
+        CHECK(rewound.replayed < 1);
+    }
+}
+
+// Rewinding one character is exact among things that never move. Next to
+// something that moves it isn't: the character goes through a cart that was
+// there, ends up inside one that is, or doesn't push what it should have.
+void test_rewinding_one_character_near_moving_things() {
+    using late_input::Corridor;
+    using late_input::Replay;
+    const auto check = [](const Corridor& start, int late, bool same, bool overlaps) {
+        const Corridor truth = cross(start, late, Replay::OnTime);
+        const Corridor alone = cross(start, late, Replay::Character);
+        CHECK((alone == truth) == same);
+        CHECK(!truth.overlaps() && alone.overlaps() == overlaps);
+        CHECK(cross(start, late, Replay::Everything) == truth);
+    };
+    Corridor empty, crossing, crate;
+    crossing.cart_y = -36;
+    crate.crate = 35;
+    for (int late = 1; late <= 8; ++late) check(empty, late, true, false);
+    check(crossing, 6, false, true);   // inside the cart
+    check(crossing, 8, false, false);  // through where it was
+    check(crate, 6, false, true);      // not pushed
 }
 
 // The smallest game on the kit's rollback: runners on a line, each with a
@@ -706,12 +871,21 @@ int main(int argc, char** argv) {
         print_lead_report();
         return 0;
     }
+    if (argc > 1 && std::strcmp(argv[1], "--late-input-report") == 0) {
+        print_late_input_report();
+        return 0;
+    }
     test_session_messages();
     test_slot_table();
     test_server_tick_estimate();
     test_input_lead();
     test_input_lead_does_not_hunt();
     test_input_queue();
+    test_input_queue_applies_late_inputs_next();
+    test_steering_goals();
+    test_late_inputs_for_a_car();
+    test_late_inputs_for_a_character();
+    test_rewinding_one_character_near_moving_things();
     test_rollback();
     test_rollback_with_partial_snapshots();
     test_rollback_waits_for_a_quiet_host();

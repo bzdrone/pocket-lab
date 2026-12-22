@@ -141,6 +141,7 @@ void ServerTickEstimate::advance() { since_ = std::min(since_ + 1, kMaxTicksAhea
 
 void InputLead::begin_window() {
     worst_ = std::numeric_limits<int>::max();
+    margins_.clear();
     reports_ = 0;
     late_reports_ = 0;
     late_wait_ = 0;
@@ -149,7 +150,7 @@ void InputLead::begin_window() {
 void InputLead::reset(uint64_t next_tick) {
     const Changes changes = changes_;
     const int last_change = last_change_;
-    *this = {};
+    *this = InputLead(goal_);
     changes_ = changes;
     last_change_ = last_change;
     counts_from_ = next_tick;
@@ -166,12 +167,55 @@ void InputLead::count_change(int ticks) {
 
 void InputLead::on_arrival(uint64_t input_tick, int margin, int ticks, int late_ticks) {
     if (catch_up_ > 0 || input_tick < counts_from_) return;
+    if (!is_strict()) {
+        margins_.push_back(margin);
+        return;
+    }
     worst_ = std::min(worst_, margin);
     reports_ += ticks;
     if (margin < 0) late_reports_ += std::max(late_ticks, 1);
 }
 
+// The rarer late inputs should be, the longer it takes to judge them.
+int InputLead::get_share_window() const {
+    return static_cast<int>(std::clamp(kLateSamples / (1 - goal_.on_time), double{kWindow}, double{kMaxWindow}));
+}
+
+// The margin that the goal's share of the latest inputs had, or more.
+int InputLead::get_margin_reached(size_t latest) const {
+    std::vector<int> sorted(margins_.end() - static_cast<std::ptrdiff_t>(latest), margins_.end());
+    const auto late = static_cast<std::ptrdiff_t>((1 - goal_.on_time) * static_cast<double>(latest));
+    std::nth_element(sorted.begin(), sorted.begin() + late, sorted.end());
+    return sorted[static_cast<size_t>(late)];
+}
+
+// Sets catch_up_ or ease_ if the goal's share of inputs is off its margin.
+void InputLead::judge_share() {
+    // Half of the latest far too late: the connection has slowed down.
+    if (margins_.size() >= kRecent) {
+        const auto far_late = std::count_if(margins_.end() - kRecent, margins_.end(),
+                                            [this](int margin) { return margin < goal_.margin - kSlack; });
+        if (far_late * 2 > kRecent) {
+            catch_up_ = goal_.margin - get_margin_reached(kRecent);
+            ease_ = 0;
+            begin_window();
+            return;
+        }
+    }
+    if (ease_ > 0 || margins_.size() < static_cast<size_t>(get_share_window())) return;
+    const int excess = get_margin_reached(margins_.size()) - goal_.margin;
+    begin_window();
+    if (excess < 0) {
+        catch_up_ = -excess;
+    } else if (excess > kSlack) {
+        ease_ = excess;
+        ease_gap_ = std::clamp(kWindow / ease_, 2, 12);
+        ease_wait_ = ease_gap_;
+    }
+}
+
 int InputLead::advance(uint64_t next_tick, Pace pace) {
+    if (!is_strict() && catch_up_ == 0) judge_share();
     if (late_reports_ > 0) {
         ease_ = 0;
         const bool slower = pace != Pace::Moving || late_reports_ >= kLateReports;

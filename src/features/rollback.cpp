@@ -36,7 +36,8 @@ bool InputQueue::add(uint64_t tick, const StateBuffer& input, uint64_t now) {
     if (margin < 0) {
         if (late_at_ != now && late_ticks_ < UINT8_MAX) ++late_ticks_;
         late_at_ = now;
-        return false;
+        if (late_ == Late::Drop || tick + kMaxShift < now) return false;
+        if (has_last_ && tick <= last_tick_) return true;  // a duplicate
     }
     if (!queue_.empty() && tick <= queue_.back().tick) return true;  // a duplicate
     if (queue_.size() >= kMaxQueued) queue_.pop_front();
@@ -44,13 +45,24 @@ bool InputQueue::add(uint64_t tick, const StateBuffer& input, uint64_t now) {
     return true;
 }
 
+void InputQueue::use_front() {
+    last_ = std::move(queue_.front().input);
+    last_tick_ = queue_.front().tick;
+    has_last_ = true;
+    queue_.pop_front();
+}
+
 StateBuffer* InputQueue::take(uint64_t now) {
-    while (!queue_.empty() && queue_.front().tick <= now) {
-        if (queue_.front().tick == now) {
-            last_ = std::move(queue_.front().input);
-            has_last_ = true;
+    if (late_ == Late::ApplyNext) {
+        while (!queue_.empty() && queue_.front().tick + kMaxShift < now) queue_.pop_front();
+        // Behind, and the front one is what was repeated in its place.
+        while (queue_.size() > 1 && queue_[1].tick <= now && has_last_ && queue_.front().input.same_bytes(last_)) {
+            use_front();
         }
-        queue_.pop_front();
+        if (!queue_.empty() && queue_.front().tick <= now) use_front();
+    } else {
+        while (!queue_.empty() && queue_.front().tick < now) queue_.pop_front();
+        if (!queue_.empty() && queue_.front().tick == now) use_front();
     }
     last_.rewind();
     return has_last_ ? &last_ : nullptr;

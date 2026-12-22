@@ -143,7 +143,7 @@ game keeps its own messages and rules.
 | Part | Does |
 |---|---|
 | `RollbackClient` | The whole client loop: clock, sending inputs, their history, going back, simulating to the present, effects once, smoothing |
-| `InputQueue` | The host's side of rule 4, and the report for rule 2 |
+| `InputQueue` | The host's side of rule 4, and the report for rule 2. Can use a late input on the next tick instead of dropping it (no game does yet) |
 | `SnapshotTiming` | The first fields of every snapshot |
 | [`RollbackBody`](../src/features/rollback_body.h) | Something simulated and drawn, with its smoother |
 | `RollbackGame` | What a game supplies, below |

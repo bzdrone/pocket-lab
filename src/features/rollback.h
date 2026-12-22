@@ -37,11 +37,26 @@ struct SnapshotTiming {
 // tick it was meant for. Without one, the last is repeated.
 class InputQueue {
 public:
-    void clear() { *this = {}; }
+    // What to do with an input whose tick has already run.
+    enum class Late {
+        Drop,       // the repeated input stands
+        ApplyNext,  // use it on the next tick, up to kMaxShift ticks late
+    };
+    // How late an input may be used. The ones behind it wait their turn, so
+    // a short tap survives; inputs the repeat already stood in for are
+    // skipped to get back on time.
+    static constexpr uint64_t kMaxShift = 4;
+
+    InputQueue() = default;
+    explicit InputQueue(Late late) : late_(late) {}
+
+    void clear() { *this = InputQueue(late_); }
     // `now` is the next tick the host runs. False if the input is too late.
     bool add(uint64_t tick, const StateBuffer& input, uint64_t now);
     // The controls for tick `now`, or nullptr before the first ones.
     StateBuffer* take(uint64_t now);
+    // The tick the controls in use were sent for.
+    uint64_t get_input_tick() const { return last_tick_; }
     // Fills in how inputs have arrived since the last call.
     void report_arrival(SnapshotTiming& timing);
 
@@ -52,8 +67,12 @@ private:
         StateBuffer input;
     };
 
+    void use_front();
+
+    Late late_ = Late::Drop;
     std::deque<Timed> queue_;
     StateBuffer last_;
+    uint64_t last_tick_ = 0;
     bool has_last_ = false;
     uint64_t arrival_tick_ = 0;
     int16_t arrival_margin_ = 0;

@@ -101,11 +101,23 @@ public:
     static constexpr int kTarget = 1;
     static constexpr int kSlack = 2;
 
+    // What to steer for. By default every input should be on time, with
+    // kTarget to spare, for simulations that can't use a late one. A game
+    // that can, such as one that replays a lone character, may run closer
+    // to the server and let some be late.
+    struct Goal {
+        double on_time = 1;    // the share of inputs that should have
+        int margin = kTarget;  // at least this margin
+    };
+
     enum class Pace {
         Moving,  // hold single ticks, spread out, so motion stays smooth
         Still,   // nothing is moving: change at once
         Fixed,   // a countdown is running: never hold, only catch up
     };
+
+    InputLead() = default;
+    explicit InputLead(Goal goal) : goal_(goal) {}
 
     // Starts over with inputs from `next_tick` on.
     void reset(uint64_t next_tick);
@@ -113,6 +125,8 @@ public:
     // `input_tick` had the least to spare, and in `late_ticks` of them one
     // was too late. Inputs sent before the last change say nothing about the
     // lead now, and are ignored.
+    // A goal below 100% on time needs a report for every input, not only for
+    // the one with the least to spare.
     void on_arrival(uint64_t input_tick, int margin, int ticks = 1, int late_ticks = 1);
     // How many ticks the input clock moves this tick: 1, 0 to hold, or more
     // to catch up. `next_tick` is the next input's tick.
@@ -135,10 +149,21 @@ private:
     // Late ticks that show a slower connection, and how long to wait for them.
     static constexpr int kLateReports = 3;
     static constexpr int kLateWait = 6;
+    // For a goal below 100%: the latest inputs, enough of them that one slow
+    // packet, with those held up behind it, is less than half.
+    static constexpr int kRecent = 30;
+    // And how many late ones it takes to tell what their share is.
+    static constexpr int kLateSamples = 10;
 
+    bool is_strict() const { return goal_.on_time >= 1; }
+    int get_share_window() const;
+    int get_margin_reached(size_t latest) const;
+    void judge_share();
     void begin_window();
     void count_change(int ticks);
 
+    Goal goal_;
+    std::vector<int> margins_;  // in this window, for a goal below 100%
     uint64_t counts_from_ = 0;
     int worst_ = 0;
     int reports_ = 0;

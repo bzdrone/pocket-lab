@@ -114,9 +114,12 @@ handheld and a PC.
 
 ### Why we are doing these slices
 
-- **Material for a possible future article** on clocks in networked games:
-  which tick each device is showing, how far ahead a client runs, and what
-  the players see of the difference. It follows the
+- **Material for a possible future article** on clocks and late inputs in
+  networked games: which tick each device is showing, how far ahead a client
+  runs, and why non-lenient coupled vehicles steer for a tunable
+  high-percentile target (e.g. 98%+ on time) while lenient independent
+  characters can steer for on-time on average (via move-only-on-inputs or
+  single-entity static-world rewind). It follows the
   [smoothing slices](../../games/town_sweep/PLAN.md#visual-smoothing-snapshot-interpolation-and-render-interpolation),
   which leave clock steering out: smoothing changes how vehicles move, not
   how far apart two screens show them.
@@ -180,9 +183,46 @@ handheld and a PC.
      and moved unevenly in 28% of ticks instead of 11%. Those corrections glide
      up to 120 px instead of the usual 48.
    - `town_net_tests report` prints these figures.
+4. **Slice 4 — Late inputs and steering goals:** implemented as options that
+   no game uses yet, and measured with one simulated player on the made-up
+   connections. `multiplayer_tests --late-input-report` prints the figures; the
+   rig is [`late_input_rig.h`](../../tests/late_input_rig.h).
+   - The question is what the host can do with an input whose tick has run.
+     Cars that touch each other would all have to be simulated again for every
+     late driver, so a late input can't be put back where it belongs. A
+     character that touches nothing that moves can be replayed alone.
+   - **Cars steer for every input on time.** `InputLead::Goal` can ask for a
+     share instead. At 98% the client runs 1 to 3 ticks closer to the host. Part
+     of that is the spare tick, which this goal leaves out. Rare late inputs
+     take longer to judge: from two seconds of reports the clock hunted, from
+     eight it doesn't.
+   - **`InputQueue::Late::ApplyNext`** uses a late input on the next tick, up to
+     4 ticks late, instead of dropping it. After one slow trip it saves the
+     taps but hardly improves the path (5.5 px off instead of 7 for a trip 4
+     ticks longer). It matters when a connection becomes slower and every
+     input is late until the clock has caught up: 20 px off instead of 70, and
+     no taps lost instead of 72 of 1,200. Beyond 4 ticks most of the gain is
+     gone.
+   - **A character can steer for on time on average.** That brings it 2 to 7.5
+     ticks closer to the host, with 4 to 19% of inputs late. Dropping those
+     loses up to 13% of taps. Both lenient ways keep nearly all of them, with
+     next to no corrections for the player:
+     - **Move only on inputs**, at most three in a tick, is the simplest. Others
+       see the character stall or jump in 2 to 9% of ticks.
+     - **Rewind the one character**, up to 8 ticks, costs under half an extra
+       step a tick. Others see a jump in 0.2 to 1% of ticks.
+   - **The limit is anything that moves.** Replayed alone, a character ends up
+     inside a cart that is crossing, walks through one that has just passed,
+     or fails to push a crate. Rewinding everything is exact in each case, and
+     is what cars would need.
+   - Neither way of forgiving is in the kit; add one when a game has such a
+     character. A goal below 100% also needs a report for every input, and
+     `SnapshotTiming` carries only the one with the least to spare.
 
 **Open**
 
+- Whether the rally and Town Sweep should use late inputs on the next tick. It
+  would help most while a connection is getting slower.
 - Uneven frames: on a display close to 60 Hz a few frames in a hundred run no
   tick or two. Drawing between ticks would even that out.
 - The cost on the handheld. An optimized PC build took under 0.2 ms a tick at
