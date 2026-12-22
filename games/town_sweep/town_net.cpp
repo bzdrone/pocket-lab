@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <utility>
 
@@ -36,10 +37,17 @@ void put_input(StateBuffer& out, const PlayerInput& input) {
     out.put(input.fire);
 }
 
+// The numbers may come from a changed client: only what a player's controls
+// could send gets through.
 bool get_input(StateBuffer& in, PlayerInput* input) {
+    uint8_t fire = 0;
     in.get(input->turn);
     in.get(input->drive);
-    in.get(input->fire);
+    in.get(fire);
+    const bool finite = std::isfinite(input->turn) && std::isfinite(input->drive);
+    input->turn = finite ? std::clamp(input->turn, -1.0f, 1.0f) : 0.0f;
+    input->drive = finite ? std::clamp(input->drive, -1.0f, 1.0f) : 0.0f;
+    input->fire = fire != 0;
     return in.ok();
 }
 

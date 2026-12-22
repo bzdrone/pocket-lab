@@ -368,7 +368,7 @@ add_executable(town_net_tests
 target_include_directories(town_net_tests PRIVATE ${CMAKE_SOURCE_DIR})
 target_link_libraries(town_net_tests PRIVATE pocket_game_common pocket_vehicle_combat pocket_multiplayer)
 add_dependencies(town_net_tests pocket_scenes)
-foreach(part agree even bots split_up shells long_game)
+foreach(part agree even bots split_up shells long_game bad_input)
     add_test(NAME town_net_${part} COMMAND town_net_tests ${part})
 endforeach()
 add_executable(multiplayer_tests tests/multiplayer_tests.cpp)

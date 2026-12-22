@@ -599,6 +599,44 @@ void test_shells_are_shown_once() {
     }
 }
 
+// A changed client can send any numbers. The host drives with them only as
+// far as a player's controls could go.
+void test_host_limits_a_clients_controls() {
+    const NodeRegistry registry = make_registry();
+    const auto drive = [&registry](float turn, float speed) {
+        Town town(registry);
+        CHECK(town.start());
+        auto pair = create_virtual_connection_pair();
+        CHECK(town.server.add_client(0, std::move(pair.a)));
+        const auto crews = town.server.world().get_nodes_in_group("town_crew");
+        CHECK(!crews.empty());
+        const auto* tank = crews.empty() ? nullptr : as_controlled_vehicle(crews.front()->get_node("You/Tank"));
+        CHECK(tank);
+        double furthest = 0;
+        for (int i = 0; tank && i < 30; ++i) {
+            StateBuffer message;
+            message.put(uint8_t{2});  // an input for the next tick
+            message.put(town.server.get_tick() + 1);
+            message.put(turn);
+            message.put(speed);
+            message.put(false);
+            pair.b->send(message.as_string_view());
+            const Vec2 before = tank->position;
+            town.server.step_tick();
+            const double moved = (tank->position - before).length();
+            CHECK(std::isfinite(moved) && std::isfinite(tank->heading));
+            furthest = std::max(furthest, moved);
+        }
+        return furthest;
+    };
+    const double honest = drive(0, 1);
+    CHECK(honest > 0);
+    CHECK(drive(0, 50) <= honest + 0.001);
+    CHECK(drive(0, -50) <= honest + 0.001);
+    CHECK(drive(NAN, NAN) == 0);
+    CHECK(drive(INFINITY, 1) <= honest + 0.001);
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -617,6 +655,7 @@ int main(int argc, char** argv) {
     run("split_up", test_bots_split_up);
     run("shells", test_shells_are_shown_once);
     run("long_game", test_long_game_on_a_tight_budget);
+    run("bad_input", test_host_limits_a_clients_controls);
     if (part == "report") {
         print_views();
         return 0;
