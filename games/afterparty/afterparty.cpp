@@ -1,5 +1,7 @@
 #include "afterparty.h"
 
+#include <algorithm>
+
 #include "engine/scene_file.h"
 #include "engine/scene_tree.h"
 #include "game/scenes.h"
@@ -40,7 +42,6 @@ void Afterparty::_exit_tree() {
 }
 
 void Afterparty::begin_rally() {
-    tag_ = {};
     round_.reset(stage_, points(0) + points(1));
     phase_ = Phase::Rally;
 }
@@ -109,13 +110,11 @@ void Afterparty::play(const Input& input, double delta) {
     const Contacts result = round_.advance(stage_, dt);
     if (result.player_missed) audio.play("res://assets/sfx/afterparty/miss.wav", .18f);
     if (!result.tag.attacker_id) return;
-    tag_ = result.tag;
-    ++tags_[tag_.attacker_id - 1];
-    events_->unit_destroyed.emit(tag_);  // Both Score nodes observe the same hit as the feed.
-    clock_ = 0;
-    phase_ = Phase::Feed;
+    record_tag(result.tag);
+    impact_at_ = clock_;
+    phase_ = Phase::Impact;
     audio.play("res://assets/sfx/afterparty/impact.wav", .28f);
-    if (points(tag_.attacker_team) == stage_.goal) {
+    if (points(result.tag.attacker_team) == stage_.goal) {
         audio.stop_music();
         audio.play("res://assets/music/afterparty/win.wav", .45f);
     } else if (points(0) == points(1)) {
@@ -123,27 +122,54 @@ void Afterparty::play(const Input& input, double delta) {
     }
 }
 
+void Afterparty::record_tag(const UnitDestroyed& hit) {
+    const auto repeats = std::count_if(history_.begin(), history_.end(), [&](const TagEntry& entry) {
+        return entry.hit.attacker_id == hit.attacker_id && entry.hit.victim_id == hit.victim_id;
+    });
+    auto line = headline(profiles_[hit.attacker_id - 1], profiles_[hit.victim_id - 1]);
+    if (repeats == 1) line = "THE REMIX HIT, TOO.";
+    if (repeats >= 2) line = "STUCK ON REPEAT.";
+    events_->unit_destroyed.emit(hit);
+    // Both Score nodes have applied this point. Keep the score as it stood then.
+    history_.push_back({hit, line, points(0), points(1)});
+}
+
+void Afterparty::browse_history(const Input& input) {
+    wheel_remainder_ += input.get_scroll();
+    const int wheel = static_cast<int>(wheel_remainder_);
+    wheel_remainder_ -= wheel;
+    const int step = input.is_action_just_pressed("move_down") - input.is_action_just_pressed("move_up");
+    const int limit = std::max(0, static_cast<int>(history_.size()) - visible_tags);
+    history_offset_ = std::clamp(history_offset_ + step + wheel, 0, limit);
+}
+
 void Afterparty::_physics_process(double delta) {
     const Input& input = get_tree()->input();
+    const double previous = clock_;
     clock_ += delta;
     if (phase_ == Phase::Rally) {
         play(input, delta);
-    } else if (phase_ == Phase::Feed) {
-        if (clock_ < 2.65) return;
-        if (points(tag_.attacker_team) >= stage_.goal) {
-            phase_ = Phase::Result;
-            get_tree()->audio().play("res://assets/music/afterparty/encore.wav", .24f);
-        } else {
-            begin_rally();
-        }
+    } else if (phase_ == Phase::Impact) {
+        // Finish the six-frame burst, not a reading timer. The HUD survives the reset.
+        if (clock_ - impact_at_ < burst_frames / burst_fps) return;
+        if (points(history_.back().hit.attacker_team) >= stage_.goal) phase_ = Phase::Result;
+        else begin_rally();
     } else if (phase_ == Phase::Result) {
         if (input.is_action_just_pressed("interact")) {
             get_tree()->reload_current_scene();
         } else if (input.is_action_just_pressed("ui_accept")) {
             scores_[0]->score = scores_[1]->score = 0;
-            tags_.fill(0);
+            history_.clear();
+            history_offset_ = 0;
+            wheel_remainder_ = 0;
             get_tree()->audio().play_music("res://assets/music/afterparty/rally.wav", .38f);
             begin_rally();
+        } else {
+            browse_history(input);
+            // Let the winning flourish finish even though results now appear immediately.
+            const double encore = impact_at_ + 2.05;
+            if (previous < encore && clock_ >= encore)
+                get_tree()->audio().play("res://assets/music/afterparty/encore.wav", .24f);
         }
     } else {
         select(input);

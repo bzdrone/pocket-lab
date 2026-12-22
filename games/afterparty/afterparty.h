@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <string_view>
 #include <vector>
 
 #include "engine/input.h"
@@ -9,7 +10,7 @@
 
 namespace pocket::afterparty {
 
-enum class Phase { Role, Traits, Habit, Versus, Rally, Feed, Result };
+enum class Phase { Role, Traits, Habit, Versus, Rally, Impact, Result };
 struct Profile {
     int role;
     int first;
@@ -23,7 +24,13 @@ inline constexpr const char* habits[] = {"PACKS SOUP FOR EVERYONE", "KNITS DURIN
                                         "LABELS EVERY CABLE", "REVIEWS TOUR SNACKS", "FREEZES DURING TOASTS",
                                         "ALWAYS ON CLEANUP DUTY"};
 
-std::string headline(const Profile& shooter, const Profile& target);
+std::string_view headline(const Profile& shooter, const Profile& target);
+
+struct TagEntry {
+    UnitDestroyed hit;
+    std::string_view quip;  // A line from the commentary table, shared by HUD and recap.
+    int kites, comets;
+};
 
 struct Performer {
     Vec2 feet;
@@ -79,7 +86,7 @@ public:
     Phase phase() const { return phase_; }
     const Profile& player() const { return profiles_[0]; }
     const Round& round() const { return round_; }
-    const UnitDestroyed& tag() const { return tag_; }
+    const std::vector<TagEntry>& history() const { return history_; }
     int points(int team) const { return scores_[team]->score; }
 
 protected:
@@ -95,7 +102,9 @@ private:
     void play(const Input& input, double delta);
     void draw_builder(Canvas& canvas) const;
     void draw_arena(Canvas& canvas) const;
-    void draw_feed(Canvas& canvas) const;
+    void draw_results(Canvas& canvas) const;
+    void record_tag(const UnitDestroyed& hit);
+    void browse_history(const Input& input);
     void draw_card(Canvas& canvas, int id, real_t x) const;
     Stage stage_;
     Phase phase_ = Phase::Role;
@@ -104,8 +113,13 @@ private:
     int cursor_ = 2;
     double clock_ = 0;
     Round round_;
-    UnitDestroyed tag_;
-    std::array<int, 6> tags_{};
+    static constexpr int burst_frames = 6;
+    static constexpr double burst_fps = 18;
+    double impact_at_ = 0;
+    static constexpr int visible_tags = 2;
+    std::vector<TagEntry> history_;
+    int history_offset_ = 0;  // Rows back from the winning tag.
+    real_t wheel_remainder_ = 0;
     Events* events_;
     Score* scores_[2];
 };

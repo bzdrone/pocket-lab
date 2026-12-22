@@ -13,6 +13,7 @@ Pick **Boy Band Brawl: Afterparty Tag** on the main menu, use `pl afterparty`
 | Reset the builder or rebuild after a match | E | North face button |
 | Move | Arrows or WASD | Left stick or D-pad |
 | Fire repeatedly | Hold Space | Hold south face button |
+| Review tags on the results screen | Up/down or mouse wheel | D-pad up/down |
 | Pause | Esc | Start |
 
 Choose a stage role, two **different** traits and an offstage habit for
@@ -34,10 +35,16 @@ when the target is in range. Shots travel in a straight line and don't
 track, so move across a firing lane to dodge. The road case blocks both
 movement and foam; teammates block movement but not friendly shots.
 
-The first tag ends the rally. The feed shows who fired, who got tagged
-and what their personas have to do with it. First team to three wins.
-The MVP is the winning team's top scorer, preferring the final shooter
-on a tie for first. Rematch keeps your persona.
+The first tag ends the rally. After the hit burst (about a third of a
+second), play resumes. The latest tag stays beside the weapon meter until
+the next point. It shows just the two names, **TAGGED** and a one-liner.
+
+First team to three wins. The results screen shows the MVP and a scrollable
+tag history, newest first. Scroll down for earlier points. Each entry
+includes the score at the time, the weapon, both portraits, roles and
+traits, and the original one-liner. The MVP is the winning team's top
+scorer, preferring the final shooter on a tie for first. Rematch keeps
+your persona and clears the history.
 
 ## Implementation
 
@@ -59,5 +66,5 @@ Asset credits, licenses and checksums:
 
 After building, run `ctest --test-dir BUILD_DIR -R 'afterparty|menu_tests' --output-on-failure`.
 The [game tests](../../tests/afterparty_tests.cpp) exercise weapons, cover,
-attribution, commentary, scoring, match completion and rematches. The
+attribution, commentary, scoring, feed timing, history scrolling and rematches. The
 menu test also enters and exits through the pause menu.

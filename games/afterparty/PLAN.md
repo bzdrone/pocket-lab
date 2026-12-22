@@ -13,13 +13,17 @@ See [README](README.md) for the playable rules and controls.
   at the feet. Auto-aim lets one stick handle dodging.
 - Keep persona choices separate from combat stats. Narration reads the
   two actual participants after contact; a miss cannot generate a tag.
+- Keep reading time separate from the rally reset. Only the impact
+  animation delays the next rally. Leave the latest tag in the HUD and
+  save the score and line for each point so the results can replay the
+  commentary without interrupting play.
 
 ## Playtest questions
 
 - Can a new player read the target brackets, react to a fan and use the
   road case? Compare stationary fire with moving across lanes on a pad.
-- Does the pause after each tag leave enough time to read the feed
-  without slowing down a first-to-three match?
+- Can players glance at the last tag while dodging and find an earlier
+  point on the results screen without accidentally starting a rematch?
 - Listen for loop joins, the balance of simultaneous shots and the
   transition from the winning tag to the encore.
 - Revisit separate aiming, team selection and multiplayer only after

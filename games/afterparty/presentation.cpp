@@ -152,38 +152,91 @@ void Afterparty::draw_builder(Canvas& c) const {
     else center(c,360,431,pad ? "D-PAD MOVE   SOUTH PICK   NORTH RESET" : "ARROWS MOVE   ENTER PICK   E RESET",ink,1);
 }
 
-std::string headline(const Profile& a, const Profile& b) {
+std::string_view headline(const Profile& a, const Profile& b) {
+    // Keep the live caption to one line beside the weapon meter.
     auto has = [](const Profile& p, int t) { return p.first == t || p.second == t; };
-    if (has(a,1) && has(b,3)) return std::string("THE QUIET ") + roles[a.role] + " PUT THE PRANKSTER ON MUTE.";
-    if (has(a,3) && has(b,2)) return "EVEN THE WISE ONE FELL FOR THAT FAKE-OUT.";
-    if (has(a,4) && has(b,5)) return "THE FOODIE SERVED THE PERFECTIONIST A PERFECT SHOT.";
-    if (has(a,5) && has(b,0)) return "THE PERFECTIONIST CAUGHT THE ATHLETE ONE STEP OFF BEAT.";
-    if (has(a,0) && has(b,1)) return "THE SPRINTER CAUGHT THE QUIET ONE SNEAKING BY.";
-    return std::string("THE ") + traits[a.first] + " " + roles[a.role] + " OUTPLAYED THE " +
-           traits[b.first] + " " + roles[b.role] + ".";
+    if (has(a,1) && has(b,3)) return a.role == 2 ? "MUTED THE LAUGH TRACK." : "SILENCE GETS THE LAST LAUGH.";
+    if (has(a,3) && has(b,2)) return "WISE GUY. WRONG GUESS.";
+    if (has(a,4) && has(b,5)) return "SERVED. NO NOTES.";
+    if (has(a,5) && has(b,0)) return "ONE STEP OFF BEAT.";
+    if (has(a,0) && has(b,1)) return "OUTRAN THE SILENT TREATMENT.";
+    if (has(b,3)) return "PRANK CALL. WRONG NUMBER.";
+    if (has(b,4)) return "ORDER UP! EXTRA FOAM.";
+    if (has(b,5)) return "THAT'LL NEED A RETAKE.";
+    if (has(a,3)) return "SURPRISE SOUND CHECK!";
+    if (has(a,1)) return "DIDN'T HEAR THAT COMING.";
+    if (has(a,4)) return "CHEF'S SPECIAL: FOAM.";
+    if (has(a,2)) return "CLASS DISMISSED.";
+    return "THAT SOLO GOT CUT SHORT.";
 }
 
-void Afterparty::draw_feed(Canvas& c) const {
-    const int shooter = tag_.attacker_id-1, victim = tag_.victim_id-1;
-    c.fill_rect({18,373},{684,2},team(shooter));
-    for (int i=0; i<2; ++i) {
-        const int id = i ? victim : shooter;
-        const Profile& p = profiles_[id];
-        const real_t x = i ? 526 : 194;
-        sprite(c,faces,id + (i ? 12 : 0),{i ? 657.f : 63.f,415});
-        center(c,x,389,names[id],team(id));
-        center(c,x,413,roles[p.role],light,1);
-        center(c,x,431,std::string(traits[p.first])+" + "+traits[p.second],team(id),1);
+namespace {
+void draw_tag_line(Canvas& c, const UnitDestroyed& hit, real_t x, real_t y) {
+    const int a = hit.attacker_id - 1, b = hit.victim_id - 1;
+    center(c, x - 120, y, names[a], team(a));
+    center(c, x, y, "TAGGED", light);
+    center(c, x + 120, y, names[b], team(b));
+}
+}  // namespace
+
+void Afterparty::draw_results(Canvas& c) const {
+    const bool pad = get_tree()->input().active_device() == InputDevice::Gamepad;
+    const auto& last = history_.back().hit;
+    const int winner = last.attacker_team;
+    const int count = static_cast<int>(history_.size());
+    std::array<int, 6> tags{};
+    for (const auto& entry : history_) ++tags[entry.hit.attacker_id - 1];
+    int mvp = last.attacker_id - 1;
+    for (int i = winner; i < 6; i += 2)
+        if (tags[i] > tags[mvp]) mvp = i;
+
+    banner(c, 18, 10, 684, 46, team(winner));
+    const std::string title = winner ? "STATIC COMETS WIN" : "HOUSE KITES WIN";
+    center(c, 360, 22, title + "  " + std::to_string(points(winner)) + "-" +
+           std::to_string(points(1-winner)), ink, 3);
+    center(c, 360, 68, std::string("MVP: ") + names[mvp] + "  /  " +
+           std::to_string(tags[mvp]) + (tags[mvp] == 1 ? " TAG" : " TAGS"), light);
+    center(c, 360, 94, habits[profiles_[mvp].habit], team(mvp), 1);
+
+    c.draw_text({24,119}, "TAG HISTORY", light, 2);
+    center(c, 508, 123, count > visible_tags ? "NEWEST FIRST   /   UP & DOWN TO SCROLL" : "NEWEST FIRST", muted, 1);
+    for (int row = 0; row < visible_tags; ++row) {
+        const int index = count - 1 - history_offset_ - row;
+        if (index < 0) break;
+        const TagEntry& entry = history_[index];
+        const auto& hit = entry.hit;
+        const int a = hit.attacker_id - 1, b = hit.victim_id - 1;
+        const real_t y = 148 + row * 135.f;
+        c.fill_rect({22,y}, {656,126}, violet);
+        c.fill_rect({22,y}, {5,126}, team(a));
+        c.draw_text({40,y+10}, "POINT " + std::to_string(index+1), muted);
+        center(c, 350, y+10, "KITES " + std::to_string(entry.kites) + "  -  " +
+               std::to_string(entry.comets) + " COMETS", light, 1);
+        const char* weapon = hit.weapon_id == "popper" ? "FOAM POPPER" :
+                             hit.weapon_id == "fan" ? "RIBBON FAN" : "PADDED BATON";
+        center(c, 600, y+10, weapon, muted, 1);
+        sprite(c, faces, a, {68,y+65});
+        sprite(c, faces, b+12, {632,y+65});
+        draw_tag_line(c, hit, 350, y+33);
+        for (int id : {a,b}) {
+            const auto& p = profiles_[id];
+            const real_t x = id == a ? 230 : 470;
+            center(c, x, y+58, roles[p.role], light, 1);
+            center(c, x, y+74, std::string(traits[p.first]) + " + " + traits[p.second], team(id), 1);
+        }
+        center(c, 350, y+98, entry.quip, light);
     }
-    center(c,360,388,tag_.weapon_id,muted,1);
-    banner(c,281,406,158,30,team(shooter));
-    center(c,360,414,"TAGGED >",ink);
-    center(c,360,458,headline(profiles_[shooter], profiles_[victim]),light,1);
+    if (count > visible_tags) {
+        c.fill_rect({690,148}, {6,261}, violet);
+        c.fill_rect({690,148 + 261.f * history_offset_ / count}, {6,261.f * visible_tags / count}, mint);
+    }
+    center(c, 360, 439, pad ? "SOUTH: REMATCH    NORTH: REBUILD" : "ENTER: REMATCH    E: REBUILD", mint);
 }
 
 void Afterparty::draw_arena(Canvas& c) const {
     const bool pad = get_tree()->input().active_device() == InputDevice::Gamepad;
-    const bool live = phase_ == Phase::Rally;
+    const auto* impact = phase_ == Phase::Impact ? &history_.back().hit : nullptr;
+    const double since = clock_ - impact_at_;
     c.fill_rect({18,49},{684,315},violet);
     const int beat = int(clock_ * 2);
     for (int x=24; x<696; x+=42) for (int y=57; y<355; y+=43) {
@@ -211,9 +264,13 @@ void Afterparty::draw_arena(Canvas& c) const {
     std::stable_sort(order.begin(),order.end(),[&](int i,int j){return depth(i)<depth(j);});
     for (int i : order) {
         if (i == 6) sprite(c,props,11,stage_.road_case,1.5f);
-        else draw_member(c,round_.cast[i],i,!live && tag_.victim_id == i+1,!live && tag_.attacker_id == i+1,clock_);
+        else draw_member(c,round_.cast[i],i,impact && impact->victim_id == i+1,
+                         impact && impact->attacker_id == i+1,since);
     }
-    if (live) {
+    if (impact) {
+        const int frame = std::min(burst_frames - 1, int(since * burst_fps));
+        sprite(c, bursts, impact->attacker_team * burst_frames + frame, impact->position - Vec2{0,17});
+    } else {
         // Show the exact auto-aim choice, not a second HUD targeting rule.
         const int target = round_.target(0, stage_);
         if (target >= 0) {
@@ -235,37 +292,33 @@ void Afterparty::draw_arena(Canvas& c) const {
             sprite(c,balls,shot.team,{},1);
         }
         c.set_transform(saved);
-        const auto& gun = round_.cast[0].mount;
-        const real_t ready = real_t(1 - gun.cooldown / gun.get_shot_interval());
-        sprite(c,faces,0,{56,418});
-        c.draw_text({102,399},"LATCH",mint,2);
-        c.draw_text({102,426},"FOAM POPPER",light,1);
-        c.fill_rect({102,441},{116,5},violet);
-        c.fill_rect({102,441},{116*ready,5},mint);
+    }
+
+    const auto& gun = round_.cast[0].mount;
+    const real_t ready = real_t(1 - gun.cooldown / gun.get_shot_interval());
+    sprite(c,faces,0,{56,418});
+    c.draw_text({102,399},"LATCH",mint,2);
+    c.draw_text({102,426},"FOAM POPPER",light,1);
+    c.fill_rect({102,441},{116,5},violet);
+    c.fill_rect({102,441},{116*ready,5},mint);
+
+    if (history_.empty()) {
         center(c,460,400,pad ? "LEFT STICK + HOLD SOUTH" : "WASD + HOLD SPACE",light);
         center(c,460,429,"AUTO-AIM   /   MINT MARKS MEAN IN RANGE",mint,1);
         center(c,460,447,"DODGE BEHIND THE CASE",muted,1);
     } else {
-        if (clock_ < 1.0/3) sprite(c,bursts,tag_.attacker_team*6 + int(clock_*18),tag_.position - Vec2{0,17});
-        draw_feed(c);
-        if (phase_ == Phase::Result) {
-            c.fill_rect({72,122},{576,156},ink);
-            banner(c,88,137,544,51,team(tag_.attacker_team));
-            center(c,360,151,points(0)>points(1) ? "HOUSE KITES WIN" : "STATIC COMETS WIN",ink,3);
-            int mvp = tag_.attacker_id - 1;
-            for (int i = tag_.attacker_team; i < 6; i += 2)
-                if (tags_[i] > tags_[mvp]) mvp = i;
-            center(c,360,198,std::string("MVP: ") + names[mvp] + "  /  " +
-                   std::to_string(tags_[mvp]) + (tags_[mvp] == 1 ? " TAG" : " TAGS"),light);
-            center(c,360,225,habits[profiles_[mvp].habit],gold,1);
-            center(c,360,251,pad ? "SOUTH: REMATCH    NORTH: REBUILD" : "ENTER: REMATCH    E: REBUILD",mint,1);
-        }
+        const TagEntry& latest = history_.back();
+        draw_tag_line(c, latest.hit, 470, 389);
+        center(c, 470, 417, latest.quip, light);
+        center(c, 470, 449, pad ? "LEFT STICK MOVE   /   HOLD SOUTH TO FIRE" :
+                                  "WASD MOVE   /   HOLD SPACE TO FIRE", muted, 1);
     }
 }
 
 void Afterparty::_draw(Canvas& c) {
     c.fill_rect({0,0},{720,480},ink);
     if (phase_ <= Phase::Versus) draw_builder(c);
+    else if (phase_ == Phase::Result) draw_results(c);
     else draw_arena(c);
 }
 }  // namespace pocket::afterparty
