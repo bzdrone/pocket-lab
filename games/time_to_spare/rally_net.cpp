@@ -14,15 +14,9 @@ namespace pocket {
 namespace {
 
 constexpr const char* kRallyScene = "res://scenes/time_to_spare.scene";
-constexpr real_t kPi = 3.14159265f;
-constexpr real_t kTwoPi = 2.0f * kPi;
-// Rivals are shown this many ticks behind the newest snapshot, so there is
-// usually a later sample to move towards.
-constexpr uint64_t kRivalDelay = 2;
-constexpr size_t kMaxQueuedInputs = 120;
-// When the clock jumps ahead, the host repeats the last command across the
-// gap. Up to this many of the skipped ticks are sent as well.
-constexpr uint64_t kMaxCatchUpInputs = 8;
+// How fast corrections fade out. The driver's own car has to feel exact.
+constexpr real_t kOwnSmoothing = 20;
+constexpr real_t kRivalSmoothing = 10;
 // Ticks before GO in which the countdown shows.
 constexpr uint64_t kCountdown = 180;
 
@@ -52,12 +46,6 @@ bool get_input(StateBuffer& in, RallyInput* input) {
     input->brake = finite ? std::clamp(input->brake, 0.0f, 1.0f) : 0.0f;
     input->handbrake = handbrake != 0;
     return true;
-}
-
-real_t lerp_angle(real_t from, real_t to, real_t t) {
-    real_t diff = std::fmod(to - from + kPi, kTwoPi);
-    if (diff < 0) diff += kTwoPi;
-    return from + (diff - kPi) * t;
 }
 
 }  // namespace
@@ -229,21 +217,13 @@ void RallyServer::handle_message(ClientSlot& client, std::string_view raw) {
         return;
     }
     if (type == RallyMsg::Input) {
-        TimedInput timed;
-        in.get(timed.tick);
-        if (!get_input(in, &timed.input)) return;
-        const int64_t margin = std::clamp<int64_t>(static_cast<int64_t>(timed.tick - get_tick()), -1000, 1000);
-        if (client.arrival_tick == 0 || margin < client.arrival_margin) {
-            client.arrival_tick = timed.tick;
-            client.arrival_margin = static_cast<int16_t>(margin);
-        }
-        if (margin < 0) {  // too late for its tick
-            ++late_commands_;
-            return;
-        }
-        if (!client.inputs.empty() && timed.tick <= client.inputs.back().tick) return;
-        if (client.inputs.size() >= kMaxQueuedInputs) client.inputs.pop_front();
-        client.inputs.push_back(timed);
+        uint64_t tick = 0;
+        RallyInput command;
+        in.get(tick);
+        if (!get_input(in, &command)) return;
+        StateBuffer input;
+        put_input(input, command);
+        if (!client.inputs.add(tick, input, get_tick())) ++late_commands_;
     }
 }
 
@@ -321,13 +301,9 @@ void RallyServer::step_tick() {
     if (gate_started_ && !grid_settled_ && gate_.is_settled(tick)) settle_grid();
 
     for (ClientSlot& client : clients_) {
-        while (!client.inputs.empty() && client.inputs.front().tick < tick) client.inputs.pop_front();
-        if (!client.inputs.empty() && client.inputs.front().tick == tick) {
-            client.last_input = client.inputs.front().input;
-            client.applied_tick = tick;
-            client.inputs.pop_front();
-        }
-        if (RallyCar* car = find_rally_car(world_.get(), client.slot)) car->set_command(client.last_input);
+        RallyInput command;
+        if (StateBuffer* input = client.inputs.take(tick)) get_input(*input, &command);
+        if (RallyCar* car = find_rally_car(world_.get(), client.slot)) car->set_command(command);
     }
 
     world_->step_physics();
@@ -348,15 +324,15 @@ void RallyServer::send_snapshot(ClientSlot& client, uint64_t tick) {
     const RallyStage* rally = stage();
     StateBuffer msg;
     const RallyCourse* course = find_rally_course(world_.get());
+    SnapshotTiming timing;
+    timing.tick = tick;
+    client.inputs.report_arrival(timing);
     msg.put(RallyMsg::Snapshot);
-    msg.put(tick);
+    timing.write(msg);
     msg.put(rally->get_go_tick());
     msg.put(static_cast<uint8_t>(rally->get_phase()));
     msg.put(static_cast<uint8_t>(course ? course->get_stage() : 1));
     msg.put(rally->get_service_deadline());
-    msg.put(client.arrival_tick);
-    msg.put(client.arrival_margin);
-    client.arrival_tick = 0;
     uint8_t count = 0;
     for (int slot = 0; slot < rally->get_driver_count(); ++slot) {
         const RallyDriver* driver = rally->get_driver(slot);
@@ -380,6 +356,7 @@ void RallyServer::send_snapshot(ClientSlot& client, uint64_t tick) {
         StateBuffer state;
         car->write_state(state);
         msg.put_bytes(state.as_string_view().data(), state.size());
+        put_input(msg, car->get_command());
     }
     client.conn->send(msg.as_string_view(), Delivery::Unreliable);
 }
@@ -390,28 +367,12 @@ RallyClient::RallyClient(std::unique_ptr<Connection> conn) : conn_(std::move(con
 
 RallyClient::~RallyClient() = default;
 
-
-RallyClient::Rival& RallyClient::rival(int slot) {
-    for (Rival& r : rivals_) {
-        if (r.slot == slot) return r;
-    }
-    rivals_.push_back({});
-    rivals_.back().slot = slot;
-    return rivals_.back();
-}
-
 void RallyClient::handle_welcome(SceneTree& client_tree, const SessionWelcome& welcome) {
     welcomed_ = true;
     local_slot_ = welcome.slot;
     slot_count_ = welcome.slot_count;
-    server_tick_.reset(welcome.server_tick);
-    next_input_tick_ = welcome.server_tick + kRallyStartLead;
-    lead_.reset(next_input_tick_);
-    predicted_through_ = next_input_tick_ - 1;
-    input_history_.clear();
-    rivals_.clear();
-    local_known_ = false;
-    local_fresh_ = false;
+    rollback_.reset(welcome.server_tick, kRallyStartLead);
+    racers_.clear();
     loaded_sent_ = false;
     occupant_ = 0;  // the next Start names it
     if (RallyStage* rally = find_rally_stage(&client_tree)) rally->begin_client(slot_count_, local_slot_);
@@ -456,33 +417,27 @@ void RallyClient::poll_network(SceneTree& client_tree) {
 void RallyClient::handle_snapshot(SceneTree& client_tree, StateBuffer& in) {
     RallyStage* rally = find_rally_stage(&client_tree);
     if (!rally) return;
-    uint64_t tick = 0;
+    SnapshotTiming timing;
     uint64_t go = 0;
     uint8_t phase = 0;
     uint8_t stage_number = 1;
     uint64_t service_deadline = 0;
-    uint64_t arrival_tick = 0;
-    int16_t arrival_margin = 0;
     uint8_t count = 0;
-    in.get(tick);
+    timing.read(in);
     in.get(go);
     in.get(phase);
     in.get(stage_number);
     in.get(service_deadline);
-    in.get(arrival_tick);
-    in.get(arrival_margin);
     in.get(count);
-    if (!in.ok() || tick < server_tick_.get_last()) return;
-    if (phase > static_cast<uint8_t>(RallyStage::Phase::PracticeClear)) return;
+    if (!in.ok() || phase > static_cast<uint8_t>(RallyStage::Phase::PracticeClear)) return;
+    if (!rollback_.on_snapshot(timing)) return;
     rally->apply_host_phase(static_cast<RallyStage::Phase>(phase), stage_number, service_deadline);
-    server_tick_.on_server_tick(tick);
-    if (arrival_tick != 0) lead_.on_arrival(arrival_tick, arrival_margin);
     if (go != go_tick_) {
         go_tick_ = go;
         rally->set_go_tick(go);
     }
 
-    std::vector<int> seen;
+    racers_.clear();
     for (uint8_t i = 0; i < count; ++i) {
         uint8_t slot = 0;
         uint8_t flags = 0;
@@ -514,110 +469,64 @@ void RallyClient::handle_snapshot(SceneTree& client_tree, StateBuffer& in) {
         driver->completed_stages = completed;
         driver->owned_tyres = owned_tyres;
         driver->ranked_starts = ranked_starts;
-        seen.push_back(slot);
 
-        StateBuffer car_state;
-        if (!in.get_bytes(car_state)) return;
+        Racer racer;
+        racer.slot = slot;
+        if (!in.get_bytes(racer.state) || !get_input(in, &racer.command)) return;
         RallyCar* car = rally->spawn_car(slot);
         if (!car) return;
-        if (slot == local_slot_) {
-            // Keep the host's state to rewind to; the prediction applies it.
-            local_state_ = std::move(car_state);
-            local_acked_ = tick;
-            local_fresh_ = true;
-            local_known_ = true;
-            continue;
-        }
-        if (!car->read_state(car_state)) return;
-        Rival& r = rival(slot);
-        r.previous = r.latest;
-        r.latest.tick = tick;
-        r.latest.position = car->position;
-        r.latest.heading = car->get_heading();
-        if (r.previous.tick == 0 || r.previous.tick >= tick) r.previous = r.latest;
+        car->smoother.decay_rate = slot == local_slot_ ? kOwnSmoothing : kRivalSmoothing;
+        racers_.push_back(std::move(racer));
     }
     // Cars the host no longer reports have left.
     for (int slot = 0; slot < rally->get_driver_count(); ++slot) {
-        if (slot == local_slot_ || std::find(seen.begin(), seen.end(), slot) != seen.end()) continue;
+        const bool reported = std::any_of(racers_.begin(), racers_.end(), [slot](const Racer& r) { return r.slot == slot; });
+        if (slot == local_slot_ || reported) continue;
         if (RallyDriver* driver = rally->edit_driver(slot); driver->present) {
             driver->present = false;
             rally->remove_car(slot);
-            std::erase_if(rivals_, [slot](const Rival& r) { return r.slot == slot; });
         }
     }
 }
 
-void RallyClient::send_input(uint64_t tick, const RallyInput& input) {
-    if (conn_ && conn_->is_connected() && occupant_ != 0) {
-        StateBuffer msg;
-        msg.put(RallyMsg::Input);
-        msg.put(occupant_);
-        msg.put(tick);
-        put_input(msg, input);
-        conn_->send(msg.as_string_view(), Delivery::Unreliable);
-    }
-    if (input_history_.size() >= kMaxQueuedInputs) input_history_.pop_front();
-    input_history_.push_back({tick, input});
+void RallyClient::send_input(uint64_t tick, const StateBuffer& input) {
+    if (!conn_ || !conn_->is_connected() || occupant_ == 0) return;
+    StateBuffer msg;
+    msg.put(RallyMsg::Input);
+    msg.put(occupant_);
+    msg.put(tick);
+    msg.append(input);
+    conn_->send(msg.as_string_view(), Delivery::Unreliable);
 }
 
-// The lead may change freely while the cars are parked, but the countdown
-// runs on this clock, so holding it would delay this driver's GO.
-InputLead::Pace RallyClient::get_pace(const RallyStage& rally) const {
-    if (rally.get_phase() != RallyStage::Phase::Racing || go_tick_ == 0) return InputLead::Pace::Still;
-    if (next_input_tick_ + kCountdown < go_tick_) return InputLead::Pace::Still;
-    return next_input_tick_ <= go_tick_ ? InputLead::Pace::Fixed : InputLead::Pace::Moving;
+// The clock may change freely while the cars are parked, but the countdown
+// runs on it, so holding it would delay this driver's GO.
+InputLead::Pace RallyClient::get_pace(uint64_t next_tick) const {
+    if (!racing_ || go_tick_ == 0 || next_tick + kCountdown < go_tick_) return InputLead::Pace::Still;
+    return next_tick <= go_tick_ ? InputLead::Pace::Fixed : InputLead::Pace::Moving;
 }
 
-void RallyClient::predict_local(SceneTree& client_tree) {
-    RallyStage* rally = find_rally_stage(&client_tree);
-    RallyCar* car = rally ? rally->get_local_car() : nullptr;
-    if (!car) return;
-    const double dt = client_tree.get_physics_delta();
-    uint64_t from = predicted_through_ + 1;
-    if (local_fresh_) {
-        // Rewind to the host's result and replay the commands it had not used yet.
-        local_state_.rewind();
-        if (car->read_state(local_state_)) {
-            ++corrections_;
-            from = local_acked_ + 1;
-        }
-        local_fresh_ = false;
-    }
-    const uint64_t present = next_input_tick_ - 1;
-    std::vector<Node*> group{car};
-    for (uint64_t tick = from; tick <= present; ++tick) {
-        // Across a gap the last command holds, as it does on the host.
-        RallyInput command;
-        for (const TimedInput& timed : input_history_) {
-            if (timed.tick <= tick) command = timed.input;
-        }
-        car->set_command(command);
-        // While the clock is held, the present tick has been shown before.
-        const bool shown = tick <= predicted_through_;
-        client_tree.tick_role = tick == present && !shown ? TickRole::Present : TickRole::Repredicted;
-        client_tree.step_prediction_group(group, tick, dt);
-    }
-    client_tree.tick_role = TickRole::Live;
-    predicted_through_ = std::max(predicted_through_, present);
-}
-
-void RallyClient::show_rivals(SceneTree& client_tree) {
-    RallyStage* rally = find_rally_stage(&client_tree);
-    if (!rally) return;
-    const uint64_t estimate = server_tick_.get_estimate();
-    const uint64_t shown = estimate > kRivalDelay ? estimate - kRivalDelay : 0;
-    for (const Rival& r : rivals_) {
-        RallyCar* car = find_rally_car(&client_tree, r.slot);
+void RallyClient::restore_snapshot(SceneTree& client_tree) {
+    for (Racer& racer : racers_) {
+        RallyCar* car = find_rally_car(&client_tree, racer.slot);
         if (!car) continue;
-        real_t t = 1.0f;
-        if (r.latest.tick > r.previous.tick) {
-            const real_t span = static_cast<real_t>(r.latest.tick - r.previous.tick);
-            const real_t into = static_cast<real_t>(shown > r.previous.tick ? shown - r.previous.tick : 0);
-            t = std::clamp(into / span, 0.0f, 1.0f);
-        }
-        car->set_pose(r.previous.position + (r.latest.position - r.previous.position) * t,
-                      lerp_angle(r.previous.heading, r.latest.heading, t));
+        racer.state.rewind();
+        car->read_state(racer.state);
+        car->set_command(racer.command);
     }
+}
+
+void RallyClient::collect_bodies(SceneTree& client_tree, std::vector<RollbackBody*>& bodies) {
+    for (const Racer& racer : racers_) {
+        RallyCar* car = find_rally_car(&client_tree, racer.slot);
+        if (car && !car->is_queued_for_deletion()) bodies.push_back(car);
+    }
+}
+
+void RallyClient::apply_local_input(SceneTree& client_tree, StateBuffer& input) {
+    RallyInput command;
+    RallyCar* car = find_rally_car(&client_tree, local_slot_);
+    if (car && get_input(input, &command)) car->set_command(command);
 }
 
 void RallyClient::advance_tick(SceneTree& client_tree) {
@@ -650,22 +559,11 @@ void RallyClient::advance_tick(SceneTree& client_tree) {
         conn_->send(msg.as_string_view(), Delivery::Reliable);
     }
 
-    server_tick_.advance();
-    if (next_input_tick_ <= server_tick_.get_estimate()) {
-        // This device stalled: the host has passed the tick already.
-        next_input_tick_ = server_tick_.get_estimate() + 1;
-        lead_.reset(next_input_tick_);
-    }
-    const RallyInput local_input = client_tree.paused ? RallyInput{} : read_rally_input(client_tree.input());
-    const uint64_t end = next_input_tick_ + static_cast<uint64_t>(lead_.advance(next_input_tick_, get_pace(*rally)));
-    for (uint64_t tick = std::max(next_input_tick_, end - std::min(end, kMaxCatchUpInputs)); tick < end; ++tick) {
-        send_input(tick, local_input);
-    }
-    next_input_tick_ = end;
-
-    if (local_known_) predict_local(client_tree);
-    show_rivals(client_tree);
-    rally->step_client(server_tick_.get_estimate(), get_present_tick(), client_tree.get_physics_delta());
+    racing_ = rally->get_phase() == RallyStage::Phase::Racing;
+    StateBuffer input;
+    put_input(input, client_tree.paused ? RallyInput{} : read_rally_input(client_tree.input()));
+    rollback_.advance(client_tree, input);
+    rally->step_client(rollback_.get_estimated_server_tick(), get_present_tick(), client_tree.get_physics_delta());
     client_tree.finish_client_tick();
 }
 

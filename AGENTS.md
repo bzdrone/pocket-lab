@@ -56,6 +56,17 @@ folder; if `local/AGENTS.md` exists, read it and follow it.
   questions in PLAN.md stay open until the user decides them.
 - Only use assets that are your own or clearly licensed for use.
 
+## Investigating and measuring
+
+Read [docs/DEBUGGING-AND-PERFORMANCE.md](docs/DEBUGGING-AND-PERFORMANCE.md)
+before investigating a bug or a slowdown.
+
+- Show the cause before changing code. Test the explanation, and then the
+  proposed fix, on data from a recording of the problem.
+- Find hot spots by sampling, not by reading code.
+  `scripts/gdb_profile.py` needs only GDB. Judge costs in an optimized build.
+- Networked games follow [docs/ROLLBACK.md](docs/ROLLBACK.md).
+
 ## Dependency security
 
 - Prefer official upstream releases. Pin release archives in CMake with

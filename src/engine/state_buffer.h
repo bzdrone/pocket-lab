@@ -87,6 +87,8 @@ public:
         text.assign(reinterpret_cast<const char*>(bytes_.data() + read_ - count), count);
     }
 
+    // Adds another buffer's contents as they are, with no length in front.
+    void append(const StateBuffer& other) { bytes_.insert(bytes_.end(), other.bytes_.begin(), other.bytes_.end()); }
     void put_bytes(const void* data, size_t count) {
         put(static_cast<uint32_t>(count));
         if (count > 0 && data) {

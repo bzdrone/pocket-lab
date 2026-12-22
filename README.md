@@ -596,7 +596,7 @@ SDL chooses X11 on the Chromebook by default. To try Wayland:
 | `scenes/` | Lab scenes: `menu`, `side`, and `input` |
 | `assets/` | Images and other files scenes use (`res://assets/...`), with provenance |
 | `tests/` | Engine and combat tests (`engine_tests`, `combat_tests`) |
-| `docs/` | Product line analysis (`PLE-DOMAIN.md`), scoping (`PLE-SCOPING.md`), and design principles |
+| `docs/` | Product line analysis (`PLE-DOMAIN.md`), scoping (`PLE-SCOPING.md`), design principles, networked play (`ROLLBACK.md`), and debugging and profiling (`DEBUGGING-AND-PERFORMANCE.md`) |
 
 ## Status
 

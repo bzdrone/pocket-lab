@@ -7,6 +7,7 @@
 // keeps its result, a tie in the standings and no solo score saved. And
 // through a real room: leaving a rally and coming back.
 
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <deque>
@@ -52,6 +53,9 @@ public:
 
     void step() { ++tick_; }
     void set_delay(uint64_t ticks) { delay_ = ticks; }
+    // About half the messages arrive a tick later, still in order: two
+    // devices' ticks never line up exactly.
+    void set_uneven(bool uneven) { uneven_ = uneven; }
     State get_state() const override { return inner_ ? inner_->get_state() : State::Closed; }
 
     bool send(std::string_view message, Delivery delivery) override {
@@ -68,7 +72,12 @@ public:
         }
         std::vector<std::string> raw;
         inner_->poll(&raw);
-        for (std::string& msg : raw) inbound_.push_back({tick_ + delay_, Delivery::Reliable, std::move(msg)});
+        for (std::string& msg : raw) {
+            random_ = random_ * 1664525u + 1013904223u;
+            uint64_t at = tick_ + delay_ + (uneven_ ? (random_ >> 16) % 2 : 0);
+            if (!inbound_.empty()) at = std::max(at, inbound_.back().deliver_at);
+            inbound_.push_back({at, Delivery::Reliable, std::move(msg)});
+        }
         while (!inbound_.empty() && inbound_.front().deliver_at <= tick_) {
             if (incoming) incoming->push_back(std::move(inbound_.front().payload));
             inbound_.pop_front();
@@ -88,6 +97,8 @@ private:
     std::unique_ptr<Connection> inner_;
     uint64_t delay_ = 0;
     uint64_t tick_ = 0;
+    bool uneven_ = false;
+    uint32_t random_ = 7;
     std::deque<Queued> outbound_;
     std::deque<Queued> inbound_;
 };
@@ -100,12 +111,19 @@ NodeRegistry make_registry() {
     return registry;
 }
 
+// Where a car is drawn.
+Vec2 drawn_position(const RallyCar& car) { return car.get_draw_transform().origin; }
+
 struct Driver {
     std::unique_ptr<SceneTree> tree;
     std::unique_ptr<RallyClient> client;
     DelayedConnection* conn = nullptr;
     int slot = 0;
     bool steering = false;
+    bool erratic = false;  // brakes and swerves at random
+    uint32_t random = 1;
+    int stunt = 0;
+    int stunt_ticks = 0;
 };
 
 struct Rally {
@@ -154,14 +172,42 @@ struct Rally {
         tree.input().set_action_strength("move_right", diff > 0.06f ? 1.0f : 0.0f);
     }
 
+    // Now and then brakes hard, swerves or pulls the handbrake: the controls
+    // hardest for the others to guess.
+    static void swerve(Driver& driver) {
+        Input& input = driver.tree->input();
+        driver.random = driver.random * 1664525u + 1013904223u;
+        if (driver.stunt_ticks > 0) {
+            --driver.stunt_ticks;
+        } else {
+            driver.stunt = (driver.random >> 16) % 30 == 0 ? 1 + static_cast<int>((driver.random >> 21) % 4) : 0;
+            driver.stunt_ticks = driver.stunt != 0 ? 6 + static_cast<int>((driver.random >> 24) % 12) : 0;
+        }
+        input.set_action_strength("brake", driver.stunt == 1 ? 1.0f : 0.0f);
+        input.set_action_strength("handbrake", driver.stunt == 2 ? 1.0f : 0.0f);
+        if (driver.stunt == 1) input.set_action_strength("accelerate", 0.0f);
+        if (driver.stunt >= 3) {
+            input.set_action_strength("move_left", driver.stunt == 3 ? 1.0f : 0.0f);
+            input.set_action_strength("move_right", driver.stunt == 4 ? 1.0f : 0.0f);
+        }
+    }
+
     void tick() {
         server.step_tick();
         for (Driver& driver : drivers) {
             if (driver.steering) steer(driver);
+            if (driver.erratic) swerve(driver);
             driver.conn->step();
+            const auto start = std::chrono::steady_clock::now();
             driver.client->advance_tick(*driver.tree);
+            const std::chrono::duration<double, std::micro> took = std::chrono::steady_clock::now() - start;
+            client_us += took.count();
+            ++client_ticks;
         }
     }
+
+    double client_us = 0;
+    int client_ticks = 0;
 
     const NodeRegistry& registry;
     SceneTree host_tree;
@@ -289,7 +335,7 @@ void test_four_drivers_one_stage() {
     for (int i = 0; i < 600; ++i) rally.tick();
     real_t worst = 0;
     for (Driver& driver : rally.drivers) {
-        CHECK(driver.client->get_corrections() > 0);
+        CHECK(driver.client->get_rollback().get_rollbacks() > 0);
         for (int slot = 0; slot < 4; ++slot) {
             const RallyCar* seen = find_rally_car(driver.tree.get(), slot);
             const RallyCar* truth = find_rally_car(&world, slot);
@@ -347,43 +393,118 @@ void test_lead_follows_the_connection() {
     CHECK(ahead() <= near_lead + 1 && rally.server.get_late_commands() == late);
 }
 
-// How far apart two screens show the same moving car: on its driver's own
-// screen, ahead of the host, and on everyone else's, behind it.
-void test_gap_between_screens() {
-    for (const uint64_t delay : {0, 3}) {
-        const NodeRegistry reg = make_registry();
-        Rally rally(reg);
-        CHECK(rally.start(4));
-        for (int slot = 0; slot < 4; ++slot) rally.join(slot, delay).steering = true;
-        for (int i = 0; i < 60 && rally.server.get_go_tick() == 0; ++i) rally.tick();
-        const uint64_t go = rally.server.get_go_tick();
-        while (rally.server.get_tick() < go + 120) rally.tick();
-        double pixels = 0, ticks = 0, worst = 0;
-        int samples = 0;
-        for (int i = 0; i < 300; ++i) {
-            rally.tick();
-            for (const Driver& own : rally.drivers) {
-                const RallyCar* mine = find_rally_car(own.tree.get(), own.slot);
-                if (!mine || mine->get_speed() < 200) continue;
-                for (const Driver& other : rally.drivers) {
-                    const RallyCar* seen = find_rally_car(other.tree.get(), own.slot);
-                    if (&other == &own || !seen) continue;
-                    const double gap = static_cast<double>((mine->position - seen->position).length());
-                    pixels += gap;
-                    ticks += gap / (static_cast<double>(mine->get_speed()) / 60);
-                    worst = std::max(worst, gap);
-                    ++samples;
-                }
+// What the drivers see over five seconds of four cars racing side by side.
+struct Views {
+    bool ok = false;
+    // How far apart a car is on its driver's own screen and on another's.
+    double gap_pixels = 0, gap_ticks = 0;
+    // Share of ticks in which a car's drawn movement is off by more than half
+    // a tick's travel at its speed, and the largest such error in pixels.
+    double rival_uneven = 0, own_uneven = 0;
+    double rival_worst = 0, own_worst = 0;
+    double client_us = 0;  // mean time for one client tick
+};
+
+struct Race {
+    const char* name;
+    uint64_t delays[4];
+    bool uneven = false;
+    bool erratic = false;
+};
+
+Views watch_race(const Race& race) {
+    Views views;
+    const NodeRegistry reg = make_registry();
+    Rally rally(reg);
+    if (!rally.start(4)) return views;
+    for (int slot = 0; slot < 4; ++slot) {
+        Driver& driver = rally.join(slot, race.delays[slot]);
+        driver.steering = true;
+        driver.random = 7u + static_cast<uint32_t>(slot);
+        // The host's own client is always in step with it.
+        driver.conn->set_uneven(race.uneven && slot != 0);
+    }
+    for (int i = 0; i < 90 && rally.server.get_go_tick() == 0; ++i) rally.tick();
+    const uint64_t go = rally.server.get_go_tick();
+    if (go == 0) return views;
+    while (rally.server.get_tick() < go + 120) rally.tick();
+    for (Driver& driver : rally.drivers) driver.erratic = race.erratic;
+    rally.client_us = 0;
+    rally.client_ticks = 0;
+    Vec2 before[4][4];
+    int gaps = 0, rivals = 0, owns = 0;
+    for (int i = 0; i < 300; ++i) {
+        rally.tick();
+        for (const Driver& viewer : rally.drivers) {
+            for (int slot = 0; slot < 4; ++slot) {
+                const RallyCar* car = find_rally_car(viewer.tree.get(), slot);
+                const RallyCar* mine = find_rally_car(rally.drivers[static_cast<size_t>(slot)].tree.get(), slot);
+                if (!car || !mine) return views;
+                Vec2& last = before[viewer.slot][slot];
+                const double travel = static_cast<double>(car->get_speed()) / 60;
+                const double moved = static_cast<double>((drawn_position(*car) - last).length());
+                last = drawn_position(*car);
+                if (i == 0 || car->get_speed() < 100) continue;
+                const double error = std::fabs(moved - travel);
+                const bool own = slot == viewer.slot;
+                (own ? owns : rivals) += 1;
+                (own ? views.own_uneven : views.rival_uneven) += error > travel / 2;
+                double& worst = own ? views.own_worst : views.rival_worst;
+                worst = std::max(worst, error);
+                if (own) continue;
+                const double gap = static_cast<double>((drawn_position(*mine) - drawn_position(*car)).length());
+                views.gap_pixels += gap;
+                views.gap_ticks += gap / travel;
+                ++gaps;
             }
         }
-        CHECK(samples > 1000);
-        if (samples == 0) return;
-        std::printf("rally net: one-way delay %d, screens %.0f px (%.1f ticks) apart, worst %.0f px\n",
-                    static_cast<int>(delay), pixels / samples, ticks / samples, worst);
-        // A driver's own screen is one trip ahead of the host and the others
-        // are one trip behind it, plus the spare tick and the interpolation.
-        CHECK(ticks / samples < 5 + 2 * static_cast<double>(delay));
     }
+    if (gaps < 1000 || owns < 300) return views;
+    views.ok = true;
+    views.client_us = rally.client_us / rally.client_ticks;
+    views.gap_pixels /= gaps;
+    views.gap_ticks /= gaps;
+    views.rival_uneven *= 100.0 / rivals;
+    views.own_uneven *= 100.0 / owns;
+    return views;
+}
+
+// Measurements, not a test: rally_net_tests report
+void print_views() {
+    const Race races[] = {
+        {"same PC", {0, 0, 0, 0}, true},          {"17 ms", {1, 1, 1, 1}, true},
+        {"50 ms", {3, 3, 3, 3}, true},            {"100 ms", {6, 6, 6, 6}, true},
+        {"150 ms", {9, 9, 9, 9}, true},           {"0 to 100 ms", {0, 1, 3, 6}, true},
+        {"erratic, same PC", {0, 0, 0, 0}, true, true}, {"erratic, 17 ms", {1, 1, 1, 1}, true, true},
+        {"erratic, 50 ms", {3, 3, 3, 3}, true, true},   {"erratic, 100 ms", {6, 6, 6, 6}, true, true},
+        {"erratic, 150 ms", {9, 9, 9, 9}, true, true},  {"erratic, 0 to 100 ms", {0, 1, 3, 6}, true, true},
+    };
+    for (const Race& race : races) {
+        const Views v = watch_race(race);
+        std::printf("%-21s screens %5.1f px (%5.2f ticks) apart | rivals uneven %4.1f%%, worst %4.1f px | "
+                    "own car uneven %4.1f%%, worst %4.1f px | %.0f us a tick%s\n",
+                    race.name, v.gap_pixels, v.gap_ticks, v.rival_uneven, v.rival_worst, v.own_uneven, v.own_worst,
+                    v.client_us, v.ok ? "" : " (too few samples)");
+    }
+}
+
+// A driver's own screen and everyone else's show a car in nearly the same place.
+void test_gap_between_screens() {
+    for (const uint64_t delay : {0, 3}) {
+        const Views views = watch_race({"even", {delay, delay, delay, delay}});
+        CHECK(views.ok);
+        std::printf("rally net: one-way delay %d, screens %.0f px (%.1f ticks) apart\n", static_cast<int>(delay),
+                    views.gap_pixels, views.gap_ticks);
+        CHECK(views.gap_ticks < 5 + 2 * static_cast<double>(delay));
+    }
+}
+
+// Rivals move evenly although their snapshots don't arrive evenly.
+void test_rivals_move_evenly() {
+    const Views views = watch_race({"uneven", {1, 1, 1, 1}, true});
+    CHECK(views.ok);
+    std::printf("rally net: uneven arrivals, rivals moved unevenly in %.1f%% of ticks\n", views.rival_uneven);
+    CHECK(views.rival_uneven < 1);
 }
 
 void test_late_loading_and_mid_stage_join() {
@@ -780,9 +901,14 @@ int main(int argc, char** argv) {
     run("stage", test_four_drivers_one_stage);
     run("lead", test_lead_follows_the_connection);
     run("gap", test_gap_between_screens);
+    run("even", test_rivals_move_evenly);
     run("joins", test_late_loading_and_mid_stage_join);
     run("room", test_leave_and_rejoin_through_the_room);
     run("eight_stages", test_eight_stage_rally);
+    if (part == "report") {
+        print_views();
+        return 0;
+    }
     if (!ran) {
         std::printf("unknown part: %s\n", part.c_str());
         return 2;

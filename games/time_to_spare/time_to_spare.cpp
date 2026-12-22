@@ -620,6 +620,7 @@ void RallyCourse::rebuild_course() {
         const Vec2 normal{-tangent.y, tangent.x};
         samples_[i] = RoutePose{pts[i], tangent, normal, std::atan2(tangent.y, tangent.x), dist};
     }
+    build_road_boxes();
 
     total_length_ = dist;
     finish_distance_ = std::max(start_distance_ + 200.0f, total_length_ - 360.0f);
@@ -754,6 +755,20 @@ RoutePose RallyCourse::sample_distance(real_t d) const {
     };
 }
 
+void RallyCourse::build_road_boxes() {
+    road_boxes_.clear();
+    for (size_t first = 0; first + 1 < samples_.size(); first += kSegmentsPerBox) {
+        RoadBox box{samples_[first].position, samples_[first].position};
+        const size_t last = std::min(first + kSegmentsPerBox, samples_.size() - 1);
+        for (size_t i = first; i <= last; ++i) {
+            const Vec2 at = samples_[i].position;
+            box.min = {std::min(box.min.x, at.x), std::min(box.min.y, at.y)};
+            box.max = {std::max(box.max.x, at.x), std::max(box.max.y, at.y)};
+        }
+        road_boxes_.push_back(box);
+    }
+}
+
 CourseSample RallyCourse::sample_point(Vec2 p) const {
     CourseSample out{};
     out.material = base_material_;
@@ -765,7 +780,23 @@ CourseSample RallyCourse::sample_point(Vec2 p) const {
     Vec2 best_tan{1, 0};
     Vec2 best_norm{0, 1};
 
+    // The road is no further than the furthest corner of any box, and a
+    // segment no nearer than its box. The extra pixel allows for rounding.
+    real_t limit = std::numeric_limits<real_t>::max();
+    for (const RoadBox& box : road_boxes_) {
+        const Vec2 far{std::max(p.x - box.min.x, box.max.x - p.x), std::max(p.y - box.min.y, box.max.y - p.y)};
+        limit = std::min(limit, far.length() + 1);
+    }
     for (size_t i = 0; i + 1 < samples_.size(); ++i) {
+        if (i % kSegmentsPerBox == 0) {
+            const RoadBox& box = road_boxes_[i / kSegmentsPerBox];
+            const Vec2 near{std::max({box.min.x - p.x, p.x - box.max.x, 0.0f}),
+                            std::max({box.min.y - p.y, p.y - box.max.y, 0.0f})};
+            if (near.length() > limit) {
+                i += kSegmentsPerBox - 1;
+                continue;
+            }
+        }
         const Vec2 a = samples_[i].position;
         const Vec2 b = samples_[i + 1].position;
         const Vec2 ab = b - a;
@@ -1227,12 +1258,6 @@ void RallyCar::set_contact(bool contact) {
     collision_mask = contact ? (kLayerWorld | kLayerPlayer) : kLayerWorld;
 }
 
-void RallyCar::set_pose(Vec2 pose_position, real_t heading) {
-    position = pose_position;
-    heading_ = heading;
-    sync_sprite();
-}
-
 namespace {
 enum CarFlags : uint8_t {
     kBraking = 1,
@@ -1576,7 +1601,7 @@ void RallyCamera::follow(double delta, bool snap) {
         const real_t t = static_cast<real_t>(tree->get_physics_tick()) * 1.7f;
         shake = {std::sin(t * 2.3f) * mag, std::cos(t * 3.1f) * mag};
     }
-    const Vec2 target = car->position + lead + shake;
+    const Vec2 target = car->get_draw_transform().origin + lead + shake;
     if (snap) {
         position = target;
     } else {

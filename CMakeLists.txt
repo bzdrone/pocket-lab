@@ -80,12 +80,15 @@ target_link_libraries(pocket_leaderboard PUBLIC pocket_engine)
 add_library(pocket_navigation STATIC src/features/navigation.cpp)
 target_link_libraries(pocket_navigation PUBLIC pocket_engine)
 
-add_library(pocket_vehicle_combat STATIC src/features/vehicle_combat.cpp src/features/visual_smoothing.cpp
-            src/features/snapshot_buffer.cpp src/features/tick_poses.cpp)
-target_link_libraries(pocket_vehicle_combat PUBLIC pocket_navigation PRIVATE pocket_game_common)
+add_library(pocket_smoothing STATIC src/features/visual_smoothing.cpp src/features/snapshot_buffer.cpp
+            src/features/tick_poses.cpp)
+target_link_libraries(pocket_smoothing PUBLIC pocket_engine)
 
-add_library(pocket_multiplayer STATIC src/features/multiplayer.cpp)
-target_link_libraries(pocket_multiplayer PUBLIC pocket_engine)
+add_library(pocket_vehicle_combat STATIC src/features/vehicle_combat.cpp)
+target_link_libraries(pocket_vehicle_combat PUBLIC pocket_navigation pocket_smoothing PRIVATE pocket_game_common)
+
+add_library(pocket_multiplayer STATIC src/features/multiplayer.cpp src/features/rollback.cpp)
+target_link_libraries(pocket_multiplayer PUBLIC pocket_engine pocket_smoothing)
 
 add_library(pocket_platform_net STATIC
     src/platform/net/local_ip_system.cpp
@@ -369,7 +372,7 @@ add_executable(rally_net_tests
 target_include_directories(rally_net_tests PRIVATE ${CMAKE_SOURCE_DIR})
 target_link_libraries(rally_net_tests PRIVATE pocket_game_common pocket_leaderboard pocket_multiplayer pocket_navigation)
 # Each part is independent, so ctest -j can run them side by side.
-foreach(part stage lead gap joins room eight_stages)
+foreach(part stage lead gap even joins room eight_stages)
     add_test(NAME rally_net_${part} COMMAND rally_net_tests ${part})
 endforeach()
 add_executable(wheels_up_tests

@@ -12,6 +12,7 @@
 #include "engine/physics/character_body_2d.h"
 #include "engine/state_buffer.h"
 #include "features/leaderboard.h"
+#include "features/rollback.h"
 #include "game/common.h"
 
 namespace pocket {
@@ -156,7 +157,17 @@ private:
     Vec2 lake_center_{2720, 620};
     Vec2 lake_radii_{490, 235};
 
+    // The box around a run of road segments, so sample_point can skip runs
+    // that are too far away to hold the nearest one.
+    struct RoadBox {
+        Vec2 min{};
+        Vec2 max{};
+    };
+    static constexpr size_t kSegmentsPerBox = 16;
+    void build_road_boxes();
+
     std::vector<RoutePose> samples_;
+    std::vector<RoadBox> road_boxes_;
     std::vector<GroundPatch> ground_patches_;
     std::vector<SceneryProp> props_;
     std::vector<SurfacePatch> surface_patches_;
@@ -223,7 +234,7 @@ RallyInput read_rally_input(const Input& input);
 // drag and tyre tracks. Each car has a driver slot; the car reads the local
 // controls unless it is given commands. Joins groups "players" and
 // "rally_car".
-class RallyCar : public CharacterBody2D {
+class RallyCar : public CharacterBody2D, public RollbackBody {
 public:
     static constexpr int kMaxSlots = 8;
 
@@ -242,9 +253,16 @@ public:
     // through every car; a solo car keeps the scene's layers.
     void set_contact(bool contact);
     bool has_contact() const { return contact_; }
-    // Moves the car without simulating it, for showing a rival.
-    void set_pose(Vec2 pose_position, real_t heading);
-    // The car's simulation state, for snapshots and rewinds.
+    const RallyInput& get_command() const { return command_; }
+    Node& get_rollback_node() override { return *this; }
+    VisualPose get_pose() const override { return {position, heading_, 0}; }
+    // Drawn with what is left of a networked correction still fading out.
+    Transform2D get_draw_transform() const override {
+        const VisualPose& offset = smoother.get_offset();
+        return Transform2D::from(position + offset.position, rotation + offset.heading, scale);
+    }
+    // The car's simulation state, for snapshots and rewinds. The command it
+    // is driven by travels separately.
     void write_state(StateBuffer& out) const;
     bool read_state(StateBuffer& in);
 

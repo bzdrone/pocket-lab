@@ -9,8 +9,9 @@ them and own the rules that vary by title.
 
 [Time to Spare](../../games/time_to_spare/PLAN.md#multiplayer) needs four
 drivers and a simultaneous start. [Town Sweep](../../games/town_sweep/PLAN.md)
-needs two seats and mid-tour catch-up. Share the connection and timing
-code while keeping the simulation in each game.
+needs two seats and mid-tour catch-up. Share the connection, timing and
+rollback code. Each game keeps its rules, its messages, and what an input
+and a state are.
 
 The shared session is in place in
 [`features/multiplayer.h`](multiplayer.h) (`pocket_multiplayer`, depending
@@ -33,7 +34,9 @@ only on `pocket_engine`), and Town Sweep's
   them and the channels on exit. `ServerTickEstimate` gives clients the
   server tick between snapshots. `InputLead` keeps a client's inputs
   arriving just before they are needed (see [clocks and input
-  timing](#clocks-and-input-timing)). `ReadyGate` waits for ready slots only
+  timing](#clocks-and-input-timing)). `RollbackClient` is the client's whole
+  loop, and `InputQueue` the host's side of it (see
+  [rollback](../../docs/ROLLBACK.md)). `ReadyGate` waits for ready slots only
   until a deadline, then reports which are still loading; the game
   decides what happens to them. Each game supplies its `MatchServer` and
   `MatchClient` (server and client steps, admission and snapshots).
@@ -130,6 +133,30 @@ handheld and a PC.
    - **Open:** the same measurements over the real internet, and a playtest
      there. The made-up connections decided the numbers above. Town Sweep's
      networked client has no lead of its own and doesn't use this yet.
+2. **Slice 2 — Shared rollback (the kit, Time to Spare):** implemented in
+   [`rollback.h`](rollback.h). [Rollback](../../docs/ROLLBACK.md) describes the
+   ideas and what a game supplies.
+   - Every client goes back to each snapshot and simulates all cars up to the
+     present. The rally used to simulate only the driver's own car and draw
+     rivals from snapshots, which put two moments on one screen.
+   - With four erratic drivers 100 ms from the host each way, two screens show a
+     car 5 px apart instead of 72, and a driver's own car is no longer
+     thrown up to 24 px by contact with rivals.
+   - The price is wrong guesses: at 150 ms and with erratic drivers, rivals
+     moved unevenly in 13% of ticks.
+   - `rally_net_tests report` prints these figures.
+3. **Next — Town Sweep on the shared loop.** It needs snapshots that leave
+   objects out (rule 5 in the document), guesses from the AI's goals, and shots.
+   Then its own loop can go.
+
+**Open**
+
+- Uneven frames: on a display close to 60 Hz a few frames in a hundred run no
+  tick or two. Drawing between ticks would even that out.
+- The cost on the handheld. An optimized PC build took under 0.2 ms a tick at
+  150 ms, before the road search got faster.
+- Players with different delays run different distances ahead, so their
+  screens differ by that many ticks. Whether to even that out is undecided.
 
 ## Feature selection
 

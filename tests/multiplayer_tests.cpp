@@ -12,7 +12,10 @@
 #include <vector>
 
 #include "engine/net/virtual_connection.h"
+#include "engine/node2d.h"
+#include "engine/scene_tree.h"
 #include "features/multiplayer.h"
+#include "features/rollback.h"
 
 using namespace pocket;
 
@@ -307,6 +310,223 @@ void print_lead_report() {
     }
 }
 
+// The smallest game on the kit's rollback: runners on a line, each with a
+// speed for control, who can't pass through one another.
+class Runner : public Node2D, public RollbackBody {
+public:
+    Runner() : Node2D("Runner") { add_to_group("runners"); }
+    Node& get_rollback_node() override { return *this; }
+    VisualPose get_pose() const override { return {position, 0, 0}; }
+
+    int speed = 0;
+    std::vector<uint64_t>* feedback = nullptr;  // ticks that played feedback
+
+protected:
+    void _physics_process(double) override {
+        real_t to = position.x + static_cast<real_t>(speed);
+        for (Node* node : get_tree()->get_nodes_in_group("runners")) {
+            const auto* other = static_cast<Runner*>(node);
+            if (other == this) continue;
+            if (position.x < other->position.x) to = std::min(to, other->position.x - 10);
+            else to = std::max(to, other->position.x + 10);
+        }
+        position.x = to;
+        if (feedback && get_tree()->allows(Feedback::Responsive)) feedback->push_back(get_tree()->get_physics_tick());
+    }
+};
+
+// A tree with one runner per player, ten steps apart or more.
+struct Track {
+    Track() {
+        for (int slot = 0; slot < 2; ++slot) {
+            runners[slot] = tree.get_root()->add_child<Runner>();
+            runners[slot]->position.x = static_cast<real_t>(slot * 100);
+        }
+    }
+    SceneTree tree;
+    Runner* runners[2] = {};
+};
+
+struct RunnerClient : RollbackGame {
+    explicit RunnerClient(int local) : slot(local) { rollback.reset(0, 12); }
+
+    void restore_snapshot(SceneTree&) override {
+        for (int i = 0; i < 2; ++i) {
+            track.runners[i]->position.x = snapshot_x[i];
+            track.runners[i]->speed = snapshot_speed[i];
+        }
+    }
+    void collect_bodies(SceneTree&, std::vector<RollbackBody*>& bodies) override {
+        for (Runner* runner : track.runners) bodies.push_back(runner);
+    }
+    void apply_local_input(SceneTree&, StateBuffer& input) override { input.get(track.runners[slot]->speed); }
+    void send_input(uint64_t tick, const StateBuffer& input) override { sent.push_back({tick, input}); }
+
+    Track track;
+    RollbackClient rollback{*this};
+    int slot = 0;
+    real_t snapshot_x[2] = {};
+    int snapshot_speed[2] = {};
+    std::deque<std::pair<uint64_t, StateBuffer>> sent;
+};
+
+// A host and two clients, with the same delay each way.
+struct RunnerMatch {
+    explicit RunnerMatch(uint64_t delay_ticks) : delay(delay_ticks) {
+        for (RunnerClient& client : clients) client.track.runners[client.slot]->feedback = &feedback[client.slot];
+    }
+
+    struct Mail {
+        uint64_t at = 0;
+        int slot = 0;
+        uint64_t tick = 0;
+        StateBuffer bytes;
+    };
+
+    void tick(int speed0, int speed1) {
+        const uint64_t now = host.tree.get_physics_tick();
+        for (; !to_host.empty() && to_host.front().at <= now; to_host.pop_front()) {
+            Mail& mail = to_host.front();
+            if (!inputs[mail.slot].add(mail.tick, mail.bytes, now)) ++late;
+        }
+        for (int slot = 0; slot < 2; ++slot) {
+            if (StateBuffer* input = inputs[slot].take(now)) input->get(host.runners[slot]->speed);
+        }
+        host.tree.step_physics();
+        truth[now] = {host.runners[0]->position.x, host.runners[1]->position.x};
+        for (int slot = 0; slot < 2 && !silent; ++slot) {
+            Mail mail{now + delay, slot, now, {}};
+            SnapshotTiming timing;
+            timing.tick = now;
+            inputs[slot].report_arrival(timing);
+            timing.write(mail.bytes);
+            for (const Runner* runner : host.runners) {
+                mail.bytes.put(runner->position.x);
+                mail.bytes.put(runner->speed);
+            }
+            to_clients.push_back(std::move(mail));
+        }
+        for (; !to_clients.empty() && to_clients.front().at <= now; to_clients.pop_front()) {
+            Mail& mail = to_clients.front();
+            RunnerClient& client = clients[mail.slot];
+            SnapshotTiming timing;
+            if (!timing.read(mail.bytes) || !client.rollback.on_snapshot(timing)) continue;
+            for (int i = 0; i < 2; ++i) {
+                mail.bytes.get(client.snapshot_x[i]);
+                mail.bytes.get(client.snapshot_speed[i]);
+            }
+        }
+        const int speeds[2] = {speed0, speed1};
+        for (RunnerClient& client : clients) {
+            StateBuffer input;
+            input.put(speeds[client.slot]);
+            client.rollback.advance(client.track.tree, input);
+            for (auto& [tick, bytes] : client.sent) to_host.push_back({now + delay + 1, client.slot, tick, bytes});
+            client.sent.clear();
+            shown[client.slot][client.rollback.get_present_tick()] = {client.track.runners[0]->position.x,
+                                                                      client.track.runners[1]->position.x};
+        }
+    }
+
+    // Ticks from `from` on in which a client showed something else than what
+    // then happened on the host.
+    int count_wrong(uint64_t from) const {
+        int wrong = 0;
+        for (const auto& views : shown) {
+            for (const auto& [tick, view] : views) {
+                const auto it = truth.find(tick);
+                if (tick >= from && it != truth.end() && it->second != view) ++wrong;
+            }
+        }
+        return wrong;
+    }
+
+    uint64_t delay = 0;
+    bool silent = false;  // the host's snapshots stop arriving
+    Track host;
+    RunnerClient clients[2]{RunnerClient(0), RunnerClient(1)};
+    InputQueue inputs[2];
+    std::deque<Mail> to_host, to_clients;
+    std::map<uint64_t, std::pair<real_t, real_t>> truth, shown[2];
+    std::vector<uint64_t> feedback[2];
+    int late = 0;
+};
+
+// The host's side: every input on its own tick, the last one across a gap.
+void test_input_queue() {
+    const auto make = [](int value) {
+        StateBuffer input;
+        input.put(value);
+        return input;
+    };
+    const auto take = [](InputQueue& queue, uint64_t tick) {
+        int value = -1;
+        if (StateBuffer* input = queue.take(tick)) input->get(value);
+        return value;
+    };
+    InputQueue queue;
+    CHECK(queue.take(10) == nullptr);
+    CHECK(queue.add(12, make(5), 10));
+    CHECK(queue.add(12, make(6), 10));  // the first one counts
+    CHECK(queue.add(15, make(7), 11));
+    CHECK(take(queue, 11) == -1);
+    CHECK(take(queue, 12) == 5 && take(queue, 13) == 5 && take(queue, 14) == 5);
+    CHECK(take(queue, 15) == 7);
+    CHECK(!queue.add(14, make(8), 16));
+    CHECK(take(queue, 16) == 7);
+    // The input with the least to spare is the one reported, once.
+    SnapshotTiming timing;
+    queue.report_arrival(timing);
+    CHECK(timing.arrival_tick == 14 && timing.arrival_margin == -2);
+    queue.report_arrival(timing);
+    CHECK(timing.arrival_tick == 0);
+}
+
+void test_rollback() {
+    for (const uint64_t delay : {0, 1, 4, 9}) {
+        RunnerMatch match(delay);
+        // With steady controls every screen shows exactly what the host then
+        // does, contact between the runners included.
+        for (int i = 0; i < 200; ++i) match.tick(2, 1);
+        // Pushed up close: the second runner moves on after the first has.
+        CHECK(match.host.runners[1]->position.x - match.host.runners[0]->position.x == 11);
+        CHECK(match.count_wrong(60) == 0);
+
+        // One turns round. Nobody can know before the news arrives; after
+        // that every screen is exact again.
+        const uint64_t turned = match.host.tree.get_physics_tick();
+        for (int i = 0; i < 200; ++i) match.tick(2, -3);
+        CHECK(match.count_wrong(60) > 0);
+        CHECK(match.count_wrong(turned + 4 * delay + 12) == 0);
+        CHECK(match.late == 0);
+
+        // However often a tick is simulated, its feedback plays once.
+        for (const std::vector<uint64_t>& ticks : match.feedback) {
+            CHECK(ticks.size() > 300);
+            for (size_t i = 1; i < ticks.size(); ++i) CHECK(ticks[i] > ticks[i - 1]);
+        }
+    }
+}
+
+void test_rollback_waits_for_a_quiet_host() {
+    RunnerMatch match(1);
+    for (int i = 0; i < 100; ++i) match.tick(1, 1);
+    RollbackClient& rollback = match.clients[1].rollback;
+    match.silent = true;
+    for (int i = 0; i < 300; ++i) match.tick(1, 1);
+    CHECK(rollback.get_present_tick() <= rollback.get_snapshot_tick() + RollbackClient::kMaxPredictedTicks);
+    match.silent = false;
+    for (int i = 0; i < 60; ++i) match.tick(1, 1);
+    const uint64_t now = match.host.tree.get_physics_tick();
+    CHECK(rollback.get_present_tick() >= now && rollback.get_present_tick() <= now + 14);
+    CHECK(match.count_wrong(now) == 0);
+
+    // A snapshot older than the newest changes nothing.
+    SnapshotTiming old;
+    old.tick = rollback.get_snapshot_tick() - 1;
+    CHECK(!rollback.on_snapshot(old));
+}
+
 void test_ready_gate() {
     ReadyGate gate;
     gate.begin({0, 1, 2, 3, 1}, 600);
@@ -431,6 +651,9 @@ int main(int argc, char** argv) {
     test_server_tick_estimate();
     test_input_lead();
     test_input_lead_does_not_hunt();
+    test_input_queue();
+    test_rollback();
+    test_rollback_waits_for_a_quiet_host();
     test_ready_gate();
     test_match_host_four_channels();
     if (g_failures) std::printf("%d failure(s)\n", g_failures);

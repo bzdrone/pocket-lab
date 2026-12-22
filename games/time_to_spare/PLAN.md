@@ -159,7 +159,8 @@ in [Time to Spare](time_to_spare.cpp). Use the same handling code for
 per-tick `RallyInput` commands in solo play, client prediction and server
 simulation. Bind the camera and HUD to the local slot.
 Send all active cars and progress in snapshots. Predict the local car and
-correct it against host results, including impacts. Interpolate rivals.
+correct it against host results, including impacts. Predict rivals too, in
+the same steps.
 The host validates checkpoints, finishes and purchases.
 
 ### A networked rally
@@ -184,9 +185,10 @@ the rally:
   to arrive in time, following the
   [margins the host reports](../../src/features/PLAN.md#clocks-and-input-timing).
   It starts 12 ticks ahead and settles while the cars are parked. It
-  predicts the local car and rewinds it to each snapshot,
-  shows rivals between their two newest snapshots, and shows 3, 2, 1 and
-  GO on the tick the local car is shown at. The car a driver sees leaves
+  simulates every car from each snapshot up to the present, with the kit's
+  [rollback](../../docs/ROLLBACK.md). Rivals are expected to keep the
+  controls the host last used, which each snapshot carries. It shows 3, 2, 1
+  and GO on the tick the cars are shown at. The car a driver sees leaves
   the grid on the GO they see, and controls held then count from GO. The
   HUD marks an unranked driver.
 
@@ -197,7 +199,8 @@ touch without overlapping, and every driver agreeing with the host once
 the cars coast to a stop. A second run covers a starter who misses the
 loading deadline, a mid-stage join and a stale command. Two more check
 the lead: one slows a driver's connection mid-stage and restores it, the
-other measures how far apart two screens show the same car.
+other measures how far apart two screens show the same car. A third checks
+that rivals move evenly when snapshots don't arrive evenly.
 
 Once every ranked driver has finished or run out of time, the host opens
 the Service Park for 30 s. Each driver's purchases and refits go to the

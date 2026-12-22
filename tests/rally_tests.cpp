@@ -5,6 +5,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <string>
 #include <string_view>
 
@@ -706,7 +707,12 @@ void test_car_faces_exact_heading() {
     const real_t column_turn = kTurn / static_cast<real_t>(sprite->hframes);
     for (int degrees = -400; degrees <= 400; ++degrees) {
         const real_t heading = static_cast<real_t>(degrees) * kTurn / 360;
-        car->set_pose(car->position, heading);
+        StateBuffer state;
+        car->write_state(state);
+        std::string bytes(state.as_string_view());
+        std::memcpy(bytes.data() + 4 * sizeof(real_t), &heading, sizeof(heading));  // after position and velocity
+        state.assign_bytes(bytes);
+        CHECK(car->read_state(state));
         const real_t faced = static_cast<real_t>(sprite->get_frame_column()) * column_turn + sprite->rotation;
         CHECK(std::fabs(std::remainder(faced - heading, kTurn)) < 1e-3f);
         CHECK(std::fabs(sprite->rotation) <= column_turn / 2 + 1e-3f);
