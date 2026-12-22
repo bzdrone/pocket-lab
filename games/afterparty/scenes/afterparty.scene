@@ -1,0 +1,12 @@
+; One fixed 720 x 480 stage. All coordinates are foot anchors.
+[scene format=1]
+
+[node name="Afterparty" type="Afterparty"]
+case_position = Vector2(360, 224)
+lead_spawn = Vector2(134, 280)
+fan_spawn = Vector2(95, 149)
+baton_spawn = Vector2(76, 333)
+run_speed = 174
+winning_tags = 3
+
+[node name="Pause" type="PauseMenu" parent="."]

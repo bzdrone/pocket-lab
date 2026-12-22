@@ -98,6 +98,10 @@ if(WIN32)
     target_link_libraries(pocket_platform_net PRIVATE ws2_32)
 endif()
 
+add_library(pocket_afterparty STATIC
+    games/afterparty/afterparty.cpp games/afterparty/round.cpp games/afterparty/presentation.cpp)
+target_link_libraries(pocket_afterparty PUBLIC pocket_vehicle_combat pocket_game_common)
+
 add_executable(pocket_lab
     src/game/main.cpp
     src/game/online_stack.cpp
@@ -118,7 +122,7 @@ add_executable(pocket_lab
     games/wheels_up/escape.cpp
     games/wheels_up/pursuit.cpp)
 target_include_directories(pocket_lab PRIVATE ${CMAKE_SOURCE_DIR})
-target_link_libraries(pocket_lab PRIVATE pocket_game_common pocket_navigation pocket_vehicle_combat pocket_leaderboard pocket_multiplayer pocket_platform_net)
+target_link_libraries(pocket_lab PRIVATE pocket_afterparty pocket_game_common pocket_navigation pocket_vehicle_combat pocket_leaderboard pocket_multiplayer pocket_platform_net)
 
 # Scenes and assets go next to the executable, as they will in a packaged
 # build; "res://" paths refer to that folder.
@@ -131,6 +135,8 @@ add_custom_target(pocket_scenes ALL
         ${CMAKE_SOURCE_DIR}/games/time_to_spare/scenes ${CMAKE_BINARY_DIR}/scenes
     COMMAND ${CMAKE_COMMAND} -E copy_directory
         ${CMAKE_SOURCE_DIR}/games/wheels_up/scenes ${CMAKE_BINARY_DIR}/scenes
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+        ${CMAKE_SOURCE_DIR}/games/afterparty/scenes ${CMAKE_BINARY_DIR}/scenes
     COMMAND ${CMAKE_COMMAND} -E copy_directory
         ${CMAKE_SOURCE_DIR}/assets ${CMAKE_BINARY_DIR}/assets
     COMMENT "Copying scenes and assets")
@@ -407,8 +413,17 @@ add_executable(menu_tests
     src/game/input_scene.cpp
     src/game/side_scene.cpp)
 target_include_directories(menu_tests PRIVATE ${CMAKE_SOURCE_DIR})
-target_link_libraries(menu_tests PRIVATE pocket_game_common pocket_navigation)
+target_link_libraries(menu_tests PRIVATE pocket_game_common pocket_navigation pocket_afterparty)
+add_dependencies(menu_tests pocket_scenes)
 add_test(NAME menu_tests COMMAND menu_tests)
+
+add_executable(afterparty_tests tests/afterparty_tests.cpp)
+target_include_directories(afterparty_tests PRIVATE ${CMAKE_SOURCE_DIR})
+target_link_libraries(afterparty_tests PRIVATE pocket_afterparty)
+add_dependencies(afterparty_tests pocket_scenes)
+add_test(NAME afterparty_tests COMMAND afterparty_tests)
+add_test(NAME headless_afterparty COMMAND pocket_lab --headless --scene afterparty --frames 10)
+
 # The headless runs end at known positions; a change means the scenes or
 # the physics behave differently.
 add_test(NAME headless_side COMMAND pocket_lab --headless --scene side --frames 120)

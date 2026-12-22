@@ -21,17 +21,12 @@ title = "WHEELS UP"
 subtitle = "STEAL THE BRUISER AND ESCAPE IN THE STRIX"
 scene = "res://scenes/wheels_up.scene"
 
-[node name="Side" type="MenuEntry" parent="."]
-title = "SIDE YARD"
-subtitle = "SIDE-VIEW PLATFORMER TEST SCENE"
-scene = "res://scenes/side.scene"
+[node name="Afterparty" type="MenuEntry" parent="."]
+title = "BOY BAND BRAWL: AFTERPARTY TAG"
+subtitle = "OFFLINE 3 V 3 FOAM TAG / FIRST TO THREE"
+scene = "res://scenes/afterparty.scene"
 
 [node name="Input" type="MenuEntry" parent="."]
 title = "INPUT TEST"
 subtitle = "GAMEPAD, PEN, TOUCH AND MOUSE READOUT"
 scene = "res://scenes/input.scene"
-
-[node name="Flight" type="MenuEntry" parent="."]
-title = "WHEELS UP / FLIGHT PRACTICE"
-subtitle = "TAXI, TAKE OFF AND BANK OVER TOWN"
-scene = "res://scenes/wheels_up_flight.scene"

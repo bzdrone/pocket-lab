@@ -21,7 +21,6 @@ namespace {
 
 constexpr real_t kCardX = 56.0f;
 constexpr real_t kCardW = 608.0f;
-constexpr int kPageSize = 3;
 
 struct MenuBox {
     Vec2 pos, size;
@@ -38,9 +37,16 @@ constexpr MenuBox kPrevious{{56, 352}, {128, 44}};
 constexpr MenuBox kServers{{284, 352}, {152, 44}};
 constexpr MenuBox kNext{{536, 352}, {128, 44}};
 
-MenuBox card(int row) {
-    return {{kCardX, 100.0f + row * 82.0f}, {kCardW, 72}};
-}
+struct CardList {
+    int rows;
+    real_t top, step, height;
+
+    int pages(int count) const { return (count + rows - 1) / rows; }
+    MenuBox card(int row) const { return {{kCardX, top + row * step}, {kCardW, height}}; }
+};
+
+constexpr CardList kGames{5, 94, 51, 46};
+constexpr CardList kRecordings{3, 100, 82, 72};
 
 constexpr Color kBg{18, 23, 32, 255};
 constexpr Color kAccent{120, 235, 255, 255};
@@ -168,20 +174,20 @@ protected:
         const int count = static_cast<int>(entries.size());
         if (!count) return;
         selected_ %= count;
-        const int pages = page_count(count);
+        const int pages = kGames.pages(count);
         const bool prev = input.is_action_just_pressed("move_left") || (tapped && kPrevious.contains(pointer.position));
         const bool next = input.is_action_just_pressed("move_right") || (tapped && kNext.contains(pointer.position));
         if (pages > 1 && (prev || next)) {
-            const int page = (selected_ / kPageSize + (next ? 1 : -1) + pages) % pages;
-            selected_ = std::min(page * kPageSize + selected_ % kPageSize, count - 1);
+            const int page = (selected_ / kGames.rows + (next ? 1 : -1) + pages) % pages;
+            selected_ = std::min(page * kGames.rows + selected_ % kGames.rows, count - 1);
             return;
         }
         if (input.is_action_just_pressed("move_up")) selected_ = (selected_ + count - 1) % count;
         if (input.is_action_just_pressed("move_down")) selected_ = (selected_ + 1) % count;
         if (tapped) {
-            const int first = selected_ / kPageSize * kPageSize;
-            for (int row = 0; row < kPageSize && first + row < count; ++row) {
-                if (card(row).contains(pointer.position)) {
+            const int first = selected_ / kGames.rows * kGames.rows;
+            for (int row = 0; row < kGames.rows && first + row < count; ++row) {
+                if (kGames.card(row).contains(pointer.position)) {
                     tree->change_scene_to_file(entries[first + row]->scene);
                     return;
                 }
@@ -198,8 +204,8 @@ protected:
         const bool touch = device == InputDevice::Touch || device == InputDevice::Pen;
         const auto entries = collect_entries(tree);
         const int count = static_cast<int>(entries.size());
-        const int page = selected_ / kPageSize;
-        const int pages = page_count(count);
+        const int page = selected_ / kGames.rows;
+        const int pages = kGames.pages(count);
 
         canvas.fill_rect({0, 0}, screen, kBg);
         canvas.fill_rect({0, 0}, {screen.x, 4}, kAccent);
@@ -208,7 +214,7 @@ protected:
         canvas.draw_text({kCardX, 24}, library ? "REPLAYS" : "POCKET LAB", kSand, session ? 2 : 3);
         if (library) {
             draw_menu_back(canvas, tree->input());
-            if (session->entries.size() > kPageSize) draw_page_buttons(canvas, device);
+            if (session->entries.size() > kRecordings.rows) draw_page_buttons(canvas, device);
             draw_library(canvas, *session, device);
             return;
         }
@@ -217,18 +223,18 @@ protected:
         draw_button(canvas, device, kQuit, "back", " QUIT", kQuitAccent);
         canvas.draw_text({kCardX, 76}, "LIBRARY", kMuted, 1);
 
-        for (int row = 0; row < kPageSize; ++row) {
-            const int i = page * kPageSize + row;
+        for (int row = 0; row < kGames.rows; ++row) {
+            const int i = page * kGames.rows + row;
             if (i >= count) break;
             const MenuEntry& entry = *entries[i];
             const bool selected = i == selected_;
-            const auto box = card(row);
+            const auto box = kGames.card(row);
             canvas.fill_rect(box.pos, box.size, selected ? kCardSelectedFill : kCardFill);
             canvas.stroke_rect(box.pos, box.size, selected ? kAccent : kCardBorder);
             if (selected) canvas.fill_rect(box.pos, {5, box.size.y}, kAccent);
-            if (selected) canvas.draw_text(box.pos + Vec2{20, 26}, ">", kAccent, 2);
-            canvas.draw_text(box.pos + Vec2{52, 12}, entry.title, selected ? kSand : kMuted, 2);
-            canvas.draw_text(box.pos + Vec2{52, 44}, entry.subtitle, selected ? kAccent : kMuted, 1);
+            if (selected) canvas.draw_text(box.pos + Vec2{20, 15}, ">", kAccent, 2);
+            canvas.draw_text(box.pos + Vec2{52, 6}, entry.title, selected ? kSand : kMuted, 2);
+            canvas.draw_text(box.pos + Vec2{52, 28}, entry.subtitle, selected ? kAccent : kMuted, 1);
         }
 
         const bool active_room = in_active_room(tree);
@@ -278,17 +284,17 @@ private:
         int& i = session.selected;
         if (input.is_action_just_pressed("move_up")) i = (i + count - 1) % count;
         if (input.is_action_just_pressed("move_down")) i = (i + 1) % count;
-        const int pages = page_count(count);
+        const int pages = kRecordings.pages(count);
         const bool prev = input.is_action_just_pressed("move_left") || (tapped && kPrevious.contains(pos));
         const bool next = input.is_action_just_pressed("move_right") || (tapped && kNext.contains(pos));
         if (pages > 1 && (prev || next)) {
-            i = ((i / kPageSize + (next ? 1 : -1) + pages) % pages) * kPageSize;
+            i = ((i / kRecordings.rows + (next ? 1 : -1) + pages) % pages) * kRecordings.rows;
             return;
         }
         if (tapped) {
-            const int first = i / kPageSize * kPageSize;
-            for (int row = 0; row < kPageSize && first + row < count; ++row) {
-                if (card(row).contains(pos)) {
+            const int first = i / kRecordings.rows * kRecordings.rows;
+            for (int row = 0; row < kRecordings.rows && first + row < count; ++row) {
+                if (kRecordings.card(row).contains(pos)) {
                     i = first + row;
                     session.screen = Screen::Play;
                     return;
@@ -301,13 +307,13 @@ private:
 
     static void draw_library(Canvas& canvas, const SessionState& session, InputDevice device) {
         const int count = static_cast<int>(session.entries.size());
-        const int page = session.selected / kPageSize;
+        const int page = session.selected / kRecordings.rows;
         canvas.draw_text({kCardX, 76}, "RECENT SESSIONS   /   NEWEST FIRST", kMuted);
         if (!count) canvas.draw_text({kCardX, 150}, "NO RECORDINGS YET", kSand, 2);
-        for (int row = 0; row < kPageSize; ++row) {
-            const int i = page * kPageSize + row;
+        for (int row = 0; row < kRecordings.rows; ++row) {
+            const int i = page * kRecordings.rows + row;
             if (i >= count) break;
-            const MenuBox box = card(row);
+            const MenuBox box = kRecordings.card(row);
             const bool selected = session.selected == i;
             canvas.fill_rect(box.pos, box.size, selected ? kCardSelectedFill : kCardFill);
             canvas.stroke_rect(box.pos, box.size, selected ? kAccent : kCardBorder);
@@ -317,15 +323,13 @@ private:
             canvas.draw_text(box.pos + Vec2{50, 44}, label.detail, selected ? kAccent : kMuted);
         }
         if (count) canvas.draw_text({310, 368}, "PAGE " + std::to_string(page + 1) + " / " +
-                                    std::to_string(page_count(count)), kAccent);
+                                    std::to_string(kRecordings.pages(count)), kAccent);
         if (!session.message.empty()) canvas.draw_text({kCardX, 420}, session.message, kQuitAccent);
         else if (count && (device == InputDevice::Touch || device == InputDevice::Pen))
             canvas.draw_text({kCardX, 420}, "TAP A SESSION TO PLAY", kMuted);
         else if (count) draw_prompt_line_centered(canvas, 720, 420, "UP/DOWN MOVE    ",
             prompt_for_action("ui_accept", device), " PLAY SESSION", 1, kMuted, kSand);
     }
-
-    static int page_count(int count) { return (count + kPageSize - 1) / kPageSize; }
 
     static std::vector<MenuEntry*> collect_entries(const SceneTree* tree) {
         std::vector<MenuEntry*> out;

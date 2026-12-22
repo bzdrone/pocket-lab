@@ -19,6 +19,7 @@ void register_time_to_spare_types(NodeRegistry& registry);  // Time to Spare ral
 void register_wheels_up_types(NodeRegistry& registry);  // Wheels Up flight
 void register_wheels_up_escape_types(NodeRegistry& registry);
 void register_wheels_up_pursuit_types(NodeRegistry& registry);
+void register_afterparty_types(NodeRegistry& registry);
 void register_input_types(NodeRegistry& registry);    // PenTrail, InputReadout
 void register_menu_types(NodeRegistry& registry);     // LabMenu, MenuEntry
 void register_online_types(NodeRegistry& registry);   // OnlineScreen

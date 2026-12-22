@@ -183,6 +183,7 @@ void register_game_types(NodeRegistry& registry) {
     register_wheels_up_types(registry);
     register_wheels_up_escape_types(registry);
     register_wheels_up_pursuit_types(registry);
+    register_afterparty_types(registry);
     register_input_types(registry);
     register_menu_types(registry);
     register_online_types(registry);

@@ -14,7 +14,7 @@ game menu. It needs 64-bit Windows 10 or 11 and nothing else installed.
 The build isn't signed, so Windows may say it "protected your PC". Choose
 "More info", then "Run anyway".
 
-Move up/down through titles or left/right between pages. Press Enter,
+Move up/down through titles on the main menu. Press Enter,
 Space or the south face button to select. E or the north button opens
 Online. Use Back at the top right, Esc or the east button to return from
 a submenu. Esc or Select returns from a game and quits from the main menu.

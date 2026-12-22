@@ -58,12 +58,14 @@ Verbs:
   test    [windows | debug | PRESET]
                          Build and run CTest (default: PL_PRESET)
   run     [scene] [local-gs [profile]] [args...]
-                         Build and launch pocket_lab (default scene: PL_SCENE).
+                         Build only the shared game and run it (default scene: PL_SCENE).
                          Add `local-gs [profile]` to use an isolated save
                          directory under build/local-saves/<profile> (default:
                          host) and point --service-url at PL_LOCAL_URL.
                          Non-host profiles pick a distinct default
                          --server-port (e.g. client -> 6870) unless set.
+  afterparty [args...]   Shortcut for `pl run afterparty` (offline 3v3 foam tag).
+                         For jet practice use `pl run wheels_up_flight`.
   party   [N] [--preset P] [--room-scene NAME] [--service-url URL] [args...]
                          Build (default preset: debug) and start N windows
                          (2-4, default 4), each with its own save directory
@@ -128,10 +130,11 @@ resolve_preset() {
 
 cmd_build_preset() {
   local preset="$1"
+  shift
   (
     cd "$ROOT"
     [ -f "build/$preset/CMakeCache.txt" ] || cmake --preset "$preset"
-    cmake --build --preset "$preset"
+    cmake --build --preset "$preset" "$@"
   )
 }
 
@@ -202,7 +205,7 @@ cmd_run() {
       shift
     fi
   fi
-  cmd_build_preset "$PL_PRESET"
+  cmd_build_preset "$PL_PRESET" --target pocket_lab
   local extra=()
   has_opt "--scene" "$@" || extra+=("--scene" "$scene")
   if [ "$local_gs" -eq 1 ]; then
@@ -534,6 +537,7 @@ case "$cmd" in
   build)   cmd_build "$@" ;;
   test)    cmd_test "$@" ;;
   run)     cmd_run "$@" ;;
+  afterparty) cmd_run afterparty "$@" ;;
   package) cmd_package "$@" ;;
   party)   cmd_party "$@" ;;
   copy)    cmd_copy "$@" ;;

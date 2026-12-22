@@ -87,6 +87,7 @@ NodeRegistry make_registry() {
     register_wheels_up_types(registry);
     register_wheels_up_escape_types(registry);
     register_wheels_up_pursuit_types(registry);
+    register_afterparty_types(registry);
     return registry;
 }
 
@@ -227,12 +228,18 @@ void test_library() {
     add_back_navigator(tree.get_root(), true);
     SceneError err;
     CHECK(tree.change_scene_now("res://scenes/menu.scene", &err));
-    CHECK(tree.get_nodes_in_group("menu_entries").size() == 6);
-
-    tap(tree, "move_up");
-    tap(tree, "ui_accept");
-    CHECK(tree.get_current_scene()->get_name() == "HalberdField");
+    CHECK(tree.get_nodes_in_group("menu_entries").size() == 5);
+    CHECK(!tree.get_current_scene()->get_node("Side"));
+    CHECK(!tree.get_current_scene()->get_node("Flight"));
+    click_at(tree, {300, 270});
+    CHECK(tree.get_current_scene()->get_name() == "Afterparty");
     tap(tree, "back");
+    CHECK(tree.paused);
+    tap(tree, "move_down");
+    tap(tree, "move_down");
+    tap(tree, "ui_accept");
+    CHECK(tree.get_current_scene()->get_name() == "Menu");
+
     tap(tree, "move_down");
     tap(tree, "move_down");
     tap(tree, "ui_accept");
@@ -240,23 +247,15 @@ void test_library() {
     CHECK(tree.get_current_scene()->get_node("Car"));
     tap(tree, "back");
 
-    tap(tree, "move_right");
     tap(tree, "interact");
     CHECK(tree.get_current_scene()->get_name() == "Online");
     tap(tree, "back");
     click_at(tree, {448, 40});
     CHECK(tree.get_current_scene()->get_name() == "Online");
     tap(tree, "back");
-    click_at(tree, {595, 370});
-    click_at(tree, {300, 292});
-    CHECK(tree.get_current_scene()->get_name() == "HalberdField");
-    tap(tree, "back");
-    tap(tree, "move_left");
-    click_at(tree, {110, 370});
-    click_at(tree, {300, 292});
+    click_at(tree, {300, 219});
     CHECK(tree.get_current_scene()->get_name() == "WheelsUp");
     tap(tree, "back");
-    tap(tree, "move_right");
     CHECK(!tree.is_quitting());
     click_at(tree, {590, 40});
     CHECK(tree.is_quitting());
@@ -274,9 +273,8 @@ void test_input_scene_exit() {
 
         SceneError err;
         CHECK(tree.change_scene_now("res://scenes/menu.scene", &err));
-        // Input Test is the second row of page two.
-        tap(tree, "move_right");
-        tap(tree, "move_down");
+        // Wrap from the first game to Input Test.
+        tap(tree, "move_up");
         tap(tree, "ui_accept");
         CHECK(tree.get_nodes_in_group("lab_menu").empty());
         CHECK(back_returns_to_menu(&tree));
@@ -287,9 +285,7 @@ void test_input_scene_exit() {
         CHECK(!tree.is_quitting());
 
         // Re-enter Input Test and exit via the on-screen MENU button.
-        tap(tree, "move_right");
-        tap(tree, "move_down");
-        tap(tree, "ui_accept");
+        click_at(tree, {300, 321});
         CHECK(tree.get_nodes_in_group("lab_menu").empty());
         CHECK(back_returns_to_menu(&tree));
 
@@ -366,7 +362,7 @@ void test_side_yard_win_condition() {
 void test_side_yard_pause_menu() {
     const NodeRegistry reg = make_registry();
 
-    // 1. Launched from menu -> Side Yard (page two): pause, resume, restart, main menu.
+    // 1. Use Side Yard as a pause fixture with a return path to the main menu.
     {
         SceneTree tree;
         tree.registry = &reg;
@@ -374,9 +370,7 @@ void test_side_yard_pause_menu() {
         add_back_navigator(tree.get_root(), true);
 
         SceneError err;
-        CHECK(tree.change_scene_now("res://scenes/menu.scene", &err));
-        tap(tree, "move_right");
-        tap(tree, "ui_accept");
+        CHECK(tree.change_scene_now("res://scenes/side.scene", &err));
         CHECK(tree.get_nodes_in_group("lab_menu").empty());
         CHECK(!tree.get_nodes_in_group("pause_menu").empty());
 
@@ -951,9 +945,8 @@ void test_room_host_pulls_client_into_game() {
     CHECK(host_session->get_members().size() == 2);
     CHECK(client_session->is_room_connected() && client_session->get_members().size() == 2);
 
-    // Host launches Side Yard -> Client is automatically pulled into res://scenes/side.scene.
-    tap(host_tree, "move_right");
-    tap(host_tree, "ui_accept");
+    // Load the pause fixture directly; it isn't listed in the game picker.
+    CHECK(host_tree.change_scene_now("res://scenes/side.scene", &err));
     CHECK(host_tree.get_current_scene_path() == "res://scenes/side.scene");
     host_tree.advance(host_tree.get_physics_delta());
     client_tree.advance(client_tree.get_physics_delta());
@@ -1009,8 +1002,7 @@ void test_room_host_pulls_client_into_game() {
     CHECK(client_tree.get_current_scene_path() == "res://scenes/room.scene");
 
     // Host launches Input Test -> Client pulled in -> Host returns to Menu -> Client returns to Room.
-    tap(host_tree, "move_right");
-    tap(host_tree, "move_down");
+    tap(host_tree, "move_up");
     tap(host_tree, "ui_accept");
     CHECK(host_tree.get_current_scene_path() == "res://scenes/input.scene");
     host_tree.advance(host_tree.get_physics_delta());

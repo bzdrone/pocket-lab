@@ -19,8 +19,8 @@ _pl_scenes() {
   local scenes="" f
   for f in "$_PL_ROOT"/scenes/*.scene "$_PL_ROOT"/games/*/scenes/*.scene; do
     [ -e "$f" ] || continue
-    # The practice scene is directly runnable; complete the main run.
-    [[ "$f" == "$_PL_ROOT/games/wheels_up/scenes/wheels_up_flight.scene" ]] && continue
+    # Side Yard is a test fixture, not a game in the launcher.
+    [[ "$f" == "$_PL_ROOT/scenes/side.scene" ]] && continue
     f="${f##*/}"
     scenes="$scenes ${f%.scene}"
   done
@@ -56,7 +56,7 @@ _pl_complete() {
   COMPREPLY=()
 
   if (( COMP_CWORD == 1 )); then
-    COMPREPLY=( $(compgen -W "build test run package copy create show check help" -- "$cur") )
+    COMPREPLY=( $(compgen -W "build test run afterparty package copy create show check help" -- "$cur") )
     return
   fi
 
@@ -156,7 +156,7 @@ _pl_complete() {
         fi
       fi
       ;;
-    run)
+    run|afterparty)
       case "$prev" in
         --scene)
           COMPREPLY=( $(compgen -W "$(_pl_scenes)" -- "$cur") )
@@ -187,7 +187,9 @@ _pl_complete() {
           ;;
       esac
 
-      if (( COMP_CWORD == 2 )) && [[ "$cur" != -* ]]; then
+      if [[ "$subcmd" == afterparty && $COMP_CWORD == 2 && "$cur" != -* ]]; then
+        COMPREPLY=( $(compgen -W "local-gs" -- "$cur") )
+      elif (( COMP_CWORD == 2 )) && [[ "$cur" != -* ]]; then
         COMPREPLY=( $(compgen -W "$(_pl_scenes) local-gs" -- "$cur") )
       elif (( COMP_CWORD == 3 )) && [[ "${COMP_WORDS[2]-}" != "local-gs" ]] && [[ "${COMP_WORDS[2]-}" != -* ]] && [[ "$cur" != -* ]]; then
         COMPREPLY=( $(compgen -W "local-gs" -- "$cur") )

@@ -62,8 +62,8 @@ pl run wheels_up_flight   # practice from the apron in the jet
 ```
 
 Both names also work with `pocket_lab --scene NAME` in an existing build.
-The main menu lists Wheels Up on page one and Wheels Up / Flight Practice
-on page two.
+The main menu lists the complete Wheels Up run. Flight practice is
+available by direct launch only.
 
 | Action | Keyboard | Gamepad |
 |---|---|---|

@@ -12,6 +12,7 @@ Link to that plan from other areas. Each README describes what works today.
 | [Town Sweep](games/town_sweep/PLAN.md) | Towns, waves, powerups, co-op and prediction experiments |
 | [Time to Spare](games/time_to_spare/PLAN.md) | Rally pacing, Service Park, scoring and four-player racing |
 | [Wheels Up 2D](games/wheels_up/PLAN.md) | Pursuit, vehicle handoffs, flight and escape playtests |
+| [Boy Band Brawl](games/afterparty/PLAN.md) | Offline 3v3 foam tag, persona builder and contextual feed |
 
 ## Next
 
@@ -92,6 +93,10 @@ configuration, validation and the steps for sharing features.
   Native presets and the handheld preset (`handheld-arm64`, ARM64
   cross-compile) exist; a web (Emscripten) preset comes later. Debug
   builds use AddressSanitizer and UBSan.
+  Use one shared `pocket_lab` build per platform and configuration for
+  everyday play, screenshots and headless runs. Select games by scene,
+  not by creating per-game builds. Keep focused CTest targets in the
+  same build tree.
 - **Tests without a framework:** plain `CHECK` macros in `tests/`, run by
   CTest, plus a headless run of the game.
 - **Not TypeScript** (the arcade projects cover that).

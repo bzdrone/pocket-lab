@@ -62,6 +62,7 @@ ctest --preset native-debug            # run the tests
 ./build/native-release/pocket_lab --scene townsweep      # three towns
 ./build/native-release/pocket_lab --scene time_to_spare  # eight-stage rally
 ./build/native-release/pocket_lab --scene wheels_up     # Wheels Up escape run
+./build/native-release/pocket_lab --scene afterparty    # Boy Band Brawl: Afterparty Tag
 ./build/native-debug/pocket_lab --headless --scene side   # no window, scripted input
 ./build/native-debug/pocket_lab --headless --scene townsweep --frames 1800 --fire  # ...only holding fire
 ```
@@ -132,12 +133,17 @@ For a custom installation in Git Bash, add its `ucrt64/bin` directory
 to `PATH`.
 
 The helper wraps the build, test, run and handheld workflows.
+`pl run` and `pl afterparty` build only the shared `pocket_lab` target and
+its dependencies. The scene changes, not the executable. Use `pl test`
+to build the test programs and run CTest in the same preset.
 
 ```sh
 scripts/pl help
 scripts/pl build
 scripts/pl test
 scripts/pl run menu
+scripts/pl afterparty                  # shortcut for scripts/pl run afterparty
+scripts/pl run wheels_up_flight        # direct-launch flight practice
 scripts/pl run menu local-gs
 scripts/pl party 4
 scripts/pl party 4 --autoplay
@@ -466,11 +472,11 @@ areas, white tops on one-way platforms) and Town Sweep's road graph.
 The bottom line shows the video driver and how many pen, touch and mouse
 events have arrived.
 
-- **`menu`** opens by default on desktop and handheld. Page one has Time to
-  Spare, Town Sweep and Wheels Up. Page two has Side Yard, Input Test and
-  Wheels Up flight practice. Use up/down to move, left/right to page and
-  Enter, Space or the south face button to play. Click or tap any title
-  or button directly. From any page, E or the north face button opens
+- **`menu`** opens by default on desktop and handheld. Time to Spare,
+  Town Sweep, Wheels Up, Boy Band Brawl: Afterparty Tag and Input Test
+  share one screen. Use up/down to move and Enter, Space or the south
+  face button to play. Click or tap any title or button directly.
+  E or the north face button opens
   Online. T or the left shoulder button opens [Replays](#local-replay-experiment-sdl3)
   on SDL3. Esc, Select or Guide quits from the main menu. Prompts start
   with keyboard controls, even with a pad attached. Plugging in a pad
@@ -484,6 +490,10 @@ events have arrived.
   shoulder button to browse rooms. Use up/down to move through the
   list, scroll with the mouse wheel, swipe the list or drag the scrollbar.
   Release over a row to select it. The same shortcut reopens an active room.
+- **`afterparty`** is [Boy Band Brawl: Afterparty Tag](games/afterparty/README.md),
+  an offline 3v3 match. Pick a role, two traits and a habit with the
+  arrows and Enter. Move with WASD and hold Space to fire. First to
+  three tags wins.
 - **`wheels_up`** starts on foot. Steal the Bruiser with E or the top face
   button, evade city patrols and break into Halberd Field. Use the same
   button to get out and board the Strix. Take off and bank back over Port
@@ -492,7 +502,7 @@ events have arrived.
   the alarm fade independently. Use `wheels_up_flight` to practice from
   the apron without pursuit.
   See the [Wheels Up README](games/wheels_up/README.md).
-- **`side`**: a side-on yard twice the screen's width, with
+- **`side`** (direct-launch test fixture): a yard twice the screen's width, with
   the camera following the player. Move with the arrows or A/D, jump
   with Space, W or Up, and pause with `Esc`, `P`, `Start`, `Select`, or
   `Menu` (Guide) (`PauseMenu` is opt-in per scene). The shed and garage
@@ -593,6 +603,7 @@ SDL chooses X11 on the Chromebook by default. To try Wayland:
 | `src/platform/curl/` | HTTPS through static libcurl (Schannel on Windows, mbedTLS on handheld/Linux) |
 | `src/features/` | Vehicle combat, teams, weapons, healing, damage attribution, graph navigation, and shared multiplayer sessions |
 | `src/game/` | Lab entry point, menu picker, common game nodes, and side and input scene code |
+| `games/afterparty/` | Boy Band Brawl persona builder, foam-tag arena and commentary |
 | `games/town_sweep/` | Town Sweep's streets, wave rules, powerups, scenes, and runtime configuration files |
 | `games/time_to_spare/` | Time to Spare rally stages, Time Bank, Service Park, and results |
 | `scenes/` | Lab scenes: `menu`, `side`, and `input` |
