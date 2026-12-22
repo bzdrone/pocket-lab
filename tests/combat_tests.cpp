@@ -1,6 +1,7 @@
 // Weapon, boost, and Town Sweep powerup tests.
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <deque>
@@ -2135,13 +2136,19 @@ struct RenderRun {
     std::vector<Vec2> view;
     struct Track {
         Vec2 position{}, step{}, simulated{};
+        std::array<real_t, 2> facing{}, turn{};  // hull, then turret
         int frames = 0;
     };
     struct Total {
         real_t worst_step = 0;
         double change_squared = 0;
         int changes = 0;
+        std::array<real_t, 2> worst_turn{};  // radians in one frame
+        std::array<double, 2> turn_change_squared{};
         double roughness() const { return changes > 0 ? std::sqrt(change_squared / changes) : 0; }
+        double turn_roughness(size_t part) const {
+            return changes > 0 ? std::sqrt(turn_change_squared[part] / changes) : 0;
+        }
     } p1, others;
     real_t worst_backward = 0;  // P1, which only ever drives forward
     // Frames where P1 stood still on screen although it was driving.
@@ -2155,6 +2162,12 @@ struct RenderRun {
                     name, static_cast<double>(p1.worst_step), p1.roughness(), stalled, driving,
                     static_cast<double>(others.worst_step), others.roughness(), predicted_age);
         if (snapshot_age > 0) std::printf(", from snapshots %.1f ms", snapshot_age);
+        constexpr double kDegrees = 57.29578;
+        for (const auto& [who, total] : {std::pair{"P1", &p1}, std::pair{"others", &others}}) {
+            std::printf("\n        %s hull worst turn %.2f deg, roughness %.2f; turret %.2f, %.2f", who,
+                        static_cast<double>(total->worst_turn[0]) * kDegrees, total->turn_roughness(0) * kDegrees,
+                        static_cast<double>(total->worst_turn[1]) * kDegrees, total->turn_roughness(1) * kDegrees);
+        }
         std::printf("\n");
     }
 };
@@ -2202,6 +2215,18 @@ RenderRun run_rendered(const char* resources, const RenderMode& mode, bool inter
                 total.change_squared += static_cast<double>((step - track.step).dot(step - track.step));
                 ++total.changes;
             }
+            const VisualPose pose = body->get_drawn_pose();
+            const std::array<real_t, 2> facing{pose.heading, pose.turret_heading};
+            for (size_t part = 0; part < facing.size(); ++part) {
+                const real_t turn = std::remainder(facing[part] - track.facing[part], 2 * 3.14159265f);
+                if (track.frames > 0) total.worst_turn[part] = std::max(total.worst_turn[part], std::fabs(turn));
+                if (track.frames > 1) {
+                    const double change = static_cast<double>(turn - track.turn[part]);
+                    total.turn_change_squared[part] += change * change;
+                }
+                track.turn[part] = turn;
+            }
+            track.facing = facing;
             if (own) {
                 // Driving: the last tick moved it, and so has this one.
                 if (ticked) moving = (body->position - track.simulated).length() > 0.5f ? moving + 1 : 0;
@@ -2252,9 +2277,18 @@ void test_render_interpolation(const char* resources) {
         CHECK(!smooth.went_back);
         CHECK(smooth.driving > 100);
         CHECK(smooth.worst_backward < 0.05f);
+        // P1's turret is fixed forward, so it never turns without the hull,
+        // not even when P1 is destroyed and starts again.
+        for (const RenderRun* run : {&plain, &smooth}) {
+            CHECK(std::fabs(run->p1.worst_turn[1] - run->p1.worst_turn[0]) < 1e-3f);
+        }
         if (mode.frame_hz > mode.sim_hz) {
             CHECK(plain.stalled > smooth.driving / 4 && smooth.stalled <= smooth.driving / 100);
             CHECK(smooth.p1.roughness() < plain.p1.roughness() / 2);
+            // Turning is drawn between ticks too, hull and turret.
+            for (size_t part = 0; part < 2; ++part) {
+                CHECK(smooth.p1.turn_roughness(part) < plain.p1.turn_roughness(part) / 2);
+            }
         }
     }
 }

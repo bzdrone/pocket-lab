@@ -700,6 +700,7 @@ public:
             add_explosion(24.0f);
             position = start_position_;
             heading = start_heading_;
+            turret_heading = heading;
             smoother.snap();
             respawned = true;
             velocity = {};
