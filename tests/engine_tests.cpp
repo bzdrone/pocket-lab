@@ -23,6 +23,7 @@
 #include "engine/scene_tree.h"
 #include "engine/signal.h"
 #include "engine/sprite_2d.h"
+#include "platform/window_tile.h"
 
 using namespace pocket;
 
@@ -1106,7 +1107,56 @@ static void test_group_rollback() {
     CHECK(enters == 1);
 }
 
+void test_window_tiles() {
+    WindowTile tile;
+    CHECK(parse_window_tile("3/4", &tile) && tile.number == 3 && tile.count == 4);
+    for (const char* bad : {"", "3", "3/", "0/4", "5/4", "1/5", "1/0", "1/4x", "a/4", "-1/4"}) {
+        CHECK(!parse_window_tile(bad, &tile));
+    }
+    CHECK(tile.number == 3 && tile.count == 4);
+
+    // A display to the right of another, its taskbar along the top; a small
+    // display; and one too small for the borders.
+    const WindowBorders borders{8, 31, 8, 8};
+    for (const WindowRect usable : {WindowRect{1920, 48, 2560, 1392}, WindowRect{0, 0, 1366, 728},
+                                    WindowRect{0, 0, 20, 20}}) {
+        const bool fits = usable.width > 100;
+        for (int count = 1; count <= WindowTile::kMax; ++count) {
+            std::vector<WindowRect> outer;
+            for (int k = 1; k <= count; ++k) {
+                const WindowRect r = place_window(usable, {k, count}, borders, 720, 480);
+                CHECK(r.width >= 1 && r.height >= 1);
+                CHECK(r.width <= 720 && r.height <= 480);
+                if (usable.width == 2560) CHECK(r.width == 720 && r.height == 480);
+                if (!fits) continue;
+                CHECK(std::abs(r.width * 480 - r.height * 720) <= 720);
+                const WindowRect o{r.x - borders.left, r.y - borders.top,
+                                   r.width + borders.left + borders.right,
+                                   r.height + borders.top + borders.bottom};
+                CHECK(o.x >= usable.x && o.y >= usable.y);
+                CHECK(o.x + o.width <= usable.x + usable.width);
+                CHECK(o.y + o.height <= usable.y + usable.height);
+                for (const WindowRect& other : outer) {
+                    CHECK(o.x >= other.x + other.width || other.x >= o.x + o.width ||
+                          o.y >= other.y + other.height || other.y >= o.y + o.height);
+                }
+                outer.push_back(o);
+            }
+            if (fits && count == 4) {  // reading order
+                CHECK(outer[1].x > outer[0].x && outer[1].y == outer[0].y);
+                CHECK(outer[2].x == outer[0].x && outer[2].y > outer[0].y);
+                CHECK(outer[3].x == outer[1].x && outer[3].y == outer[2].y);
+                // Packed 8 apart, from the display's upper left.
+                CHECK(outer[0].x == usable.x + 8 && outer[0].y == usable.y + 8);
+                CHECK(outer[1].x == outer[0].x + outer[0].width + 8);
+                CHECK(outer[2].y == outer[0].y + outer[0].height + 8);
+            }
+        }
+    }
+}
+
 int main() {
+    test_window_tiles();
     test_group_rollback();
     test_lifecycle_order();
     test_get_node_paths();

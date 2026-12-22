@@ -425,14 +425,22 @@ boundary hasn't changed, it can be used again.
 4, default 4) on this computer, each with its own save directory
 `build/party/p<K>` and its own `--server-port`. The first run signs each
 window in as a new guest on the development service (`--service-url URL`
-picks another, such as a local game service). Window 1 hosts a room with
-a fresh name, the others find and join it, and once all are in the room
-opens the rally (`--room-scene NAME` for another game). Each window
-records its own session; `scripts/pl party replay K` plays window K's
-newest recording alone, and `--gdb` runs it under GDB. The launch
-options behind this are `--host-room NAME --players N` and
-`--join-room NAME`, recorded with the session so playback meets the room
-the same way.
+picks another, such as a local game service). The windows are packed
+together from the upper left of the display: two side by side, three or
+four in two rows. Window 1 hosts a room with a fresh name, the others
+find and join it, and once all are in the room opens the rally
+(`--room-scene NAME` for another game). Each window records its own
+session; `scripts/pl party replay K` plays window K's newest recording
+alone, and `--gdb` runs it under GDB. The launch options behind this are
+`--host-room NAME --players N` and `--join-room NAME`, recorded with the
+session so playback meets the room the same way.
+
+`--window-tile K/N` does the tiling, and works for any windows you start
+yourself: it places this one as window K of N (up to 4) and puts the
+number in its title. The window keeps its normal 720×480, so the picture
+isn't scaled, and shrinks only if that doesn't fit. It uses the display
+the window opens on, less the taskbar. Desktops that don't let programs
+place their own windows, such as Wayland, may ignore it.
 
 Add `--autoplay` (`scripts/pl party 4 --autoplay`) and every window plays
 itself: the rally driver presses the same actions a keyboard player uses,

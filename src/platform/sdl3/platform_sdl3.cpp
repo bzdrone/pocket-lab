@@ -156,7 +156,21 @@ Sdl3Platform::~Sdl3Platform() {
     if (initialized_) SDL_Quit();
 }
 
-bool Sdl3Platform::init(const char* title, std::string res_root, int window_scale) {
+void Sdl3Platform::tile_window(WindowTile tile, int window_scale) {
+    SDL_Rect usable{};
+    WindowBorders borders;
+    // Without border sizes the title bar may cover part of a neighbour.
+    SDL_GetWindowBordersSize(window_, &borders.top, &borders.left, &borders.bottom, &borders.right);
+    if (SDL_GetDisplayUsableBounds(SDL_GetDisplayForWindow(window_), &usable)) {
+        const WindowRect r = place_window({usable.x, usable.y, usable.w, usable.h}, tile, borders,
+                                          kScreenWidth * window_scale, kScreenHeight * window_scale);
+        if (SDL_SetWindowSize(window_, r.width, r.height) &&
+            SDL_SetWindowPosition(window_, r.x, r.y)) return;
+    }
+    std::fprintf(stderr, "could not place the window: %s\n", SDL_GetError());
+}
+
+bool Sdl3Platform::init(const char* title, std::string res_root, int window_scale, WindowTile tile) {
     res_root_ = res_root;
     // Keep each input device's events separate: pens and fingers should
     // not also arrive as mouse events, or pens as touches.
@@ -172,11 +186,21 @@ bool Sdl3Platform::init(const char* title, std::string res_root, int window_scal
         return false;
     }
     initialized_ = true;
-    if (!SDL_CreateWindowAndRenderer(title, kScreenWidth * window_scale,
-                                     kScreenHeight * window_scale, SDL_WINDOW_RESIZABLE,
+    std::string full_title = title;
+    SDL_WindowFlags flags = SDL_WINDOW_RESIZABLE;
+    if (tile.count) {
+        full_title += " - window " + std::to_string(tile.number) + " of " + std::to_string(tile.count);
+        flags |= SDL_WINDOW_HIDDEN;  // shown once it is in place
+    }
+    if (!SDL_CreateWindowAndRenderer(full_title.c_str(), kScreenWidth * window_scale,
+                                     kScreenHeight * window_scale, flags,
                                      &window_, &renderer_)) {
         std::fprintf(stderr, "SDL_CreateWindowAndRenderer failed: %s\n", SDL_GetError());
         return false;
+    }
+    if (tile.count) {
+        tile_window(tile, window_scale);
+        SDL_ShowWindow(window_);
     }
     SDL_SetRenderLogicalPresentation(renderer_, kScreenWidth, kScreenHeight,
                                      SDL_LOGICAL_PRESENTATION_LETTERBOX);

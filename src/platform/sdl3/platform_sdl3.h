@@ -8,6 +8,7 @@
 #include "engine/audio.h"
 #include "engine/platform.h"
 #include "platform/sdl3/replay_sdl3.h"
+#include "platform/window_tile.h"
 
 struct SDL_Window;
 struct SDL_Renderer;
@@ -32,8 +33,9 @@ public:
 
     // Opens the window. `res_root` is the folder "res://" paths refer to
     // (where the game's scenes and assets are). Returns false (and prints
-    // why) on failure.
-    bool init(const char* title, std::string res_root, int window_scale = 1);
+    // why) on failure. A `tile` places the window to share the display
+    // with others, smaller if it must be, and adds its number to the title.
+    bool init(const char* title, std::string res_root, int window_scale = 1, WindowTile tile = {});
 
     // Saves frame number `frame` (counted from 1) to a PNG, then quits.
     // For checking what the game draws without watching it.
@@ -52,6 +54,7 @@ public:
 
 private:
     void handle_event(Input& input, SDL_Event& event);
+    void tile_window(WindowTile tile, int window_scale);
     void sync_actions(Input& input);
     int load_clip(std::string_view path);
     void play_sound(std::string_view path, real_t gain);

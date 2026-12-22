@@ -20,6 +20,8 @@
 //   pocket_lab ... --autoplay
 //       games that support it play the local player, pressing the same
 //       actions a player would (the rally drives, shops and readies)
+//   pocket_lab ... --window-tile K/N
+//       place the window as number K of N (up to 4) sharing the display
 //   pocket_lab ... [--watchdog SECONDS]
 //       stop in the debugger, or warn, when one frame runs longer (2 s in
 //       debug builds, off in release; 0 turns it off)
@@ -60,6 +62,7 @@
 #include "game/town_session.h"
 #include "platform/debug/frame_watchdog.h"
 #include "platform/net/local_ip_system.h"
+#include "platform/window_tile.h"
 
 #if POCKET_WITH_CURL
 #include "platform/curl/http_curl.h"
@@ -203,6 +206,7 @@ int main(int argc, char** argv) {
     std::string local_ip_override;
     RoomAutopilot::Plan room_plan;
     bool autoplay = false;
+    WindowTile window_tile;
 #ifdef NDEBUG
     double watchdog_seconds = 0;
 #else
@@ -353,6 +357,11 @@ int main(int argc, char** argv) {
                 std::fprintf(stderr, "--watchdog takes seconds, 0 to turn it off\n");
                 return 2;
             }
+        } else if (std::strcmp(argv[i], "--window-tile") == 0 && i + 1 < argc) {
+            if (!parse_window_tile(argv[++i], &window_tile)) {
+                std::fprintf(stderr, "--window-tile takes K/N, window K of N (up to 4)\n");
+                return 2;
+            }
         } else if (std::strcmp(argv[i], "--room-scene") == 0 && i + 1 < argc && *argv[i + 1] != '\0') {
             room_plan.scene = argv[++i];
         } else if (std::strcmp(argv[i], "--players") == 0 && i + 1 < argc) {
@@ -386,7 +395,7 @@ int main(int argc, char** argv) {
                          " [--save-dir DIR] [--service-url URL] [--server-port PORT] [--wan-port PORT] [--local-ip IP]"
                          " [--host-room NAME [--players N] | --join-room NAME] [--room-scene NAME] [--autoplay]"
                          " [--no-auto-record] [--record FILE | --replay FILE]"
-                         " [--record-trace PREFIX | --validate-trace PREFIX] [--watchdog SECONDS]\n",
+                         " [--record-trace PREFIX | --validate-trace PREFIX] [--watchdog SECONDS] [--window-tile K/N]\n",
                          argv[0]);
             return 2;
         }
@@ -433,6 +442,11 @@ int main(int argc, char** argv) {
          !save_dir.empty())) {
         std::fprintf(stderr, "use --scene townsweep or --scene wheels_up with either --record FILE or --replay FILE "
                              "(SDL3 windowed); a replay may add --screenshot FILE [--frames N]\n");
+        return 2;
+    }
+
+    if (window_tile.count && (!POCKET_WITH_SDL3 || headless || replay_experiment)) {
+        std::fprintf(stderr, "--window-tile needs a live SDL3 window\n");
         return 2;
     }
 
@@ -534,10 +548,11 @@ int main(int argc, char** argv) {
 #if POCKET_WITH_SDL3 || POCKET_WITH_SDL2
 #if POCKET_WITH_SDL3
     Sdl3Platform platform;
+    if (!platform.init("Pocket Lab", exe_dir(argv[0]), 1, window_tile)) return 1;
 #else
     Sdl2Platform platform;
-#endif
     if (!platform.init("Pocket Lab", exe_dir(argv[0]))) return 1;
+#endif
     if (!screenshot.empty()) platform.request_screenshot(screenshot, frames_given ? frames : 60);
     // Held from the start; real key events can still change it.
     if (fire) tree.input().press("fire");

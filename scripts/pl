@@ -70,6 +70,7 @@ Verbs:
                          build/party/p<K> and a guest signed in on first use.
                          Window 1 hosts a room, the rest join it, and the room
                          opens the game (default: time_to_spare) once all are in.
+                         The windows are tiled so all of them can be seen.
   party   replay K [FILE] [--gdb] [--preset P] [args...]
                          Play back window K's newest session recording (or FILE)
                          alone, under GDB with --gdb.
@@ -307,7 +308,7 @@ cmd_party() {
     fi
     local role=(--join-room "$room")
     [ "$k" -eq 1 ] && role=(--host-room "$room" --players "$count")
-    "$bin" --save-dir "$(win_path "$dir")" --server-port $((6899 + k)) \
+    "$bin" --save-dir "$(win_path "$dir")" --server-port $((6899 + k)) --window-tile "$k/$count" \
       ${url_args[@]+"${url_args[@]}"} "${role[@]}" ${extra[@]+"${extra[@]}"} > "$dir/output.log" 2>&1 &
     pids+=("$!")
     echo "window $k: pid $! in $dir" >&2
