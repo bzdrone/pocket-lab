@@ -1167,7 +1167,10 @@ void RallyCar::sync_sprite() {
     real_t wrapped = std::fmod(heading_, kTwoPi);
     if (wrapped < 0) wrapped += kTwoPi;
     const int cols = std::max(1, sprite_->hframes);
-    const int col = static_cast<int>(std::lround(wrapped / (kTwoPi / static_cast<real_t>(cols)))) % cols;
+    const real_t column_turn = kTwoPi / static_cast<real_t>(cols);
+    const int col = static_cast<int>(std::lround(wrapped / column_turn)) % cols;
+    // The sheet has the nearest heading; turn it the rest of the way.
+    sprite_->rotation = std::remainder(wrapped - static_cast<real_t>(col) * column_turn, kTwoPi);
     const int row = (sprite_->vframes > 1 && braking_) ? 1 : 0;
     sprite_->set_frame_coords(col, row);
 }

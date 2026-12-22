@@ -15,6 +15,7 @@
 #include "engine/save_data.h"
 #include "engine/scene_file.h"
 #include "engine/scene_tree.h"
+#include "engine/sprite_2d.h"
 #include "game/common.h"
 #include "game/scenes.h"
 #include "games/time_to_spare/time_to_spare.h"
@@ -686,6 +687,32 @@ void test_real_scene_headless() {
 // Autoplay drives the real scene through its input actions alone: every
 // stage inside the clock, a tyre bought for a surface it suits, then the
 // results.
+// The sheet has a picture every 11.25 degrees; the car faces its exact
+// heading in between.
+void test_car_faces_exact_heading() {
+    SceneTree tree;
+    const NodeRegistry reg = make_registry();
+    tree.registry = &reg;
+    tree.res_root = ".";
+    SceneError error;
+    const bool loaded = tree.change_scene_now("res://scenes/time_to_spare.scene", &error);
+    CHECK(loaded);
+    RallyCar* car = loaded ? find_rally_car(&tree) : nullptr;
+    Node* node = car ? car->get_node("Sprite") : nullptr;
+    const Sprite2D* sprite = node ? node->as_sprite2d() : nullptr;
+    CHECK(sprite && sprite->hframes == 32);
+    if (!sprite) return;
+    constexpr real_t kTurn = 6.2831853f;
+    const real_t column_turn = kTurn / static_cast<real_t>(sprite->hframes);
+    for (int degrees = -400; degrees <= 400; ++degrees) {
+        const real_t heading = static_cast<real_t>(degrees) * kTurn / 360;
+        car->set_pose(car->position, heading);
+        const real_t faced = static_cast<real_t>(sprite->get_frame_column()) * column_turn + sprite->rotation;
+        CHECK(std::fabs(std::remainder(faced - heading, kTurn)) < 1e-3f);
+        CHECK(std::fabs(sprite->rotation) <= column_turn / 2 + 1e-3f);
+    }
+}
+
 void test_autoplay_rally() {
     const NodeRegistry reg = make_registry();
     SceneTree tree;
@@ -957,6 +984,7 @@ int main(int argc, char** argv) {
     test_checkpoint_bonus();
     test_campaign(argv[1]);
     test_real_scene_headless();
+    test_car_faces_exact_heading();
     test_autoplay_rally();
     test_engine_upgrade_acceleration();
     test_keyboard_and_trigger_throttle_parity();
