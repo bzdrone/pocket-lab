@@ -20,9 +20,9 @@ namespace pocket {
 constexpr uint64_t kRallyGoLead = 240;
 // Ticks the host waits for starters to load before the grid goes without them.
 constexpr uint64_t kRallyLoadDeadline = 600;
-// Ticks ahead of the estimated server tick that drivers stamp their controls.
-// The host and every peer use the same lead.
-constexpr uint64_t kRallyInputLead = 12;
+// Ticks ahead of the estimated server tick that a driver first stamps
+// controls, until the host has reported how early they arrive.
+constexpr uint64_t kRallyStartLead = 12;
 
 // The host's authoritative rally stage: a world of its own with one car per
 // connected slot. It schedules GO once the starters have loaded (or the
@@ -45,6 +45,8 @@ public:
     SceneTree& world() { return *world_; }
     RallyStage* stage() const;
     int get_stale_commands() const { return stale_commands_; }
+    // Commands that came after their tick had run.
+    int get_late_commands() const { return late_commands_; }
 
 private:
     struct TimedInput {
@@ -60,6 +62,10 @@ private:
         std::deque<TimedInput> inputs;
         RallyInput last_input;
         uint64_t applied_tick = 0;  // newest input tick the host has used
+        // The input that arrived with least to spare since the last
+        // snapshot, and its margin in ticks. Tick 0 means none arrived.
+        uint64_t arrival_tick = 0;
+        int16_t arrival_margin = 0;
     };
 
     // A departed member's result, kept for their return.
@@ -88,6 +94,7 @@ private:
     uint32_t next_occupant_ = 1;
     int slot_count_ = 4;
     int stale_commands_ = 0;
+    int late_commands_ = 0;
 };
 
 // One driver's view of a networked stage, the same for the host's own slot
@@ -105,10 +112,12 @@ public:
     bool is_welcomed() const { return welcomed_; }
     int get_local_slot() const { return local_slot_; }
     uint64_t get_estimated_server_tick() const { return server_tick_.get_estimate(); }
-    // The tick the local car is shown at: ahead of the host by the input lead.
+    // The tick the local car is shown at: ahead of the host, just far enough
+    // for this driver's commands to arrive in time.
     uint64_t get_present_tick() const { return next_input_tick_ > 0 ? next_input_tick_ - 1 : 0; }
     uint64_t get_go_tick() const { return go_tick_; }
     int get_corrections() const { return corrections_; }
+    const InputLead::Changes& get_lead_changes() const { return lead_.get_changes(); }
     // Holds back the loaded report, as a slow device would.
     void hold_loading(bool hold) { hold_loading_ = hold; }
 
@@ -133,6 +142,8 @@ private:
     void poll_network(SceneTree& client_tree);
     void handle_welcome(SceneTree& client_tree, const SessionWelcome& welcome);
     void handle_snapshot(SceneTree& client_tree, StateBuffer& in);
+    void send_input(uint64_t tick, const RallyInput& input);
+    InputLead::Pace get_pace(const RallyStage& rally) const;
     void predict_local(SceneTree& client_tree);
     void show_rivals(SceneTree& client_tree);
     Rival& rival(int slot);
@@ -147,6 +158,7 @@ private:
     uint32_t occupant_ = 0;
     uint64_t go_tick_ = 0;
     ServerTickEstimate server_tick_;
+    InputLead lead_;
     std::deque<TimedInput> input_history_;
     uint64_t next_input_tick_ = 0;
     // The host's newest state for the local car, and the input tick it covers.

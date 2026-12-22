@@ -83,6 +83,74 @@ private:
     uint64_t since_ = 0;
 };
 
+// Keeps a client's inputs arriving just before the server needs them. An
+// input's margin is how many ticks early it arrived: 0 is just in time,
+// below 0 is too late to be used. The server reports margins; the client
+// asks each tick how far to move its input clock.
+//
+// Late inputs move the clock ahead. Inputs that keep arriving early ease it
+// back by holding it for a tick now and then. The margin is the worst seen
+// over a while, so uneven arrival is already allowed for.
+//
+// Two rules keep it from slowing down and speeding up in turns: a small
+// excess is left alone, and while driving, a lone late input moves the clock
+// one tick. It takes several to show that the connection has slowed down.
+class InputLead {
+public:
+    // The margin to settle at, and how much more is left alone.
+    static constexpr int kTarget = 1;
+    static constexpr int kSlack = 2;
+
+    enum class Pace {
+        Moving,  // hold single ticks, spread out, so motion stays smooth
+        Still,   // nothing is moving: change at once
+        Fixed,   // a countdown is running: never hold, only catch up
+    };
+
+    // Starts over with inputs from `next_tick` on.
+    void reset(uint64_t next_tick);
+    // The server's report on the input for `input_tick`. Inputs sent before
+    // the last change say nothing about the lead now, and are ignored.
+    void on_arrival(uint64_t input_tick, int margin);
+    // How many ticks the input clock moves this tick: 1, 0 to hold, or more
+    // to catch up. `next_tick` is the next input's tick.
+    int advance(uint64_t next_tick, Pace pace);
+
+    // For measurements: ticks held, extra ticks run, and how often one was
+    // followed by the other. reset() keeps them.
+    struct Changes {
+        int held = 0;
+        int caught_up = 0;
+        int reversals = 0;
+    };
+    const Changes& get_changes() const { return changes_; }
+
+private:
+    static constexpr int kWindow = 120;       // reports to judge a margin by
+    static constexpr int kStillWindow = 40;
+    static constexpr int kMaxWindow = 960;
+    static constexpr int kJump = 15;          // catch up further than this in one go
+    // Late reports that show a slower connection, and the ticks to wait for them.
+    static constexpr int kLateReports = 3;
+    static constexpr int kLateWait = 6;
+
+    void begin_window();
+    void count_change(int ticks);
+
+    uint64_t counts_from_ = 0;
+    int worst_ = 0;
+    int reports_ = 0;
+    int late_reports_ = 0;
+    int late_wait_ = 0;  // ticks since the first of them
+    int window_ = kWindow;  // longer after easing back too far
+    int catch_up_ = 0;
+    int ease_ = 0;      // ticks still to hold
+    int ease_gap_ = 0;  // ticks between two holds
+    int ease_wait_ = 0;
+    Changes changes_;
+    int last_change_ = 0;
+};
+
 // Waits for slots to report ready (for example, loaded), but only until a
 // deadline tick, so one slow device cannot hold up the others.
 class ReadyGate {

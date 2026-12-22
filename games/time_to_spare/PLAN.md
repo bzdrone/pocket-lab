@@ -180,8 +180,11 @@ the rally:
   drives at once from the start line, unranked and without contact. One
   who loads before GO takes a free grid position. Commands stamped for a
   previous occupant of a slot are ignored.
-- `RallyClient` stamps controls 12 ticks ahead of its estimate of the
-  host's tick, predicts the local car and rewinds it to each snapshot,
+- `RallyClient` stamps controls just far enough ahead of the host for them
+  to arrive in time, following the
+  [margins the host reports](../../src/features/PLAN.md#clocks-and-input-timing).
+  It starts 12 ticks ahead and settles while the cars are parked. It
+  predicts the local car and rewinds it to each snapshot,
   shows rivals between their two newest snapshots, and shows 3, 2, 1 and
   GO on the tick the local car is shown at. The car a driver sees leaves
   the grid on the GO they see, and controls held then count from GO. The
@@ -192,7 +195,9 @@ no motion or clock loss before GO, on the host or on any driver's screen,
 every car launching on GO with the throttle held, cars that
 touch without overlapping, and every driver agreeing with the host once
 the cars coast to a stop. A second run covers a starter who misses the
-loading deadline, a mid-stage join and a stale command.
+loading deadline, a mid-stage join and a stale command. Two more check
+the lead: one slows a driver's connection mid-stage and restores it, the
+other measures how far apart two screens show the same car.
 
 Once every ranked driver has finished or run out of time, the host opens
 the Service Park for 30 s. Each driver's purchases and refits go to the
@@ -225,11 +230,13 @@ Not yet: a playtest on real devices (see
 
 Send a reliable future GO tick with enough lead for three full seconds.
 At 60 Hz with GO at tick 780, show 3 at 600, 2 at 660 and 1 at 720. Take
-those ticks from the clock the local car is predicted on, the input lead
-ahead of the estimated server tick. Keep networking and input live.
+those ticks from the clock the local car is predicted on, which runs ahead
+of the host by the driver's own lead. Never hold that clock during the
+countdown. Keep networking and input live.
 Accept held controls for tick 780 in advance. Gate movement, contacts,
 checkpoints and the first clock deduction together before stepping any
-car. Use the same input lead for host and peers. Reject stale commands
+car. Every driver's lead follows its own connection, so the host's own
+driver has the shortest. Reject stale commands
 from a past rally, stage or previous occupant of a slot.
 
 1. Verify the [shared session](../../src/features/PLAN.md#multiplayer-sessions)

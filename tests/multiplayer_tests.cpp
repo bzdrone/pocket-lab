@@ -1,7 +1,11 @@
 // Unit tests for the shared multiplayer session kit (features/multiplayer.h):
 // slots, session messages, tick estimates, the ready gate and host admission.
 
+#include <algorithm>
+#include <cmath>
 #include <cstdio>
+#include <cstring>
+#include <deque>
 #include <map>
 #include <memory>
 #include <string>
@@ -96,6 +100,211 @@ void test_server_tick_estimate() {
     CHECK(est.get_estimate() == 100 + ServerTickEstimate::kMaxTicksAhead);
     est.on_server_tick(130);
     CHECK(est.get_last() == 130 && est.get_estimate() == 130);
+}
+
+// A client and a server ticking together, `up` and `down` ticks apart.
+struct LeadLink {
+    explicit LeadLink(uint64_t start_lead) : next(start_lead) { lead.reset(next); }
+
+    void tick(int up, int down, InputLead::Pace pace = InputLead::Pace::Moving) {
+        // Everything that has arrived is read before the server's tick runs.
+        for (auto it = inputs.begin(); it != inputs.end();) {
+            if (it->at > server) { ++it; continue; }
+            const int margin = static_cast<int>(it->tick) - static_cast<int>(server);
+            if (margin < 0) ++late;
+            reports.push_back({server + static_cast<uint64_t>(down), it->tick, margin});
+            last_margin = margin;
+            it = inputs.erase(it);
+        }
+        for (auto it = reports.begin(); it != reports.end();) {
+            if (it->at > server) { ++it; continue; }
+            lead.on_arrival(it->tick, it->margin);
+            it = reports.erase(it);
+        }
+        const int step = lead.advance(next, pace);
+        if (step == 0) ++holds;
+        most = std::max(most, step);
+        for (int i = 0; i < step; ++i) inputs.push_back({server + static_cast<uint64_t>(up) + 1, next++, 0});
+        ++server;
+    }
+
+    struct Packet {
+        uint64_t at = 0;
+        uint64_t tick = 0;
+        int margin = 0;
+    };
+    InputLead lead;
+    std::vector<Packet> inputs, reports;
+    uint64_t server = 0, next = 0;
+    int late = 0, holds = 0, most = 0, last_margin = 0;
+};
+
+void test_input_lead() {
+    // From far too early to just in time, at any distance, and then steady.
+    for (const int one_way : {0, 1, 3, 9}) {
+        LeadLink link(40);
+        for (int i = 0; i < 900; ++i) link.tick(one_way, one_way);
+        CHECK(link.last_margin == InputLead::kTarget && link.late == 0 && link.most == 1);
+        const int holds = link.holds;
+        for (int i = 0; i < 2000; ++i) link.tick(one_way, one_way);
+        CHECK(link.last_margin == InputLead::kTarget && link.late == 0 && link.holds == holds);
+    }
+
+    // Too late: it catches up once, not again for inputs already on the way.
+    LeadLink link(4);
+    for (int i = 0; i < 300; ++i) link.tick(1, 1);
+    for (int i = 0; i < 60; ++i) link.tick(6, 6);
+    CHECK(link.late > 0 && link.last_margin == InputLead::kTarget);
+    CHECK(link.most == 2);  // a tick at a time while moving
+    int late = link.late;
+    for (int i = 0; i < 1000; ++i) link.tick(6, 6);
+    CHECK(link.late == late);
+    // And comes back when the link does, without another late input.
+    for (int i = 0; i < 1500; ++i) link.tick(1, 1);
+    CHECK(link.last_margin == InputLead::kTarget && link.late == late);
+
+    // One slow packet isn't a slower connection: one tick more, no surge.
+    LeadLink spike(4);
+    for (int i = 0; i < 300; ++i) spike.tick(1, 1);
+    const int settled = spike.last_margin;
+    spike.tick(12, 1);
+    for (int i = 0; i < 2000; ++i) spike.tick(1, 1);
+    CHECK(spike.late == 1 && spike.last_margin == settled + 1);
+    CHECK(spike.lead.get_changes().caught_up == 1 && spike.lead.get_changes().reversals <= 1);
+
+    // Uneven arrival: the lead settles where the slowest inputs are in time.
+    LeadLink uneven(12);
+    unsigned random = 7;
+    const auto jitter = [&random] {
+        random = random * 1103515245u + 12345u;
+        return static_cast<int>(random >> 16) % 4;
+    };
+    for (int i = 0; i < 2000; ++i) uneven.tick(2 + jitter(), 2 + jitter());
+    late = uneven.late;
+    int smallest = 1000, largest = 0;
+    for (int i = 0; i < 4000; ++i) {
+        uneven.tick(2 + jitter(), 2 + jitter());
+        smallest = std::min(smallest, uneven.last_margin);
+        largest = std::max(largest, uneven.last_margin);
+    }
+    CHECK(uneven.late == late && smallest >= 0 && largest <= 6);
+
+    // Parked cars take the change at once. A countdown isn't held up, but
+    // late inputs still catch up.
+    LeadLink parked(30);
+    for (int i = 0; i < 120; ++i) parked.tick(1, 1, InputLead::Pace::Still);
+    CHECK(parked.last_margin == InputLead::kTarget);
+    LeadLink counting(30);
+    for (int i = 0; i < 500; ++i) counting.tick(1, 1, InputLead::Pace::Fixed);
+    CHECK(counting.holds == 0);
+    for (int i = 0; i < 100; ++i) counting.tick(40, 1, InputLead::Pace::Fixed);
+    CHECK(counting.holds == 0 && counting.last_margin == InputLead::kTarget);
+}
+
+// A connection with uneven, in-order delivery, in milliseconds one way.
+struct UnevenLink {
+    const char* name;
+    double delay, jitter;       // the shortest trip, and the mean on top
+    double spike_chance, spike; // now and then a trip takes up to this much longer
+    double wander;              // the shortest trip itself rises and falls by this
+    double loss;
+};
+
+struct LeadReport {
+    double held = 0, caught_up = 0, reversals = 0;  // per minute
+    double late = 0;                                // percent of inputs
+    double margin = 0;                              // mean ticks early
+};
+
+// Runs a real InputLead over it for `minutes`, after 20 seconds to settle.
+LeadReport run_lead(const UnevenLink& net, int minutes) {
+    unsigned random = 7;
+    const auto chance = [&random] {
+        random = random * 1664525u + 1013904223u;
+        return (static_cast<double>(random >> 8) + 0.5) / (1u << 24);
+    };
+    const auto trip = [&](uint64_t now) {
+        double ms = net.delay - net.jitter * std::log(chance());
+        ms += net.wander * (1 + std::sin(static_cast<double>(now) / 1200));
+        if (chance() < net.spike_chance) ms += chance() * net.spike;
+        return ms * 60 / 1000;
+    };
+    struct Packet {
+        double at = 0;
+        uint64_t tick = 0;
+        int margin = 0;
+    };
+    std::deque<Packet> inputs, reports;
+    double last_input = 0, last_report = 0;
+    InputLead lead;
+    uint64_t next = 12;
+    lead.reset(next);
+    constexpr uint64_t kSettle = 1200;
+    const uint64_t end = kSettle + static_cast<uint64_t>(minutes) * 3600;
+    InputLead::Changes before;
+    LeadReport report;
+    double arrived = 0, late = 0;
+    for (uint64_t server = 0; server < end; ++server) {
+        if (server == kSettle) before = lead.get_changes();
+        Packet worst;
+        for (; !inputs.empty() && inputs.front().at <= static_cast<double>(server); inputs.pop_front()) {
+            const uint64_t tick = inputs.front().tick;
+            const int margin = static_cast<int>(tick) - static_cast<int>(server);
+            if (worst.tick == 0 || margin < worst.margin) worst = {0, tick, margin};
+            if (server < kSettle) continue;
+            ++arrived;
+            late += margin < 0;
+            report.margin += margin;
+        }
+        if (worst.tick != 0 && chance() >= net.loss) {
+            last_report = std::max(last_report, static_cast<double>(server) + trip(server));
+            reports.push_back({last_report, worst.tick, worst.margin});
+        }
+        for (; !reports.empty() && reports.front().at <= static_cast<double>(server); reports.pop_front()) {
+            lead.on_arrival(reports.front().tick, reports.front().margin);
+        }
+        for (int steps = lead.advance(next, InputLead::Pace::Moving); steps > 0; --steps, ++next) {
+            if (chance() < net.loss) continue;
+            last_input = std::max(last_input, static_cast<double>(server) + trip(server));
+            inputs.push_back({last_input, next, 0});
+        }
+    }
+    const InputLead::Changes& after = lead.get_changes();
+    report.held = static_cast<double>(after.held - before.held) / minutes;
+    report.caught_up = static_cast<double>(after.caught_up - before.caught_up) / minutes;
+    report.reversals = static_cast<double>(after.reversals - before.reversals) / minutes;
+    report.late = 100 * late / arrived;
+    report.margin /= arrived;
+    return report;
+}
+
+constexpr UnevenLink kConnections[] = {
+    {"wired", 15, 1, 0, 0, 0, 0},
+    {"home Wi-Fi", 20, 4, 0.002, 40, 0, 0.002},
+    {"busy Wi-Fi", 30, 8, 0.01, 80, 0, 0.01},
+    {"mobile", 50, 15, 0.01, 150, 0, 0.02},
+    {"wandering delay", 20, 4, 0.002, 40, 25, 0.002},
+};
+
+// The clock settles instead of slowing down and speeding up in turns.
+void test_input_lead_does_not_hunt() {
+    for (const UnevenLink& net : kConnections) {
+        const LeadReport report = run_lead(net, 20);
+        CHECK(report.late < 0.5);
+        CHECK(report.reversals < 3);
+    }
+    CHECK(run_lead(kConnections[0], 20).held < 0.2);
+}
+
+// Prints how often the clock changes speed on made-up connections. Not a
+// test: run it by hand with multiplayer_tests --lead-report.
+void print_lead_report() {
+    for (const UnevenLink& net : kConnections) {
+        const LeadReport r = run_lead(net, 60);
+        std::printf("%-16s per minute: %4.1f held, %4.1f caught up, %4.1f reversals | late %.2f%% | "
+                    "%.1f ticks early on average\n",
+                    net.name, r.held, r.caught_up, r.reversals, r.late, r.margin);
+    }
 }
 
 void test_ready_gate() {
@@ -212,10 +421,16 @@ void test_match_host_four_channels() {
 
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
+    if (argc > 1 && std::strcmp(argv[1], "--lead-report") == 0) {
+        print_lead_report();
+        return 0;
+    }
     test_session_messages();
     test_slot_table();
     test_server_tick_estimate();
+    test_input_lead();
+    test_input_lead_does_not_hunt();
     test_ready_gate();
     test_match_host_four_channels();
     if (g_failures) std::printf("%d failure(s)\n", g_failures);

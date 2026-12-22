@@ -51,6 +51,7 @@ public:
         : inner_(std::move(inner)), delay_(delay_ticks) {}
 
     void step() { ++tick_; }
+    void set_delay(uint64_t ticks) { delay_ = ticks; }
     State get_state() const override { return inner_ ? inner_->get_state() : State::Closed; }
 
     bool send(std::string_view message, Delivery delivery) override {
@@ -257,6 +258,17 @@ void test_four_drivers_one_stage() {
         CHECK(host->get_driver(slot)->time_remaining < host->get_time_limit());
     }
 
+    // Each driver runs just far enough ahead of the host for the commands to
+    // arrive: the trip there and back, not a fixed lead. The first lead was
+    // enough for all of them, so nothing has come late.
+    CHECK(rally.server.get_late_commands() == 0);
+    for (Driver& driver : rally.drivers) {
+        const int ahead = static_cast<int>(driver.client->get_present_tick() - rally.server.get_tick());
+        const int trip = static_cast<int>(delays[driver.slot]);
+        std::printf("rally net: one-way delay %d, %d ticks ahead of the host\n", trip, ahead);
+        CHECK(ahead >= trip && ahead <= trip + 3);
+    }
+
     // Everyone steers for the road ahead, so the grid squeezes together.
     for (Driver& driver : rally.drivers) driver.steering = true;
     real_t closest = 1e9f;
@@ -292,6 +304,86 @@ void test_four_drivers_one_stage() {
     std::printf("rally net: worst disagreement %.3f\n", static_cast<double>(worst));
     CHECK(worst < 2.0f);
     CHECK(rally.server.get_stale_commands() == 0);
+}
+
+// The connection slows down in the middle of a stage, past what the first
+// lead allowed for, then recovers.
+void test_lead_follows_the_connection() {
+    const NodeRegistry reg = make_registry();
+    Rally rally(reg);
+    CHECK(rally.start(2));
+    for (int slot = 0; slot < 2; ++slot) rally.join(slot, slot).steering = true;
+    for (int i = 0; i < 60 && rally.server.get_go_tick() == 0; ++i) rally.tick();
+    const uint64_t go = rally.server.get_go_tick();
+    while (rally.server.get_tick() < go + 60) rally.tick();
+    Driver& driver = rally.drivers[1];
+    const auto ahead = [&] {
+        return static_cast<int>(driver.client->get_present_tick() - rally.server.get_tick());
+    };
+    const int near_lead = ahead();
+    CHECK(near_lead <= 4 && rally.server.get_late_commands() == 0);
+
+    driver.conn->set_delay(10);
+    for (int i = 0; i < 90; ++i) rally.tick();
+    const int late = rally.server.get_late_commands();
+    std::printf("rally net: slower connection, %d ticks ahead, %d commands late\n", ahead(), late);
+    CHECK(late > 0 && late < 40);
+    CHECK(ahead() >= 10 && ahead() <= 14);
+    for (int i = 0; i < 300; ++i) rally.tick();
+    CHECK(rally.server.get_late_commands() == late);
+
+    // Back to normal: eased off a tick at a time, with nothing late.
+    driver.conn->set_delay(1);
+    int most_moved = 0;
+    uint64_t before = driver.client->get_present_tick();
+    for (int i = 0; i < 900; ++i) {
+        rally.tick();
+        const uint64_t present = driver.client->get_present_tick();
+        most_moved = std::max(most_moved, static_cast<int>(present - before));
+        CHECK(present >= before);
+        before = present;
+    }
+    CHECK(most_moved == 1);
+    CHECK(ahead() <= near_lead + 1 && rally.server.get_late_commands() == late);
+}
+
+// How far apart two screens show the same moving car: on its driver's own
+// screen, ahead of the host, and on everyone else's, behind it.
+void test_gap_between_screens() {
+    for (const uint64_t delay : {0, 3}) {
+        const NodeRegistry reg = make_registry();
+        Rally rally(reg);
+        CHECK(rally.start(4));
+        for (int slot = 0; slot < 4; ++slot) rally.join(slot, delay).steering = true;
+        for (int i = 0; i < 60 && rally.server.get_go_tick() == 0; ++i) rally.tick();
+        const uint64_t go = rally.server.get_go_tick();
+        while (rally.server.get_tick() < go + 120) rally.tick();
+        double pixels = 0, ticks = 0, worst = 0;
+        int samples = 0;
+        for (int i = 0; i < 300; ++i) {
+            rally.tick();
+            for (const Driver& own : rally.drivers) {
+                const RallyCar* mine = find_rally_car(own.tree.get(), own.slot);
+                if (!mine || mine->get_speed() < 200) continue;
+                for (const Driver& other : rally.drivers) {
+                    const RallyCar* seen = find_rally_car(other.tree.get(), own.slot);
+                    if (&other == &own || !seen) continue;
+                    const double gap = static_cast<double>((mine->position - seen->position).length());
+                    pixels += gap;
+                    ticks += gap / (static_cast<double>(mine->get_speed()) / 60);
+                    worst = std::max(worst, gap);
+                    ++samples;
+                }
+            }
+        }
+        CHECK(samples > 1000);
+        if (samples == 0) return;
+        std::printf("rally net: one-way delay %d, screens %.0f px (%.1f ticks) apart, worst %.0f px\n",
+                    static_cast<int>(delay), pixels / samples, ticks / samples, worst);
+        // A driver's own screen is one trip ahead of the host and the others
+        // are one trip behind it, plus the spare tick and the interpolation.
+        CHECK(ticks / samples < 5 + 2 * static_cast<double>(delay));
+    }
 }
 
 void test_late_loading_and_mid_stage_join() {
@@ -686,6 +778,8 @@ int main(int argc, char** argv) {
         test();
     };
     run("stage", test_four_drivers_one_stage);
+    run("lead", test_lead_follows_the_connection);
+    run("gap", test_gap_between_screens);
     run("joins", test_late_loading_and_mid_stage_join);
     run("room", test_leave_and_rejoin_through_the_room);
     run("eight_stages", test_eight_stage_rally);

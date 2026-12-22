@@ -31,7 +31,9 @@ only on `pocket_engine`), and Town Sweep's
 - **Kit timing.** The session is the `TickDriver`: it pumps the room,
   steps the host's server and advances the local client, and releases
   them and the channels on exit. `ServerTickEstimate` gives clients the
-  server tick between snapshots. `ReadyGate` waits for ready slots only
+  server tick between snapshots. `InputLead` keeps a client's inputs
+  arriving just before they are needed (see [clocks and input
+  timing](#clocks-and-input-timing)). `ReadyGate` waits for ready slots only
   until a deadline, then reports which are still loading; the game
   decides what happens to them. Each game supplies its `MatchServer` and
   `MatchClient` (server and client steps, admission and snapshots).
@@ -86,6 +88,48 @@ checks that it wins all eight stages solo through input actions alone.
 
 Not yet: windows placed side by side, and the same party across the
 handheld and a PC.
+
+## Clocks and input timing
+
+### Why we are doing these slices
+
+- **Material for a possible future article** on clocks in networked games:
+  which tick each device is showing, how far ahead a client runs, and what
+  the players see of the difference. It follows the
+  [smoothing slices](../../games/town_sweep/PLAN.md#visual-smoothing-snapshot-interpolation-and-render-interpolation),
+  which leave clock steering out: smoothing changes how vehicles move, not
+  how far apart two screens show them.
+- **Payoff for Pocket Lab itself:** drivers side by side in the rally see
+  each other close to where they are.
+
+### Slices
+
+1. **Slice 1 — Adaptive input lead (Time to Spare):** implemented in
+   `InputLead` ([`multiplayer.h`](multiplayer.h)) and used by the
+   [networked rally](../../games/time_to_spare/PLAN.md#a-networked-rally).
+   - An input's margin is how many ticks early it reached the server. The
+     server reports the smallest since its last snapshot, with the input's
+     tick. The client aims for a margin of 1.
+   - Late inputs move the client's clock ahead, a tick at a time while
+     driving. Inputs that keep arriving early hold it for single ticks, at
+     most every twelfth unless the excess is large.
+   - Hysteresis keeps the clock from slowing down and speeding up in turns.
+     An excess of up to 2 ticks is left alone. While driving, it takes
+     three late reports within six ticks to show that the connection has
+     slowed down; a lone late input moves the clock one tick. Every change
+     is followed by at least two seconds at normal speed before it slows.
+   - After a change, only reports on inputs sent since count, so a slow
+     connection isn't corrected twice for the same thing.
+   - Easing back too far doubles the wait before the next try, up to 16
+     seconds, so an uneven connection settles instead of hunting.
+   - The clock moves in whole ticks. Changing the tick's length instead
+     would also slow the server on the host's own device, and at 60 frames
+     a second would look the same.
+   - `multiplayer_tests --lead-report` prints how often the clock changes
+     speed on made-up connections.
+   - **Open:** the same measurements over the real internet, and a playtest
+     there. The made-up connections decided the numbers above. Town Sweep's
+     networked client has no lead of its own and doesn't use this yet.
 
 ## Feature selection
 

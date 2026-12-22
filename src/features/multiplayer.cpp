@@ -1,6 +1,7 @@
 #include "features/multiplayer.h"
 
 #include <algorithm>
+#include <limits>
 #include <utility>
 
 #include "engine/net/virtual_connection.h"
@@ -135,6 +136,82 @@ void ServerTickEstimate::reset(uint64_t server_tick) {
 void ServerTickEstimate::on_server_tick(uint64_t server_tick) { reset(server_tick); }
 
 void ServerTickEstimate::advance() { since_ = std::min(since_ + 1, kMaxTicksAhead); }
+
+// --- InputLead ---------------------------------------------------------------
+
+void InputLead::begin_window() {
+    worst_ = std::numeric_limits<int>::max();
+    reports_ = 0;
+    late_reports_ = 0;
+    late_wait_ = 0;
+}
+
+void InputLead::reset(uint64_t next_tick) {
+    const Changes changes = changes_;
+    const int last_change = last_change_;
+    *this = {};
+    changes_ = changes;
+    last_change_ = last_change;
+    counts_from_ = next_tick;
+    begin_window();
+}
+
+void InputLead::count_change(int ticks) {
+    if (ticks < 0) changes_.held -= ticks;
+    else changes_.caught_up += ticks;
+    const int direction = ticks < 0 ? -1 : 1;
+    if (last_change_ != 0 && direction != last_change_) ++changes_.reversals;
+    last_change_ = direction;
+}
+
+void InputLead::on_arrival(uint64_t input_tick, int margin) {
+    if (catch_up_ > 0 || input_tick < counts_from_) return;
+    worst_ = std::min(worst_, margin);
+    ++reports_;
+    if (margin < 0) ++late_reports_;
+}
+
+int InputLead::advance(uint64_t next_tick, Pace pace) {
+    if (late_reports_ > 0) {
+        ease_ = 0;
+        const bool slower = pace != Pace::Moving || late_reports_ >= kLateReports;
+        if (!slower && ++late_wait_ < kLateWait) return 1;
+        catch_up_ = slower ? kTarget - worst_ : 1;
+        window_ = std::min(window_ * 2, kMaxWindow);
+        begin_window();
+    }
+    if (catch_up_ > 0) {
+        const int extra = catch_up_ > kJump || pace != Pace::Moving ? catch_up_ : 1;
+        catch_up_ -= extra;
+        count_change(extra);
+        // Judge the new lead only by inputs that have all of it: from the
+        // last one of the step that completes it.
+        if (catch_up_ == 0) counts_from_ = next_tick + static_cast<uint64_t>(extra);
+        return 1 + extra;
+    }
+    if (pace == Pace::Fixed) return 1;
+    if (ease_ > 0) {
+        if (pace == Pace::Moving && --ease_wait_ > 0) return 1;
+        ease_wait_ = ease_gap_;
+        count_change(-1);
+        if (--ease_ == 0) {
+            counts_from_ = next_tick;
+            begin_window();
+        }
+        return 0;
+    }
+    if (reports_ >= (pace == Pace::Still ? kStillWindow : window_)) {
+        if (worst_ > kTarget + (pace == Pace::Still ? 0 : kSlack)) {
+            ease_ = worst_ - kTarget;
+            ease_gap_ = std::clamp(kWindow / ease_, 2, 12);
+            ease_wait_ = ease_gap_;
+        } else {
+            window_ = std::max(window_ / 2, kWindow);
+        }
+        begin_window();
+    }
+    return 1;
+}
 
 // --- ReadyGate ---------------------------------------------------------------
 

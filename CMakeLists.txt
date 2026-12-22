@@ -369,7 +369,7 @@ add_executable(rally_net_tests
 target_include_directories(rally_net_tests PRIVATE ${CMAKE_SOURCE_DIR})
 target_link_libraries(rally_net_tests PRIVATE pocket_game_common pocket_leaderboard pocket_multiplayer pocket_navigation)
 # Each part is independent, so ctest -j can run them side by side.
-foreach(part stage joins room eight_stages)
+foreach(part stage lead gap joins room eight_stages)
     add_test(NAME rally_net_${part} COMMAND rally_net_tests ${part})
 endforeach()
 add_executable(wheels_up_tests
