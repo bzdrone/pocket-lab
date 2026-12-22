@@ -3,9 +3,9 @@
 Code-synthesized mono WAVs, 44.1 kHz signed 16-bit PCM by **bzdrone**, copied
 unchanged from [video-toolkit](https://github.com/bzdrone/video-toolkit),
 `sounds/2026-12-21-afterparty-music` (`npm run sfx -- afterparty-music`).
-The source checkout was based on `6030a8d03a2a8a8180fe3b0389bb369f21ceac82`;
-that commit does **not** contain the pack generator. The file hashes below
-identify this export. No external recordings.
+Commit `39bcf79fbb215df123e326cfb17da26f46a730d5` contains the pack
+generator and reproduces these files. The file hashes below identify this
+export. No external recordings.
 
 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Credit bzdrone,
 link to the source and license, and indicate changes. Resource prefix:
