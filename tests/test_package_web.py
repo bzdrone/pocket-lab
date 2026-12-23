@@ -71,6 +71,11 @@ class PackageWebTest(unittest.TestCase):
             package_web.write_package({"index.html": b"x"}, out)
         self.assertTrue((out / "keep.txt").exists())
 
+    def test_page_links_to_the_privacy_policy(self):
+        scene = package_web.ONLINE_SCENE.read_text(encoding="utf-8")
+        policy = re.search(r'^privacy_url = "([^"]+)"', scene, re.M).group(1)
+        self.assertIn(f'href="{policy}"', package_web.build_files(self.site)["index.html"].decode("utf-8"))
+
     def test_policy_allows_the_service_the_game_uses(self):
         scene = package_web.ONLINE_SCENE.read_text(encoding="utf-8")
         policy = json.loads(package_web.POLICY.read_text(encoding="utf-8"))

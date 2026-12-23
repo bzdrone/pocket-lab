@@ -16,6 +16,7 @@
   #status { position: fixed; inset: 45% 0 auto; margin: 0; text-align: center; }
   footer { color: #96a8bc; font-size: 0.8rem; text-align: center; }
   a { color: #78ebff; }
+  html:not([data-online]) .online { display: none; }
 </style>
 </head>
 <body>
@@ -25,6 +26,7 @@
   Best with a keyboard or gamepad. Records aren't kept after you close the page.
   <a href="https://github.com/bzdrone/pocket-lab">Source</a> ·
   <a href="NOTICES.txt">Credits and licenses</a>
+  <span class="online">· <a href="https://login.battlestuffsgv.net/privacy" target="_blank" rel="noopener">Privacy policy</a></span>
 </footer>
 <script src="page.js"></script>
 <script async src="pocket_lab.js"></script>

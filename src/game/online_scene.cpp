@@ -42,18 +42,21 @@ std::string upper(std::string text) {
 }
 
 // Signed in or out, and the actions that make sense in that state.
-// Properties: service_url (the game services backend's address), service_name (shown).
+// Properties: service_url (the game services backend's address), service_name (shown),
+// privacy_url (that service's privacy policy, shown).
 class OnlineScreen : public Node {
 public:
     OnlineScreen() : Node("OnlineScreen") { add_to_group("submenu"); }
 
     std::string service_url;
     std::string service_name = "ONLINE SCORES";
+    std::string privacy_url;
 
 protected:
     bool _set(std::string_view key, const Value& value) override {
         if (key == "service_url") return value.get(&service_url);
         if (key == "service_name") return value.get(&service_name);
+        if (key == "privacy_url") return value.get(&privacy_url);
         return Node::_set(key, value);
     }
 
@@ -155,6 +158,11 @@ protected:
                                  Color{255, 210, 110, 255}, 1);
             } else {
                 canvas.draw_text({kLeft + 16, y}, "SERVICE: " + upper(service_name), kMuted, 1);
+                if (!privacy_url.empty()) {
+                    // As typed: capitals matter in an address.
+                    const size_t host = privacy_url.starts_with("https://") ? 8 : 0;
+                    canvas.draw_text({kLeft + 16, y + 34}, "PRIVACY POLICY: " + privacy_url.substr(host), kMuted, 1);
+                }
             }
             if (account ? !account->has_transport() : !(recorded & SessionState::Connected)) {
                 canvas.draw_text({kLeft + 16, y + 14}, "THIS BUILD CANNOT REACH THE SERVICE YET.", kWarn, 1);

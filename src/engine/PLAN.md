@@ -186,9 +186,9 @@ One build, played from two pages:
 - **Cost:** a first visit downloads about 22 MB, more than from Pages, if the
   host doesn't compress the assets file. The site needs a spending cutoff
   before it opens.
-- **Privacy:** the page must link to the service's
-  [privacy policy](https://login.battlestuffsgv.net/privacy) before it opens.
-  The native `ONLINE` screen doesn't show it yet either.
+- **Privacy:** the page links to the service's
+  [privacy policy](https://login.battlestuffsgv.net/privacy) if it offers
+  sign-in, and the `ONLINE` screen shows the address on every platform.
 
 ### Sign-in
 
