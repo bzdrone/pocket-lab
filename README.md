@@ -129,6 +129,12 @@ server: a browser won't load the game from a file.
 saves a screenshot and fails if the page reported an error. The unit tests
 run in the native builds.
 
+The [Web page workflow](.github/workflows/web.yml) builds the page on GitHub,
+plays each game in headless Chrome and publishes the page on GitHub Pages.
+It runs only by hand from `main`, so a push never changes the published page.
+The page carries [NOTICES.txt](src/platform/web/NOTICES.txt) and the license
+texts for Pocket Lab's code, SDL3 and Emscripten's libraries.
+
 ### Windows releases
 
 `scripts/pl package windows` builds `windows-native` and writes
@@ -283,6 +289,8 @@ a BMP.
 | actions/checkout (CI) | [actions/checkout, `v7.0.1`](https://github.com/actions/checkout/releases/tag/v7.0.1) | `3d3c42e5aac5ba805825da76410c181273ba90b1` | [Upstream advisories](https://github.com/actions/checkout/security/advisories) |
 | msys2/setup-msys2 (CI) | [msys2/setup-msys2, `v2.34.0`](https://github.com/msys2/setup-msys2/releases/tag/v2.34.0) | `3c51bf698df1e37b2261f53cb67797b97761185c` | [Upstream advisories](https://github.com/msys2/setup-msys2/security/advisories) |
 | actions/upload-artifact (CI) | [actions/upload-artifact, `v7.0.2`](https://github.com/actions/upload-artifact/releases/tag/v7.0.2) | `cf430e030ddbb5b0abf93d22962f4752f3646cd9` | [Upstream advisories](https://github.com/actions/upload-artifact/security/advisories) |
+| actions/upload-pages-artifact (CI) | [actions/upload-pages-artifact, `v5.0.1`](https://github.com/actions/upload-pages-artifact/releases/tag/v5.0.1) | `184611a949513b20f61dfa428290541c8711cfdf` | [Upstream advisories](https://github.com/actions/upload-pages-artifact/security/advisories) |
+| actions/deploy-pages (CI) | [actions/deploy-pages, `v5.0.1`](https://github.com/actions/deploy-pages/releases/tag/v5.0.1) | `368f82528645a54fb793d4d04e342629a3f51346` | [Upstream advisories](https://github.com/actions/deploy-pages/security/advisories) |
 | yaml-cpp (opt-in) | [jbeder/yaml-cpp, fix after `yaml-cpp-0.9.0`](https://github.com/jbeder/yaml-cpp/commit/8b2e6ba3288de15ed7a61d5c89cde2ed47327c1e) | `8b2e6ba3288de15ed7a61d5c89cde2ed47327c1e` | [Upstream advisories](https://github.com/jbeder/yaml-cpp/security/advisories), [CVE-2026-75432](https://security-tracker.debian.org/tracker/CVE-2026-75432) |
 
 curl is built statically, HTTP and HTTPS only, and with no optional libraries
@@ -323,11 +331,14 @@ pinned by commit and file hash, and built with only its PNG decoder
 [src/platform/sdl2/SDL_render_debug_font.h](src/platform/sdl2/SDL_render_debug_font.h)
 is an unmodified copy of SDL 3.4.2's 8×8 debug font (zlib license, glyphs
 public domain), so debug text looks the same under SDL2.
-The three GitHub Actions run only in the
-[Windows release workflow](.github/workflows/windows-release.yml), pinned by
-full commit SHA. OSV returned no matches for any of their commits, and none
-has a published GitHub advisory (2026-12-12). The runner installs MSYS2's
-current UCRT64 GCC, CMake, Ninja and Python packages, which are not pinned.
+The GitHub Actions run only in the
+[Windows release](.github/workflows/windows-release.yml) and
+[Web page](.github/workflows/web.yml) workflows, pinned by full commit SHA.
+OSV returned no matches for any of their commits, and none has a published
+GitHub advisory (2026-12-12; the two Pages actions 2026-12-23). The Windows
+runner installs MSYS2's current UCRT64 GCC, CMake, Ninja and Python packages,
+and the web runner uses Ubuntu's Ninja and its own CMake, Node and Chrome;
+none of these are pinned.
 See [AGENTS.md](AGENTS.md#dependency-security) for the pinning and advisory
 review process.
 

@@ -27,8 +27,8 @@ Link to that plan from other areas. Each README describes what works today.
 - Use the [replay backlog](src/engine/PLAN.md#replay-feature-backlog) for
   the proposed [Wheels Up playtest workflow](games/wheels_up/PLAN.md#assets-and-verification).
 - [Handheld verification](src/engine/PLAN.md#platform-work) remains open.
-- The [web build](src/engine/PLAN.md#web-build) runs locally. Next are
-  saves and touch checks, then releases, sign-in and joining rooms.
+- The [web build](src/engine/PLAN.md#web-build) runs locally. Next is
+  publishing it on GitHub Pages, then saves, sign-in and joining rooms.
 
 ## Product line direction
 

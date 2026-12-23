@@ -1,0 +1,35 @@
+Pocket Lab - credits and licenses
+=================================
+
+Pocket Lab
+----------
+Game code by bzdrone, under the MIT license.
+licenses/PocketLab-LICENSE.txt
+Source: https://github.com/bzdrone/pocket-lab
+
+Art, music and sound effects
+----------------------------
+The sprite sheets, music and sound effects are by bzdrone, licensed under
+Creative Commons Attribution 4.0 International (CC BY 4.0):
+https://creativecommons.org/licenses/by/4.0/
+Source toolkit: https://github.com/bzdrone/video-toolkit
+The Wheels Up jet and ground sheets (wheels-up-jet-48.png and
+wheels-up-ground-40.png) select frames or rows from larger source sheets
+without resizing. See the asset READMEs for source and change details:
+https://github.com/bzdrone/pocket-lab/tree/main/assets
+
+Third-party software
+--------------------
+pocket_lab.wasm and pocket_lab.js include the following software. Each
+license's full text is in the licenses folder.
+
+- SDL 3 (Simple DirectMedia Layer), zlib license.
+  licenses/SDL3-LICENSE.txt
+- Emscripten's runtime and system libraries, MIT license.
+  licenses/Emscripten-LICENSE.txt
+- musl, the C library, MIT license.
+  licenses/musl-COPYRIGHT.txt
+- libc++, libc++abi and compiler-rt from the LLVM project, Apache License 2.0
+  with LLVM exceptions.
+  licenses/libcxx-LICENSE.txt, licenses/libcxxabi-LICENSE.txt and
+  licenses/compiler-rt-LICENSE.txt

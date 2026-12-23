@@ -127,10 +127,11 @@ The game compiled with Emscripten, played in a browser without an install.
 1. **Local build** (built 2026-12-23). The `web` preset, `pl build web` and
    `pl run web`, with Emscripten 7.0.5. Every game starts and draws 60
    frames a second in desktop Chrome. Sound hasn't been checked by ear.
-2. **Playable page.** Saves, the page around the game, and checks with
+2. **Playable on GitHub Pages.** The offline page, built, checked and
+   published by a workflow run by hand. The workflow is written, not yet
+   run.
+3. **Saves and controls.** Keep records between visits, and check sound,
    touch, pen and a gamepad.
-3. **Releases.** A tag builds and tests the web version, attaches it to the
-   GitHub release and publishes the offline page on GitHub Pages.
 4. **Sign-in.** The online page on the author's site: guest sign-in and
    score posting, then Google.
 5. **Rooms.** [Joining over WebSockets](#joining-rooms-from-a-browser).
@@ -170,9 +171,10 @@ One build, played from two pages:
   an address, so the offline page keeps only local records. Choose the
   online page's address before publishing it: moving later loses players'
   saves.
-- **Versions:** each Pages deployment replaces the whole site. The workflow
-  fills a folder per version from the GitHub releases. The offline page
-  plays the latest; the online page names the version it loads. Keep at
+- **Versions:** each Pages deployment replaces the whole site, and the
+  offline page plays the latest. Once there is an online page, tagged
+  releases also hold the web build, and the workflow fills a folder per
+  version from them. The online page names the version it loads. Keep at
   least the previous version, for pages already open or cached.
 - **Integrity:** the game's script runs with access to the online page's
   saved sign-in. That page lists the hash of each file it loads, and the

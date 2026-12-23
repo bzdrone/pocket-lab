@@ -339,6 +339,18 @@ if(EMSCRIPTEN)
         scenes/*.scene games/*.scene assets/*.png assets/*.wav)
     set_property(TARGET pocket_lab APPEND PROPERTY LINK_DEPENDS ${POCKET_WEB_DATA})
     configure_file(src/platform/web/index.html site/index.html COPYONLY)
+    # Publishing the page gives these to others, which their licenses allow
+    # with their notices.
+    configure_file(src/platform/web/NOTICES.txt site/NOTICES.txt COPYONLY)
+    set(licenses ${CMAKE_BINARY_DIR}/site/licenses)
+    configure_file(LICENSE ${licenses}/PocketLab-LICENSE.txt COPYONLY)
+    configure_file(${SDL3_SOURCE_DIR}/LICENSE.txt ${licenses}/SDL3-LICENSE.txt COPYONLY)
+    configure_file(${EMSCRIPTEN_ROOT_PATH}/LICENSE ${licenses}/Emscripten-LICENSE.txt COPYONLY)
+    set(system_lib ${EMSCRIPTEN_ROOT_PATH}/system/lib)
+    configure_file(${system_lib}/libc/musl/COPYRIGHT ${licenses}/musl-COPYRIGHT.txt COPYONLY)
+    foreach(name libcxx libcxxabi compiler-rt)
+        configure_file(${system_lib}/${name}/LICENSE.TXT ${licenses}/${name}-LICENSE.txt COPYONLY)
+    endforeach()
     # The tests run in the native builds.
     return()
 endif()

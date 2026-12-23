@@ -6,15 +6,22 @@
 <title>Pocket Lab</title>
 <style>
   html, body { height: 100%; margin: 0; background: #12171f; color: #f1ecdf; font: 16px/1.5 system-ui, sans-serif; }
-  body { display: grid; place-items: center; }
-  /* The game screen is 720x480; keep its shape at any window size. */
-  #canvas { display: block; width: min(100vw, 150vh); height: min(100vh, 66.6667vw); outline: none; touch-action: none; }
-  #status { position: fixed; inset: auto 0 1rem; text-align: center; }
+  body { --room: calc(100vh - 2.5rem); display: grid; grid-template-rows: 1fr 2.5rem; place-items: center; }
+  /* The game screen is 720x480; keep its shape above the footer. */
+  #canvas { display: block; width: min(100vw, 1.5 * var(--room)); height: min(var(--room), 66.6667vw); outline: none; touch-action: none; }
+  #status { position: fixed; inset: 45% 0 auto; margin: 0; text-align: center; }
+  footer { color: #96a8bc; font-size: 0.8rem; text-align: center; }
+  a { color: #78ebff; }
 </style>
 </head>
 <body>
 <canvas id="canvas" tabindex="0"></canvas>
 <p id="status" role="status">Loading…</p>
+<footer>
+  Best with a keyboard or gamepad. Records aren't kept after you close the page.
+  <a href="https://github.com/bzdrone/pocket-lab">Source</a> ·
+  <a href="NOTICES.txt">Credits and licenses</a>
+</footer>
 <script>
   const status = document.getElementById('status');
   const canvas = document.getElementById('canvas');

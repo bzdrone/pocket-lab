@@ -1,0 +1,76 @@
+# Builds the browser version, plays it in headless Chrome and publishes it on
+# GitHub Pages. It runs only by hand, from main (Actions > Web page > Run
+# workflow): a push never changes the published page.
+#
+# Actions and the Emscripten SDK are pinned by full commit SHA; their release
+# tags are recorded in the README's dependency inventory.
+name: Web page
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+
+env:
+  EMSDK: ${{ github.workspace }}/build/emsdk
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Emscripten and Ninja
+        run: |
+          sudo apt-get install -y --no-install-recommends ninja-build
+          git init -q "$EMSDK"
+          git -C "$EMSDK" fetch -q --depth 1 https://github.com/emscripten-core/emsdk.git 5ae2b4675db7bf3f066f9b2c74f6e45837e2c0dd  # 7.0.5
+          git -C "$EMSDK" checkout -q FETCH_HEAD
+          "$EMSDK/emsdk" install 7.0.5
+          "$EMSDK/emsdk" activate 7.0.5
+
+      - name: Build
+        run: scripts/pl build web
+
+      - name: Play each game
+        run: |
+          for scene in menu townsweep time_to_spare wheels_up afterparty; do
+            node scripts/check_web.mjs --software --scene "$scene" --keys 1000,Enter,1000 --shot "build/web/checks/$scene.png"
+          done
+
+      - name: Keep the screenshots
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: screenshots
+          path: build/web/checks/*.png
+          retention-days: 7
+
+      - name: Upload the page
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf  # v5.0.1
+        with:
+          path: build/web/site
+
+  publish:
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      pages: write      # publish the page
+      id-token: write   # prove to Pages which workflow built it
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - name: Publish
+        id: deploy
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346  # v5.0.1

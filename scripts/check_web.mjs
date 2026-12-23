@@ -3,8 +3,9 @@
 // Chrome (or CHROME=path to another Chromium browser).
 //
 //   node scripts/check_web.mjs [--dir DIR] [--scene NAME] [--keys STEPS]
-//                              [--shot FILE] [--profile DIR]
+//                              [--shot FILE] [--profile DIR] [--software]
 //
+// --software draws without a GPU, as a CI runner must.
 // STEPS are separated by commas: a key name (KeyD, Enter, ArrowDown) taps
 // it, KEY:MS holds it, and a number waits that many milliseconds.
 
@@ -21,6 +22,7 @@ const { values: opt } = parseArgs({ options: {
   scene: { type: 'string', default: '' },
   keys: { type: 'string', default: '1000' },
   shot: { type: 'string', default: '' },
+  software: { type: 'boolean', default: false },
   profile: { type: 'string', default: join(root, 'build/web/check-profile') },
 } });
 
@@ -58,7 +60,8 @@ const portFile = join(opt.profile, 'DevToolsActivePort');
 mkdirSync(opt.profile, { recursive: true });
 rmSync(portFile, { force: true });
 const browser = spawn(chrome, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${resolve(opt.profile)}`,
-  '--no-first-run', '--window-size=1080,720', '--mute-audio', 'about:blank'], { stdio: 'ignore' });
+  '--no-first-run', '--window-size=1080,720', '--mute-audio',
+  ...(opt.software ? ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] : []), 'about:blank'], { stdio: 'ignore' });
 
 const problems = [];
 let socket;
