@@ -210,8 +210,8 @@ Games learn only whether a player is signed in and their display name, as
 - **Two tabs** share one sign-in. Signing in takes up a guest that another
   tab has made, since a second one would replace it. Signing out in one tab
   isn't noticed by another until it is reloaded.
-- **Service:** it accepts only listed page addresses. Today that includes
-  `http://localhost:8081` for testing; the online page's has to be added.
+- **Service:** it accepts only listed page addresses: the online page's, and
+  `http://localhost:8081` and `:8082` for testing.
 - **Score posting** uses the same code and is covered by a unit test, but
   hasn't been tried in a browser. The outbox isn't kept after the page
   closes until saves are.

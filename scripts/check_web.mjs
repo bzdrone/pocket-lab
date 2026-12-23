@@ -10,8 +10,9 @@
 // --url checks a page that is already served, such as the published one.
 // --query adds page options, such as "join=127.0.0.1:6869&name=Ann".
 // --software draws without a GPU, as a CI runner must.
-// --online lets the player sign in. The development service accepts only
-// http://localhost:8081, so add --port 8081, or give a --service of your own.
+// --online lets the player sign in, from port 8081 or 8082, whichever is free:
+// the development service accepts only those, and other projects use them too.
+// --service signs in to one of your own.
 // The sign-in at the end is printed without its token, and --delete-guest then
 // deletes that player from its service and this browser.
 // --policy sends a content security policy with the page, as the online page's
@@ -24,6 +25,7 @@
 import { spawn } from 'node:child_process';
 import { createReadStream, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
+import { connect } from 'node:net';
 import { dirname, extname, join, normalize, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
@@ -37,7 +39,7 @@ const { values: opt } = parseArgs({ options: {
   keys: { type: 'string', default: '1000' },
   shot: { type: 'string', default: '' },
   online: { type: 'boolean', default: false },
-  port: { type: 'string', default: '0' },
+  port: { type: 'string', default: '' },
   service: { type: 'string', default: '' },
   policy: { type: 'string', default: '' },
   'delete-guest': { type: 'boolean', default: false },
@@ -74,7 +76,21 @@ const server = createServer((request, response) => {
   }
   createReadStream(file).pipe(response);
 });
-await new Promise((done) => server.listen(Number(opt.port), '127.0.0.1', done));
+// Whether a server answers. Windows can let two servers open one port.
+const isPortUsed = (port) => new Promise((done) => {
+  const probe = connect({ host: 'localhost', port });
+  const finish = (used) => { probe.destroy(); done(used); };
+  probe.on('connect', () => finish(true)).on('error', () => finish(false));
+  setTimeout(() => finish(false), 1000);  // a free port on Windows is slow to say so
+});
+let port = Number(opt.port);
+if (opt.online && !opt.url) {
+  const ports = port ? [port] : [8081, 8082];
+  port = 0;
+  for (const choice of ports) if (!port && !await isPortUsed(choice)) port = choice;
+  if (!port) throw new Error(`in use by another server: port ${ports.join(' and ')}`);
+}
+await new Promise((done) => server.listen(port, '127.0.0.1', done));
 const url = new URL(opt.url || `http://${opt.online ? 'localhost' : '127.0.0.1'}:${server.address().port}/`);
 if (opt.service) url.searchParams.set('service', opt.service);
 for (const [name, value] of new URLSearchParams(opt.query)) url.searchParams.set(name, value);

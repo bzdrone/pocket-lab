@@ -66,8 +66,8 @@ Verbs:
                          --server-port (e.g. client -> 6870) unless set.
   run     web [scene] [--port N] [--lan] [--online] [--no-open]
                          Build the web version, serve it on this computer only
-                         and open it in the browser. --online --port 8081
-                         lets players sign in to the development service.
+                         and open it in the browser. --online lets players
+                         sign in to the development service (port 8081 or 8082).
   afterparty [args...]   Shortcut for `pl run afterparty` (offline 3v3 foam tag).
                          For jet practice use `pl run wheels_up_flight`.
   party   [N] [--preset P] [--room-scene NAME] [--service-url URL] [args...]

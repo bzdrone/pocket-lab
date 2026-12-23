@@ -139,12 +139,13 @@ is kept in the browser's storage, which every page at the same address can
 read, so add it only where the game has the address to itself. The service's
 [privacy policy](https://login.battlestuffsgv.net/privacy) says what it stores
 and who sees it. The
-development service accepts only listed addresses; for testing, one is
-`http://localhost:8081` (not `127.0.0.1`):
+development service accepts only listed addresses. For testing, those are
+`http://localhost:8081` and `http://localhost:8082` (not `127.0.0.1`). Other
+projects use them too, so both commands take whichever is free:
 
 ```sh
-scripts/pl run web --online --port 8081
-node scripts/check_web.mjs --online --port 8081 --scene online --keys 800,Enter,6000 --delete-guest
+scripts/pl run web --online
+node scripts/check_web.mjs --online --scene online --keys 800,Enter,6000 --delete-guest
 ```
 
 The second command signs in as a new guest in headless Chrome and then
@@ -157,11 +158,11 @@ or `&service=http://localhost:8080` to the page's link.
 `artifact.json`, which lists each file's size and SHA-256. It publishes
 nothing. The host must send the policy in
 [content-security-policy.json](src/platform/web/content-security-policy.json)
-with every file. To check a package under it:
+with every file. To check a package under it, and test the scripts:
 
 ```sh
 node scripts/check_web.mjs --dir build/package/web-online/site --policy src/platform/web/content-security-policy.json
-python -m unittest tests/test_package_web.py
+python -m unittest tests/test_package_web.py tests/test_serve_web.py
 ```
 
 #### Joining a room from a browser
