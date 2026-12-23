@@ -108,7 +108,8 @@ scripts/pl run side --frames 60 --headless
 
 ### Web build
 
-The game also runs in a browser, compiled with Emscripten. It plays every
+**Play it at <https://bzdrone.github.io/pocket-lab/>.** The game also runs in
+a browser, compiled with Emscripten. It plays every
 game offline; sign-in and rooms are [planned](src/engine/PLAN.md#web-build).
 Records last until the page closes, since saves aren't kept yet.
 

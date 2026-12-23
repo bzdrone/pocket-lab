@@ -2,9 +2,10 @@
 // screenshot and fails if the page reported an error. Needs Node 22+ and
 // Chrome (or CHROME=path to another Chromium browser).
 //
-//   node scripts/check_web.mjs [--dir DIR] [--scene NAME] [--keys STEPS]
+//   node scripts/check_web.mjs [--dir DIR | --url URL] [--scene NAME] [--keys STEPS]
 //                              [--shot FILE] [--profile DIR] [--software]
 //
+// --url checks a page that is already served, such as the published one.
 // --software draws without a GPU, as a CI runner must.
 // STEPS are separated by commas: a key name (KeyD, Enter, ArrowDown) taps
 // it, KEY:MS holds it, and a number waits that many milliseconds.
@@ -19,6 +20,7 @@ import { parseArgs } from 'node:util';
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const { values: opt } = parseArgs({ options: {
   dir: { type: 'string', default: join(root, 'build/web/site') },
+  url: { type: 'string', default: '' },
   scene: { type: 'string', default: '' },
   keys: { type: 'string', default: '1000' },
   shot: { type: 'string', default: '' },
@@ -38,14 +40,15 @@ const server = createServer((request, response) => {
   const name = normalize(decodeURIComponent(new URL(request.url, 'http://x').pathname));
   const file = join(site, /[\\/]$/.test(name) ? 'index.html' : name);
   if (!file.startsWith(site) || !existsSync(file) || !statSync(file).isFile()) {
-    response.writeHead(name.endsWith('favicon.ico') ? 204 : 404).end();
+    response.writeHead(404).end();
     return;
   }
   response.writeHead(200, { 'content-type': types[extname(file)] ?? 'application/octet-stream' });
   createReadStream(file).pipe(response);
 });
 await new Promise((done) => server.listen(0, '127.0.0.1', done));
-const url = `http://127.0.0.1:${server.address().port}/${opt.scene && `?scene=${opt.scene}`}`;
+const url = new URL(opt.url || `http://127.0.0.1:${server.address().port}/`);
+if (opt.scene) url.searchParams.set('scene', opt.scene);
 
 const wait = (ms) => new Promise((done) => setTimeout(done, ms));
 async function until(what, seconds, test) {
@@ -93,7 +96,7 @@ try {
       const { exceptionDetails: details } = message.params;
       problems.push(details.exception?.description ?? details.exception?.value ?? details.text);
     } else if (message.method === 'Log.entryAdded' && message.params.entry.level === 'error') {
-      problems.push(message.params.entry.text);
+      problems.push(`${message.params.entry.text} ${message.params.entry.url ?? ''}`);
     }
   };
   const evaluate = async (expression) =>
@@ -103,7 +106,7 @@ try {
   await send('Log.enable');
   await send('Page.enable');
   const started = Date.now();
-  await send('Page.navigate', { url });
+  await send('Page.navigate', { url: url.href });
   await until('the game to start', 30, () => problems.length > 0 || evaluate("document.body?.dataset.state === 'running'"));
   console.log(`started after ${Date.now() - started} ms`);
 

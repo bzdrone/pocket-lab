@@ -108,7 +108,7 @@ for how they combine this with rollback without touching `StateBuffer` or
    `pocket_lab.log` (SDL version, Mali video driver, accelerated
    renderer), the glibc version (the build needs 2.38), the 720×480
    screen, and the gamepad mapping.
-2. [Web build](#web-build): runs locally.
+2. [Web build](#web-build): playable on GitHub Pages.
 
 ### To check (from memory, not yet verified)
 
@@ -127,9 +127,9 @@ The game compiled with Emscripten, played in a browser without an install.
 1. **Local build** (built 2026-12-23). The `web` preset, `pl build web` and
    `pl run web`, with Emscripten 7.0.5. Every game starts and draws 60
    frames a second in desktop Chrome. Sound hasn't been checked by ear.
-2. **Playable on GitHub Pages.** The offline page, built, checked and
-   published by a workflow run by hand. The workflow is written, not yet
-   run.
+2. **Playable on GitHub Pages** (published 2026-12-23). A workflow run by
+   hand builds, checks and publishes the offline page. A first visit
+   downloads about 18 MB, against Pages' soft limit of 100 GB a month.
 3. **Saves and controls.** Keep records between visits, and check sound,
    touch, pen and a gamepad.
 4. **Sign-in.** The online page on the author's site: guest sign-in and
