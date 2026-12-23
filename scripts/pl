@@ -64,7 +64,7 @@ Verbs:
                          host) and point --service-url at PL_LOCAL_URL.
                          Non-host profiles pick a distinct default
                          --server-port (e.g. client -> 6870) unless set.
-  run     web [scene] [--port N] [--no-open]
+  run     web [scene] [--port N] [--lan] [--no-open]
                          Build the web version, serve it on this computer only
                          and open it in the browser.
   afterparty [args...]   Shortcut for `pl run afterparty` (offline 3v3 foam tag).

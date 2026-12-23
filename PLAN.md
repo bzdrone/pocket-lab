@@ -28,8 +28,9 @@ Link to that plan from other areas. Each README describes what works today.
   the proposed [Wheels Up playtest workflow](games/wheels_up/PLAN.md#assets-and-verification).
 - [Handheld verification](src/engine/PLAN.md#platform-work) remains open.
 - The [web build](src/engine/PLAN.md#web-build) is playable on
-  [GitHub Pages](https://bzdrone.github.io/pocket-lab/). Next are saves and
-  control checks, then sign-in and joining rooms.
+  [GitHub Pages](https://bzdrone.github.io/pocket-lab/), and a browser can
+  join a room on the same network. Next is sign-in, then saves and control
+  checks.
 
 ## Product line direction
 

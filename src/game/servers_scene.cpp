@@ -171,7 +171,9 @@ protected:
         canvas.draw_text({kLeft, 14}, "SERVERS", kSand, 4);
         draw_menu_back(canvas, tree->input());
 
-        const std::string player = account && account->is_signed_in() ? upper(account->get_display_name()) : "SIGNED OUT";
+        const std::string player = account && account->is_signed_in() ? upper(account->get_display_name())
+                                   : session && session->is_guest()      ? "GUEST"
+                                                                         : "SIGNED OUT";
         canvas.draw_text({kLeft, 52}, "SERVICE: " + upper(service) + "   PLAYER: " + player, kMuted, 1);
 
         if (!session || !session->can_use()) {
@@ -291,9 +293,13 @@ private:
     void draw_unavailable(Canvas& canvas, const OnlineAccount* account, const ServerSession* session) const {
         canvas.fill_rect({kLeft, 72}, {kWidth, 98}, kPanel);
         canvas.stroke_rect({kLeft, 72}, {kWidth, 98}, kBorder);
-        canvas.draw_text({kLeft + 16, 86}, "NOT AVAILABLE HERE", kWarn, 2);
+        const bool guest = session && session->is_guest();
+        const std::string title = guest ? upper(session->get_status_message()) : "NOT AVAILABLE HERE";
+        canvas.draw_text({kLeft + 16, 86}, title, kWarn, 2);
         const char* reason = "SIGN IN ON THE ONLINE SCREEN TO HOST OR BROWSE.";
-        if (account && account->is_signed_in() && !account->has_transport()) {
+        if (guest) {
+            reason = "OPEN THE ROOM'S LINK AGAIN TO REJOIN.";
+        } else if (account && account->is_signed_in() && !account->has_transport()) {
             reason = "THIS BUILD CANNOT REACH THE SERVICE YET.";
         } else if (!session) {
             reason = "THIS RUN HAS NO SERVER SESSION.";

@@ -21,8 +21,10 @@
 #include <algorithm>
 #include <cstring>
 #include <mutex>
+#include <utility>
 
 #include "engine/recording.h"
+#include "platform/net/websocket.h"
 
 namespace pocket {
 namespace {
@@ -268,6 +270,12 @@ public:
         return static_cast<SocketHandle>(handle);
     }
 
+    // A decision that rests on this run's options, which playback lacks.
+    bool decide(bool value) {
+        uint8_t decided = value;
+        return record(decided) && decided;
+    }
+
     void close(SocketHandle s) {
         if (!replay_) close_raw_socket(s);
     }
@@ -297,6 +305,11 @@ class TcpConnection final : public Connection {
 public:
     TcpConnection(Sys sys, SocketHandle sock, State initial_state) : sys_(sys), sock_(sock), state_(initial_state) {}
 
+    // The listener's end. The other side speaks first, which tells a browser
+    // from a native game; anything sent before that waits.
+    TcpConnection(Sys sys, SocketHandle sock, const std::vector<std::string>& web_origins)
+        : sys_(sys), sock_(sock), state_(State::Connected), format_(Format::Unknown), web_origins_(web_origins) {}
+
     ~TcpConnection() override { close(); }
 
     State get_state() const override { return state_; }
@@ -305,15 +318,11 @@ public:
         (void)delivery;
         if (state_ == State::Closed || message.size() > kMaxMessageBytes) return false;
 
-        const uint32_t len = static_cast<uint32_t>(message.size());
-        const size_t old_size = send_buf_.size();
-        send_buf_.resize(old_size + 4 + len);
-        send_buf_[old_size + 0] = static_cast<char>((len >> 24) & 0xffu);
-        send_buf_[old_size + 1] = static_cast<char>((len >> 16) & 0xffu);
-        send_buf_[old_size + 2] = static_cast<char>((len >> 8) & 0xffu);
-        send_buf_[old_size + 3] = static_cast<char>(len & 0xffu);
-        if (len > 0) std::memcpy(send_buf_.data() + old_size + 4, message.data(), len);
-
+        if (format_ == Format::Unknown) {
+            waiting_.emplace_back(message);
+            return true;
+        }
+        append_message(message);
         if (state_ == State::Connected) flush_send();
         return state_ != State::Closed;
     }
@@ -329,6 +338,12 @@ public:
     }
 
     void close() override {
+        if (format_ == Format::WebSocket && state_ == State::Connected) {
+            // Best effort: whatever doesn't fit in the socket now is lost.
+            append_websocket_close(&send_buf_, 1000);
+            format_ = Format::Native;  // so that a failed send can't come back here
+            flush_send();
+        }
         if (sock_ != kInvalidSocket) {
             sys_.close(sock_);
             sock_ = kInvalidSocket;
@@ -337,9 +352,31 @@ public:
         send_buf_.clear();
         send_offset_ = 0;
         recv_buf_.clear();
+        waiting_.clear();
     }
 
 private:
+    enum class Format {
+        Native,     // a four-byte length, then the message
+        Unknown,    // accepted, and nothing decisive read yet
+        WebSocket,  // a browser
+    };
+
+    void append_message(std::string_view message) {
+        if (format_ == Format::WebSocket) {
+            append_websocket_message(&send_buf_, message);
+            return;
+        }
+        const uint32_t len = static_cast<uint32_t>(message.size());
+        const size_t old_size = send_buf_.size();
+        send_buf_.resize(old_size + 4 + len);
+        send_buf_[old_size + 0] = static_cast<char>((len >> 24) & 0xffu);
+        send_buf_[old_size + 1] = static_cast<char>((len >> 16) & 0xffu);
+        send_buf_[old_size + 2] = static_cast<char>((len >> 8) & 0xffu);
+        send_buf_[old_size + 3] = static_cast<char>(len & 0xffu);
+        if (len > 0) std::memcpy(send_buf_.data() + old_size + 4, message.data(), len);
+    }
+
     void advance_connect() {
         if (sock_ == kInvalidSocket) {
             state_ = State::Closed;
@@ -391,6 +428,48 @@ private:
             }
         }
 
+        if (format_ == Format::Unknown) settle_format();
+        if (format_ == Format::Native) read_native(incoming);
+        else if (format_ == Format::WebSocket) read_websocket(incoming);
+        if (peer_eof) close();
+    }
+
+    // "GET " read as a native length would be over a gigabyte.
+    void settle_format() {
+        if (recv_buf_.size() < 4) return;
+        if (!recv_buf_.starts_with("GET ")) {
+            settle(Format::Native);
+            return;
+        }
+        const WebSocketRequest request = read_websocket_request(recv_buf_);
+        if (request.status == WebSocketRequest::Status::Incomplete) return;
+        const bool valid = request.status == WebSocketRequest::Status::Valid;
+        if (!valid || !sys_.decide(is_websocket_origin_allowed(request, web_origins_))) {
+            send_buf_ = make_http_refusal(valid ? "403 Forbidden" : "426 Upgrade Required\r\nUpgrade: websocket");
+            flush_send();
+            close();
+            return;
+        }
+        send_buf_ = make_websocket_accept(request);
+        recv_buf_.erase(0, request.size);
+        settle(Format::WebSocket);
+    }
+
+    void settle(Format format) {
+        format_ = format;
+        for (const std::string& message : waiting_) append_message(message);
+        waiting_.clear();
+        flush_send();
+    }
+
+    void read_websocket(std::vector<std::string>* incoming) {
+        const bool open = reader_.read(&recv_buf_, incoming, &send_buf_);
+        if (!open) format_ = Format::Native;  // the close is already in send_buf_
+        flush_send();
+        if (!open) close();
+    }
+
+    void read_native(std::vector<std::string>* incoming) {
         size_t pos = 0;
         while (recv_buf_.size() - pos >= 4) {
             const uint8_t* hdr = reinterpret_cast<const uint8_t*>(recv_buf_.data() + pos);
@@ -407,7 +486,6 @@ private:
             pos += 4 + static_cast<size_t>(len);
         }
         if (pos > 0) recv_buf_.erase(0, pos);
-        if (peer_eof) close();
     }
 
     Sys sys_;
@@ -416,11 +494,16 @@ private:
     std::string send_buf_;
     size_t send_offset_ = 0;
     std::string recv_buf_;
+    Format format_ = Format::Native;
+    std::vector<std::string> waiting_;  // sent before the format was known
+    std::vector<std::string> web_origins_;
+    WebSocketReader reader_{kMaxMessageBytes};
 };
 
 class TcpConnectionListener final : public ConnectionListener {
 public:
-    TcpConnectionListener(Sys sys, SocketHandle sock, uint16_t port) : sys_(sys), sock_(sock), port_(port) {}
+    TcpConnectionListener(Sys sys, SocketHandle sock, uint16_t port, std::vector<std::string> web_origins = {})
+        : sys_(sys), sock_(sock), port_(port), web_origins_(std::move(web_origins)) {}
 
     ~TcpConnectionListener() override { close(); }
 
@@ -440,7 +523,7 @@ public:
             return nullptr;
         }
         sys_.set_option(client, IPPROTO_TCP, TCP_NODELAY);
-        return std::make_unique<TcpConnection>(sys_, client, Connection::State::Connected);
+        return std::make_unique<TcpConnection>(sys_, client, web_origins_);
     }
 
     void close() override {
@@ -455,11 +538,13 @@ private:
     Sys sys_;
     SocketHandle sock_ = kInvalidSocket;
     uint16_t port_ = 0;
+    std::vector<std::string> web_origins_;
 };
 
 class TcpConnectionFactory final : public ConnectionFactory {
 public:
-    explicit TcpConnectionFactory(const RecordingSlot* slot) : slot_(slot) {}
+    TcpConnectionFactory(const RecordingSlot* slot, std::vector<std::string> web_origins)
+        : slot_(slot), web_origins_(std::move(web_origins)) {}
 
     std::unique_ptr<ConnectionListener> listen(uint16_t port) override {
         Sys sys(slot_);
@@ -471,7 +556,7 @@ public:
             sys.close(sock);
             return std::make_unique<TcpConnectionListener>(sys, kInvalidSocket, 0);
         }
-        return std::make_unique<TcpConnectionListener>(sys, sock, sys.bound_port(sock, port));
+        return std::make_unique<TcpConnectionListener>(sys, sock, sys.bound_port(sock, port), web_origins_);
     }
 
     std::unique_ptr<Connection> connect(std::string_view address, uint16_t port) override {
@@ -506,12 +591,14 @@ public:
 
 private:
     const RecordingSlot* slot_;
+    std::vector<std::string> web_origins_;
 };
 
 }  // namespace
 
-std::unique_ptr<ConnectionFactory> create_tcp_connection_factory(const RecordingSlot* slot) {
-    return std::make_unique<TcpConnectionFactory>(slot);
+std::unique_ptr<ConnectionFactory> create_tcp_connection_factory(const RecordingSlot* slot,
+                                                                 std::vector<std::string> web_origins) {
+    return std::make_unique<TcpConnectionFactory>(slot, std::move(web_origins));
 }
 
 }  // namespace pocket

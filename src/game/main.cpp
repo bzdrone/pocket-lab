@@ -68,6 +68,9 @@
 #include "platform/curl/http_curl.h"
 #endif
 #ifdef __EMSCRIPTEN__
+#include <random>
+
+#include "engine/online/server_session.h"
 #include "platform/web/web_loop.h"
 #endif
 #if POCKET_WITH_SDL3
@@ -121,6 +124,17 @@ std::string default_save_dir() {
 #endif
     return "save";
 }
+
+#ifdef __EMSCRIPTEN__
+// Joins the room the page's link names, as a guest.
+void join_room_by_link(SceneTree& tree, const std::string& address, uint16_t port, const std::string& name) {
+    std::random_device random;  // the browser's secure generator
+    char id[32];
+    std::snprintf(id, sizeof(id), "guest-%08x%08x", random(), random());
+    const bool trying = tree.server_session->join_as_guest(id, name, address, port);
+    tree.change_scene_to_file(trying ? "res://scenes/room.scene" : "res://scenes/servers.scene");
+}
+#endif
 
 Node2D* find_player(SceneTree& tree) {
     auto players = tree.get_nodes_in_group("players");
@@ -210,6 +224,9 @@ int main(int argc, char** argv) {
     std::string local_ip_override;
     RoomAutopilot::Plan room_plan;
     bool autoplay = false;
+    std::vector<std::string> web_origins;
+    [[maybe_unused]] std::string join_address;  // web only
+    [[maybe_unused]] std::string guest_name = "Guest";
     WindowTile window_tile;
 #if defined(NDEBUG) || defined(__EMSCRIPTEN__)
     double watchdog_seconds = 0;
@@ -352,6 +369,20 @@ int main(int argc, char** argv) {
                 return 2;
             }
             (hosting ? room_plan.host_room : room_plan.join_room) = name;
+        } else if (std::strcmp(argv[i], "--web-origin") == 0 && i + 1 < argc) {
+            const std::string origin = argv[++i];
+            const size_t host = origin.starts_with("https://") ? 8 : origin.starts_with("http://") ? 7 : 0;
+            if (!host || origin.size() == host || origin.find('/', host) != std::string::npos) {
+                std::fprintf(stderr, "--web-origin takes a page's address without its path, such as https://example.com\n");
+                return 2;
+            }
+            web_origins.push_back(origin);
+#ifdef __EMSCRIPTEN__
+        } else if (std::strcmp(argv[i], "--join") == 0 && i + 1 < argc) {
+            join_address = argv[++i];
+        } else if (std::strcmp(argv[i], "--guest-name") == 0 && i + 1 < argc) {
+            guest_name = argv[++i];
+#endif
         } else if (std::strcmp(argv[i], "--autoplay") == 0) {
             autoplay = true;
         } else if (std::strcmp(argv[i], "--watchdog") == 0 && i + 1 < argc) {
@@ -397,6 +428,7 @@ int main(int argc, char** argv) {
                          " [--wingman] [--agreed-step normal|fixed|jitter] [--predict | --replicate full|p1|distance|reduced]"
                          " [--smooth] [--smooth-rate N] [--render-interp] [--sim-hz N] [--send-hz N] [--budget BYTES] [--delay TICKS] [--interp-remotes] [--interp-delay TICKS] [--rewind-all] [--repeat-inputs]"
                          " [--save-dir DIR] [--service-url URL] [--server-port PORT] [--wan-port PORT] [--local-ip IP]"
+                         " [--web-origin URL]..."
                          " [--host-room NAME [--players N] | --join-room NAME] [--room-scene NAME] [--autoplay]"
                          " [--no-auto-record] [--record FILE | --replay FILE]"
                          " [--record-trace PREFIX | --validate-trace PREFIX] [--watchdog SECONDS] [--window-tile K/N]\n",
@@ -548,10 +580,22 @@ int main(int argc, char** argv) {
         else local_ip = std::make_unique<SystemLocalIpProvider>();
         online = std::make_unique<OnlineStack>(recording_slot, transport.get(), std::move(local_ip),
                                                save_dir + "/online-credential",
-                                               OnlineStack::Settings{server_port, wan_port, service_url_override, room_plan, autoplay});
+                                               OnlineStack::Settings{server_port, wan_port, service_url_override, room_plan, autoplay,
+                                                                      std::move(web_origins)});
         online->account().load();
         online->add_nodes(tree, recorded_saves, screenshot.empty());
     }
+#ifdef __EMSCRIPTEN__
+    // A link to a room brings in the room and match nodes, but no account:
+    // the menus still offer nothing online.
+    if (!join_address.empty()) {
+        OnlineStack::Settings settings;
+        settings.autoplay = autoplay;
+        online = std::make_unique<OnlineStack>(recording_slot, nullptr, nullptr, std::string(), std::move(settings));
+        online->add_nodes(tree, recorded_saves);
+        join_room_by_link(tree, join_address, static_cast<uint16_t>(server_port), guest_name);
+    }
+#endif
 
 #if POCKET_WITH_SDL3 || POCKET_WITH_SDL2
 #if POCKET_WITH_SDL3

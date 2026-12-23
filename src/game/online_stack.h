@@ -30,6 +30,9 @@ public:
         std::string service_url_override;
         RoomAutopilot::Plan room;  // meets other windows without the menus
         bool autoplay = false;     // games play the local player themselves
+        // More web pages whose players may join; not recorded, since a
+        // recording holds the decisions made with them.
+        std::vector<std::string> web_origins;
         bool record(Recording& recording);
     };
 

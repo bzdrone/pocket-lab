@@ -2,6 +2,8 @@
 // account and result outbox, with a fake transport. Nothing here touches the network or the
 // real save directory (docs/ONLINE.md, ON9).
 
+#include "raw_socket.h"
+
 #include <chrono>
 #include <cstdio>
 #include <deque>
@@ -24,6 +26,8 @@
 #include "engine/online/sha256.h"
 #include "engine/save_data.h"
 #include "platform/net/tcp_connection.h"
+#include "platform/net/websocket.h"
+#include "room_rig.h"
 
 using namespace pocket;
 
@@ -671,6 +675,220 @@ void test_tcp_connection_loopback() {
     CHECK(client->get_state() == Connection::State::Closed);
 }
 
+// The request from RFC 6455, section 1.3, from a page at `origin`.
+std::string browser_request(const std::string& origin, const std::string& host = "192.168.1.20:6869") {
+    return "GET / HTTP/1.1\r\nHost: " + host + "\r\nUpgrade: websocket\r\nConnection: keep-alive, Upgrade\r\n" +
+           (origin.empty() ? "" : "Origin: " + origin + "\r\n") +
+           "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n";
+}
+
+// A frame as a browser sends it, masked.
+std::string browser_frame(uint8_t head, const std::string& payload) {
+    std::string out(1, static_cast<char>(head));
+    if (payload.size() < 126) {
+        out.push_back(static_cast<char>(0x80u | payload.size()));
+    } else if (payload.size() <= 0xffff) {
+        out.push_back(static_cast<char>(0x80u | 126u));
+        out.push_back(static_cast<char>(payload.size() >> 8));
+        out.push_back(static_cast<char>(payload.size() & 0xffu));
+    } else {
+        out.push_back(static_cast<char>(0xff));
+        for (int i = 7; i >= 0; --i) out.push_back(static_cast<char>((uint64_t{payload.size()} >> (8 * i)) & 0xffu));
+    }
+    const char mask[4] = {0x12, '\x9a', 0x00, 0x7f};
+    out.append(mask, 4);
+    for (size_t i = 0; i < payload.size(); ++i) out.push_back(static_cast<char>(payload[i] ^ mask[i % 4]));
+    return out;
+}
+
+void test_websocket_request() {
+    using Status = WebSocketRequest::Status;
+    const std::string bytes = browser_request("https://example.com") + "next";
+    const WebSocketRequest request = read_websocket_request(bytes);
+    CHECK(request.status == Status::Valid && bytes.substr(request.size) == "next");
+    CHECK(request.origin == "https://example.com" && request.host == "192.168.1.20:6869");
+    // The answer RFC 6455 gives for this key.
+    CHECK(make_websocket_accept(request).find("Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n") !=
+          std::string::npos);
+    for (size_t n = 0; n < request.size; ++n) {
+        CHECK(read_websocket_request(std::string_view(bytes).substr(0, n)).status == Status::Incomplete);
+    }
+    CHECK(read_websocket_request("GET / HTTP/1.1\r\nHost: x\r\n\r\n").status == Status::NotWebSocket);
+    CHECK(read_websocket_request("GET / HTTP/1.1\r\nno colon\r\n\r\n").status == Status::NotWebSocket);
+    CHECK(read_websocket_request("GET / HTTP/1.1\r\n" + std::string(9000, 'a')).status == Status::NotWebSocket);
+}
+
+void test_websocket_origins() {
+    const auto allowed = [](const std::string& origin, const std::string& host = "192.168.1.20:6869") {
+        return is_websocket_origin_allowed(read_websocket_request(browser_request(origin, host)),
+                                           {"https://play.example.com"});
+    };
+    CHECK(allowed("https://play.example.com"));
+    CHECK(allowed("http://localhost:8090") && allowed("http://127.0.0.1:8090"));
+    CHECK(allowed("http://192.168.1.20:8090"));  // the room's own computer serves the page
+    CHECK(!allowed("") && !allowed("null"));
+    CHECK(!allowed("https://example.com") && !allowed("http://play.example.com"));
+    CHECK(!allowed("https://play.example.com.evil.test") && !allowed("http://localhost.evil.test"));
+    CHECK(!allowed("http://192.168.1.21:8090"));
+    // A name that its owner has pointed at the room.
+    CHECK(!allowed("http://evil.test:6869", "evil.test:6869"));
+    CHECK(!allowed("http://1.2.3.4.evil.test", "1.2.3.4.evil.test") && !allowed("http://1.2.3", "1.2.3"));
+}
+
+void test_websocket_frames() {
+    const std::string big(300, 'b');
+    const std::string biggest(65536, 'c');
+    const std::string stream = browser_frame(0x82, "one") + browser_frame(0x01, "tw") + browser_frame(0x89, "hi") +
+                               browser_frame(0x80, "o") + browser_frame(0x82, "") + browser_frame(0x82, big) +
+                               browser_frame(0x82, biggest);
+    // However the network cuts the bytes up, the messages are the same.
+    for (const size_t step : {size_t{1}, size_t{2}, size_t{7}, size_t{4096}, stream.size()}) {
+        WebSocketReader reader(65536);
+        std::string bytes, replies;
+        std::vector<std::string> messages;
+        for (size_t at = 0; at < stream.size(); at += step) {
+            bytes += stream.substr(at, step);
+            if (!reader.read(&bytes, &messages, &replies)) break;
+        }
+        CHECK(bytes.empty() && messages == (std::vector<std::string>{"one", "two", "", big, biggest}));
+        CHECK(replies == std::string("\x8a\x02hi"));  // the ping's answer
+    }
+
+    const auto ends_with_code = [](std::string bytes, int code) {
+        WebSocketReader reader(65536);
+        std::string replies;
+        std::vector<std::string> messages;
+        return !reader.read(&bytes, &messages, &replies) && messages.empty() && bytes.empty() && replies.size() == 4 &&
+               replies[0] == '\x88' && replies[1] == 2 &&
+               ((static_cast<uint8_t>(replies[2]) << 8) | static_cast<uint8_t>(replies[3])) == code;
+    };
+    CHECK(ends_with_code(browser_frame(0x88, ""), 1000));
+    CHECK(ends_with_code(std::string("\x82\x01x", 3), 1002));                                 // not masked
+    CHECK(ends_with_code(browser_frame(0xc2, "x"), 1002));                                     // an unasked extension
+    CHECK(ends_with_code(browser_frame(0x80, "x"), 1002));                                     // continues nothing
+    CHECK(ends_with_code(browser_frame(0x09, "x"), 1002));                                     // a ping in parts
+    CHECK(ends_with_code(browser_frame(0x83, "x"), 1002));                                     // an unknown kind
+    CHECK(ends_with_code(browser_frame(0x01, "x") + browser_frame(0x81, "y"), 1002));          // starts another
+    CHECK(ends_with_code(std::string("\x82\xff\xff\xff\xff\xff\xff\xff\xff\xff", 10), 1009));  // a size past any limit
+    CHECK(ends_with_code(browser_frame(0x02, std::string(40000, 'x')) + browser_frame(0x80, std::string(40000, 'x')),
+                         1009));
+
+    std::string out;
+    append_websocket_message(&out, "abc");
+    CHECK(out == "\x82\x03" "abc");
+    out.clear();
+    append_websocket_message(&out, big);
+    CHECK(out.size() == 304 && out.substr(0, 4) == std::string("\x82\x7e\x01\x2c", 4));
+    out.clear();
+    append_websocket_message(&out, biggest);
+    CHECK(out.size() == 65546 && out.substr(0, 10) == std::string("\x82\x7f\0\0\0\0\0\x01\0\0", 10));
+}
+
+// Waits a little for the loopback network, then says whether `done`.
+template <class Done>
+bool settle(Done done) {
+    for (int i = 0; i < 1000; ++i) {
+        if (done()) return true;
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    return false;
+}
+
+void test_browser_and_native_share_a_port() {
+    auto factory = create_tcp_connection_factory(nullptr, {"https://play.example.com"});
+    auto listener = factory->listen(0);
+    const auto accept_one = [&] {
+        std::unique_ptr<Connection> out;
+        CHECK(settle([&] { return (out = listener->accept()) != nullptr; }));
+        return out;
+    };
+
+    // What the host sends before the native player speaks waits for it.
+    auto native = factory->connect("127.0.0.1", listener->get_port());
+    auto native_end = accept_one();
+    std::vector<std::string> got;
+    CHECK(native_end->send("early"));
+    CHECK(native->send("hello"));
+    CHECK(settle([&] {
+        native->poll(nullptr);
+        native_end->poll(&got);
+        return !got.empty();
+    }));
+    CHECK(got == std::vector<std::string>{"hello"});
+    got.clear();
+    CHECK(settle([&] {
+        native->poll(&got);
+        return !got.empty();
+    }));
+    CHECK(got == std::vector<std::string>{"early"});
+
+    // The native transport's length prefix can't imitate a browser, so the
+    // browser's bytes come from a plain socket.
+    RawSocket browser(listener->get_port());
+    auto browser_end = accept_one();
+    CHECK(browser_end->send("early"));
+    browser.send(browser_request("https://play.example.com") + browser_frame(0x82, "hello"));
+    got.clear();
+    CHECK(settle([&] {
+        browser_end->poll(&got);
+        return !got.empty();
+    }));
+    CHECK(got == std::vector<std::string>{"hello"} && browser_end->is_connected());
+    const std::string early = "\r\n\r\n\x82\x05" "early";
+    CHECK(settle([&] { return browser.receive().ends_with(early); }));
+    CHECK(browser.received().starts_with("HTTP/1.1 101 "));
+    browser_end->close();
+    CHECK(settle([&] { return browser.receive().ends_with(early + std::string("\x88\x02\x03\xe8", 4)); }));
+
+    RawSocket stranger(listener->get_port());
+    auto stranger_end = accept_one();
+    stranger.send(browser_request("https://evil.test") + browser_frame(0x82, "hello"));
+    got.clear();
+    CHECK(settle([&] {
+        stranger_end->poll(&got);
+        return !stranger_end->is_connected();
+    }));
+    CHECK(got.empty());
+    CHECK(settle([&] { return stranger.receive().starts_with("HTTP/1.1 403 "); }));
+}
+
+void test_guest_joins_by_address() {
+    const std::string path = (test_root / "guest-host-credential").string();
+    CHECK(write_credential(path, Credential{"https://service.test", "p_host", "Ann", "p_host.r_x"}));
+    RoomHttp http;
+    OnlineAccount host_account(&http, path);
+    host_account.load();
+    host_account.sync();
+    OnlineAccount no_account(nullptr, "");
+    FixedLocalIpProvider ip("192.168.1.10");
+    RoomConnections connections;
+    ServerSession host(host_account, &ip, &connections);
+    ServerSession guest(no_account, nullptr, &connections);
+
+    // Nobody hosts yet.
+    CHECK(!guest.join_as_guest("guest-1", "Web Player", "192.168.1.10", 6869));
+    CHECK(guest.is_guest() && !guest.is_in_room() && guest.get_status_message() == "could not connect to room");
+
+    host.start_hosting(2);
+    CHECK(guest.join_as_guest("guest-1", "Web Player", "192.168.1.10", 6869));
+    for (int i = 0; i < 4; ++i) {
+        guest.pump(0);
+        host.pump(0);
+    }
+    CHECK(guest.is_room_connected() && guest.get_members().size() == 2);
+    CHECK(host.get_members().size() == 2 && host.get_members()[1].player_id == "guest-1" &&
+          host.get_members()[1].display_name == "Web Player");
+    CHECK(!guest.can_use());
+
+    host.stop_hosting();
+    guest.pump(0);
+    CHECK(guest.is_guest() && !guest.is_in_room() && guest.get_status_message() == "room closed");
+
+    // An account plays as itself.
+    CHECK(!host.join_as_guest("guest-2", "Ann", "192.168.1.10", 6869) && !host.is_guest());
+    host_account.wait();
+}
+
 void test_virtual_connection_pair() {
     // 1. Bidirectional send/poll for both Reliable and Unreliable delivery.
     {
@@ -1180,6 +1398,11 @@ int main(int argc, char** argv) {
     test_local_ip_target_and_server_client();
     test_server_session_lifecycle_and_errors();
     test_tcp_connection_loopback();
+    test_websocket_request();
+    test_websocket_origins();
+    test_websocket_frames();
+    test_browser_and_native_share_a_port();
+    test_guest_joins_by_address();
     test_virtual_connection_pair();
     test_room_membership_and_roster();
     test_room_scene_sync();

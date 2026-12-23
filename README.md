@@ -110,7 +110,8 @@ scripts/pl run side --frames 60 --headless
 
 **Play it at <https://bzdrone.github.io/pocket-lab/>.** The game also runs in
 a browser, compiled with Emscripten. It plays every
-game offline; sign-in and rooms are [planned](src/engine/PLAN.md#web-build).
+game offline, and can [join a room](#joining-a-room-from-a-browser) on the
+same network; sign-in is [planned](src/engine/PLAN.md#web-build).
 Records last until the page closes, since saves aren't kept yet.
 
 Install the [Emscripten SDK](https://emscripten.org/docs/getting_started/downloads.html),
@@ -129,6 +130,31 @@ server: a browser won't load the game from a file.
 [scripts/check_web.mjs](scripts/check_web.mjs) plays keys in headless Chrome,
 saves a screenshot and fails if the page reported an error. The unit tests
 run in the native builds.
+
+#### Joining a room from a browser
+
+A room hosted by the native game takes browser players on the same port,
+over WebSockets. A browser player needs no account, but can't host or see
+the server list, so they need the room's address:
+
+1. On the hosting computer, run `scripts/pl run web --lan`. It prints a link
+   such as `http://192.168.1.20:8090/?join=192.168.1.20&name=YOU`.
+2. Host a room in the native game: `SERVERS`, then `HOST ROOM`.
+3. Open the link on another device on the network, with your name in it. Add
+   `:PORT` to the `join` address if the room isn't on port 6869.
+
+The host accepts browsers only from pages on the player's own computer and
+pages served from the host's own address. `--web-origin URL` on the native
+game lets in another page, and can be repeated. A page served over HTTPS,
+such as the published one, also needs the browser's permission to reach the
+local network, and can't reach a room over the internet.
+
+[scripts/check_web_room.mjs](scripts/check_web_room.mjs) starts a native
+host, joins it from headless Chrome and has both play themselves:
+
+```sh
+node scripts/check_web_room.mjs --bin build/windows-native/pocket_lab.exe --scene townsweep
+```
 
 The [Web page workflow](.github/workflows/web.yml) builds the page on GitHub,
 plays each game in headless Chrome and publishes the page on GitHub Pages.

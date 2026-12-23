@@ -7,10 +7,23 @@
 #include "engine/scene_tree.h"
 #include "game/rally_net.h"
 #include "game/town_net.h"
+#ifdef __EMSCRIPTEN__
+#include "platform/web/websocket_connection.h"
+#else
 #include "platform/net/tcp_connection.h"
+#endif
 
 namespace pocket {
 namespace {
+
+std::unique_ptr<ConnectionFactory> create_connections([[maybe_unused]] const RecordingSlot& slot,
+                                                      [[maybe_unused]] std::vector<std::string> web_origins) {
+#ifdef __EMSCRIPTEN__
+    return create_websocket_connection_factory();
+#else
+    return create_tcp_connection_factory(&slot, std::move(web_origins));
+#endif
+}
 
 // Takes up the account's finished requests once a frame, before the nodes
 // that use them.
@@ -50,12 +63,12 @@ bool OnlineStack::Settings::record(Recording& recording) {
 OnlineStack::OnlineStack(const RecordingSlot& slot, HttpTransport* transport,
                          std::unique_ptr<LocalIpProvider> system_ip, std::string credential_path, Settings settings)
     : playback_(false), system_ip_(std::move(system_ip)), local_ip_(system_ip_.get(), &slot),
-      connections_(create_tcp_connection_factory(&slot)),
+      connections_(create_connections(slot, settings.web_origins)),
       account_(std::make_unique<OnlineAccount>(transport, std::move(credential_path), &slot)),
       settings_(std::move(settings)) {}
 
 OnlineStack::OnlineStack(const RecordingSlot& slot)
-    : playback_(true), local_ip_(nullptr, &slot), connections_(create_tcp_connection_factory(&slot)),
+    : playback_(true), local_ip_(nullptr, &slot), connections_(create_connections(slot, {})),
       account_(std::make_unique<OnlineAccount>(nullptr, std::string(), &slot)) {}
 
 OnlineStack::~OnlineStack() = default;

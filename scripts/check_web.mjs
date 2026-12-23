@@ -3,12 +3,14 @@
 // Chrome (or CHROME=path to another Chromium browser).
 //
 //   node scripts/check_web.mjs [--dir DIR | --url URL] [--scene NAME] [--keys STEPS]
-//                              [--shot FILE] [--profile DIR] [--software]
+//                              [--query TEXT] [--shot FILE] [--profile DIR] [--software]
 //
 // --url checks a page that is already served, such as the published one.
+// --query adds page options, such as "join=127.0.0.1:6869&name=Ann".
 // --software draws without a GPU, as a CI runner must.
 // STEPS are separated by commas: a key name (KeyD, Enter, ArrowDown) taps
-// it, KEY:MS holds it, and a number waits that many milliseconds.
+// it, KEY:MS holds it, a number waits that many milliseconds, and Stall:MS
+// freezes the page, as a browser does to a hidden tab.
 
 import { spawn } from 'node:child_process';
 import { createReadStream, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -22,6 +24,7 @@ const { values: opt } = parseArgs({ options: {
   dir: { type: 'string', default: join(root, 'build/web/site') },
   url: { type: 'string', default: '' },
   scene: { type: 'string', default: '' },
+  query: { type: 'string', default: '' },
   keys: { type: 'string', default: '1000' },
   shot: { type: 'string', default: '' },
   software: { type: 'boolean', default: false },
@@ -48,6 +51,7 @@ const server = createServer((request, response) => {
 });
 await new Promise((done) => server.listen(0, '127.0.0.1', done));
 const url = new URL(opt.url || `http://127.0.0.1:${server.address().port}/`);
+for (const [name, value] of new URLSearchParams(opt.query)) url.searchParams.set(name, value);
 if (opt.scene) url.searchParams.set('scene', opt.scene);
 
 const wait = (ms) => new Promise((done) => setTimeout(done, ms));
@@ -121,6 +125,10 @@ try {
   for (const step of opt.keys.split(',').filter(Boolean)) {
     if (/^\d+$/.test(step)) { await wait(Number(step)); continue; }
     const [code, ms] = step.split(':');
+    if (code === 'Stall') {
+      await evaluate(`{ const end = performance.now() + ${Number(ms)}; while (performance.now() < end); }`);
+      continue;
+    }
     await key('keyDown', code);
     await wait(Number(ms ?? 80));
     await key('keyUp', code);

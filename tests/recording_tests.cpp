@@ -3,6 +3,8 @@
 // the same calls play back with no sockets, no service and no credential
 // files, and must see exactly what the live run saw.
 
+#include "raw_socket.h"
+
 #include <chrono>
 #include <cstdio>
 #include <cstring>
@@ -199,6 +201,49 @@ void test_room_plays_back_offline() {
     }
 }
 
+// A browser player plays back too, though playback isn't told which web
+// pages the live run let in.
+void test_browser_plays_back() {
+    const std::string request =
+        "GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+        "Origin: https://play.example.com\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n"
+        "Sec-WebSocket-Version: 13\r\n\r\n";
+    const std::string masked_hi("\x82\x82\0\0\0\0hi", 8);
+    const auto run = [&](RecordingSlot& slot, uint16_t port, bool live) {
+        auto connections =
+            create_tcp_connection_factory(&slot, live ? std::vector<std::string>{"https://play.example.com"}
+                                                      : std::vector<std::string>{});
+        auto listener = connections->listen(port);
+        std::unique_ptr<RawSocket> browser;
+        if (live) {
+            browser = std::make_unique<RawSocket>(port);
+            browser->send(request + masked_hi);
+        }
+        std::unique_ptr<Connection> end;
+        std::vector<std::string> got;
+        for (int i = 0; i < 2000 && got.empty(); ++i) {
+            if (!end) end = listener->accept();
+            if (end) end->poll(&got);
+            if (live) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        if (end) end->send("welcome");
+        return got;
+    };
+    const uint16_t port = free_port();
+    MemoryRecording recorded(Recording::Mode::Record);
+    RecordingSlot slot;
+    slot.begin(&recorded);
+    CHECK(run(slot, port, true) == std::vector<std::string>{"hi"});
+    slot.end();
+
+    MemoryRecording replay(Recording::Mode::Replay, recorded.bytes());
+    RecordingSlot replay_slot;
+    replay_slot.begin(&replay);
+    CHECK(run(replay_slot, port, false) == std::vector<std::string>{"hi"});
+    CHECK(!replay.error() && replay.consumed());
+    replay_slot.end();
+}
+
 // Playback that sends something else than the live run fails at that send.
 void test_divergent_send_fails() {
     const uint16_t port = free_port();
@@ -272,6 +317,7 @@ int main(int argc, char** argv) {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     test_root = argv[1];
     test_room_plays_back_offline();
+    test_browser_plays_back();
     test_divergent_send_fails();
     test_saves_play_back();
     if (g_failures) {

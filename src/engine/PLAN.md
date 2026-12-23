@@ -130,11 +130,12 @@ The game compiled with Emscripten, played in a browser without an install.
 2. **Playable on GitHub Pages** (published 2026-12-23). A workflow run by
    hand builds, checks and publishes the offline page. A first visit
    downloads about 18 MB, against Pages' soft limit of 100 GB a month.
-3. **Saves and controls.** Keep records between visits, and check sound,
+3. **Rooms on the same network** (built 2026-12-23).
+   [Joining over WebSockets](#joining-rooms-from-a-browser) from a link.
+4. **Sign-in.** The online page on the author's site: guest sign-in, the
+   server list and score posting, then Google.
+5. **Saves and controls.** Keep records between visits, and check sound,
    touch, pen and a gamepad.
-4. **Sign-in.** The online page on the author's site: guest sign-in and
-   score posting, then Google.
-5. **Rooms.** [Joining over WebSockets](#joining-rooms-from-a-browser).
 
 ### What the game needs
 
@@ -147,7 +148,8 @@ The game compiled with Emscripten, played in a browser without an install.
 - **Saves:** load them from browser storage before the game starts, and
   write them back after each save.
 - **Quit, sign-in and rooms:** `SceneTree::can_quit` and `has_online` are
-  off, so the menus hide them. Later the page will set `has_online`.
+  off, so the menus hide them. Later the page will set `has_online`. A room
+  link adds the room and match nodes, without an account.
 - **Download size:** the program compresses to about 0.7 MB, and scenes and
   assets to about 18 MB, mostly WAV music. Compressing the music needs a decoder, so it is a later step.
 
@@ -195,29 +197,38 @@ asks. This needs:
 ### Joining rooms from a browser
 
 A native host accepts browser and native players in the same room and on
-the same port:
+the same port. README has [how to use it](../../README.md#joining-a-room-from-a-browser).
 
 - **Telling them apart:** a native message starts with a four-byte length
   of at most 64 KB. A WebSocket connection starts with `GET `, which is far
-  too large as a length. The host sends nothing until it knows which it has.
-- **Where it goes:** the handshake and framing belong in `src/platform/net/`,
-  below `Connection`, so rooms and games shouldn't change. The browser gets
-  its own `Connection`.
-- **Origin check:** the host accepts only the online page's address.
-  Otherwise any page a player visits could try to join the room.
+  too large as a length. The host holds what it sends until it knows.
+- **Where it is:** `src/platform/net/websocket.*` has the handshake and
+  framing, used by the TCP connection, so rooms and games see only a
+  `Connection`. The browser's own is in `src/platform/web/`. Session
+  recordings hold the socket's bytes, so browser players play back too.
+- **Origin check:** any page a player visits can try to reach a room on
+  their network. The host accepts pages on the player's own computer, pages
+  served from the host's own numeric address, and those named with
+  `--web-origin`. The published pages aren't on the list by default.
+- **Guests:** `?join=ADDRESS` joins without an account, under a random ID
+  and the name in the link. Rooms don't verify any player's identity,
+  native or browser; that needs the game services backend.
 - **Joining only:** a browser can't listen for connections, so it can't host.
+- **Hidden tabs:** browsers stop drawing a hidden tab, which stops the game
+  in it. The match goes on without that player, who catches up on return
+  (checked with a five-second stop).
 
-The online page is served over HTTPS, which limits the hosts it can reach:
+What a page can reach, tested from the published page in desktop Chrome 159:
 
-| Host | Expected |
-|---|---|
-| Same computer | Works, perhaps after a permission prompt |
-| Same home network | Chrome may allow it after a prompt; other browsers may not |
-| A player's computer over the internet | Blocked: needs `wss://` and a certificate |
-| Dedicated server or relay with a certificate | Works |
+| Room | From an `http://` page | From an HTTPS page |
+|---|---|---|
+| Same computer | Works | After the player allows it |
+| Same network | Works | After the player allows it |
+| Over the internet | Not tested | Blocked: needs `wss://` and a certificate |
 
-Test these with a small page before building the transport. Internet play
-from a browser waits for [dedicated servers](../../docs/SERVER-BROWSER.md).
+Chrome warns that reaching a plain `ws://` room from an HTTPS page is
+deprecated. Other browsers are not tested. Internet play from a browser
+waits for [dedicated servers](../../docs/SERVER-BROWSER.md).
 
 ## Engine skeleton (in place)
 

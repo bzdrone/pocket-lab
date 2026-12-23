@@ -92,7 +92,8 @@ target_link_libraries(pocket_multiplayer PUBLIC pocket_engine pocket_smoothing)
 
 add_library(pocket_platform_net STATIC
     src/platform/net/local_ip_system.cpp
-    src/platform/net/tcp_connection.cpp)
+    src/platform/net/tcp_connection.cpp
+    src/platform/net/websocket.cpp)
 target_link_libraries(pocket_platform_net PUBLIC pocket_engine)
 if(WIN32)
     target_link_libraries(pocket_platform_net PRIVATE ws2_32)
@@ -327,7 +328,7 @@ if(EMSCRIPTEN)
     if(EMSCRIPTEN_VERSION VERSION_LESS 7.0.5)
         message(FATAL_ERROR "The web build needs Emscripten 7.0.5 or newer, not ${EMSCRIPTEN_VERSION}")
     endif()
-    target_sources(pocket_lab PRIVATE src/platform/web/web_loop.cpp)
+    target_sources(pocket_lab PRIVATE src/platform/web/web_loop.cpp src/platform/web/websocket_connection.cpp)
     set_target_properties(pocket_lab PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/site)
     # Scenes and assets load as one file, before the game starts.
     target_link_options(pocket_lab PRIVATE

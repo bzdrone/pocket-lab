@@ -377,10 +377,26 @@ void ServerSession::stop_hosting() {
 }
 
 bool ServerSession::join_server(size_t index) {
-    if (index >= listings_.size()) return false;
+    return index < listings_.size() && connect_to(listings_[index]);
+}
+
+bool ServerSession::join_as_guest(std::string player_id, std::string display_name, std::string address,
+                                  uint16_t port) {
+    if (account_.get_identity() || player_id.empty()) return false;
+    guest_ = OnlineIdentity{"", std::move(player_id)};
+    guest_name_ = std::move(display_name);
+    sync_account();
+    ServerListing room;
+    room.address = std::move(address);
+    room.port = port;
+    room.reach = "direct";
+    return connect_to(std::move(room));
+}
+
+bool ServerSession::connect_to(ServerListing room) {
     if (mode_ == Mode::Hosting) stop_hosting();
     if (mode_ == Mode::Joined) leave_server();
-    joined_ = listings_[index];
+    joined_ = std::move(room);
     mode_ = Mode::Joined;
     room_name_ = joined_.display_name.empty() ? joined_.address : joined_.display_name;
     room_max_players_ = joined_.max_players;
@@ -763,7 +779,7 @@ void ServerSession::pump_client_room() {
     client_conn_->poll(&messages);
 
     if (client_conn_->is_connected() && !hello_sent_ && owner_) {
-        client_conn_->send(make_hello_json(owner_->player_id, account_.get_display_name()),
+        client_conn_->send(make_hello_json(owner_->player_id, get_player_name()),
                            Delivery::Reliable);
         hello_sent_ = true;
         // Flush/check immediately in case the transport processes loopback synchronously.
@@ -872,13 +888,14 @@ void ServerSession::pump_client_room() {
     }
 
     if (client_conn_ && client_conn_->get_state() == Connection::State::Closed) {
+        const bool was_reached = hello_sent_;
         const bool return_to_servers =
             !pulled_scene_.empty() &&
             (!get_tree() || get_tree()->get_current_scene_path() == pulled_scene_);
         close_room_connections(nullptr);
         joined_ = ServerListing{};
         mode_ = Mode::Idle;
-        status_message_ = "disconnected from room";
+        status_message_ = was_reached ? "disconnected from room" : "could not connect to room";
         if (can_use()) refresh_requested_ = true;
         if (return_to_servers) {
             pending_scene_change_ = "res://scenes/servers.scene";
@@ -960,12 +977,18 @@ void ServerSession::close_room_connections(const char* notify_type) {
     pending_join_match_peers_.clear();
 }
 
+std::string ServerSession::get_player_name() const {
+    return guest_ ? guest_name_ : account_.get_display_name();
+}
+
 void ServerSession::sync_account() {
     if (in_flight_) {
         if (auto reply = account_.take_server_op_reply()) handle_reply(*reply);
         else return;
     }
     auto active = account_.get_identity();
+    if (active) guest_.reset();
+    else active = guest_;
     if (active == owner_) return;
     owner_ = std::move(active);
     clear_session_state();

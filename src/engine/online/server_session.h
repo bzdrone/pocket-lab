@@ -92,6 +92,11 @@ public:
     void stop_hosting();
 
     bool join_server(size_t index);
+    // Joins the room at an address without an account, for a player who was
+    // given its link. A guest can't host or browse, and signing in ends it.
+    // `player_id` must differ from everyone else's in the room.
+    bool join_as_guest(std::string player_id, std::string display_name, std::string address, uint16_t port);
+    bool is_guest() const { return guest_.has_value(); }
     void leave_server();
 
     // Advances timers, drains replies, and starts background operations.
@@ -116,6 +121,8 @@ private:
         std::deque<std::string> pending_game_inbox;
     };
 
+    bool connect_to(ServerListing room);
+    std::string get_player_name() const;
     void sync_account();
     void pump_room(double elapsed);
     void pump_host_room(double elapsed);
@@ -130,7 +137,9 @@ private:
     OnlineAccount& account_;
     LocalIpProvider* local_ip_;
     ConnectionFactory* connections_;
-    std::optional<OnlineIdentity> owner_;
+    std::optional<OnlineIdentity> owner_;  // who is playing: the account's player, or the guest
+    std::optional<OnlineIdentity> guest_;
+    std::string guest_name_;
 
     std::string default_service_ = "pocketlab.1";
     int default_port_ = 6869;
