@@ -1,14 +1,18 @@
 #pragma once
 
 #include <atomic>
+#include <coroutine>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include "engine/online/credential.h"
 #include "engine/online/game_services.h"
+#include "engine/task.h"
 
 namespace pocket {
 
@@ -17,8 +21,12 @@ class RecordingSlot;
 
 // The installation's one account, shared by every game (docs/ONLINE.md).
 // The Online screen signs in and out; authenticated features can use the
-// account without seeing its tokens. Requests share one worker and never
-// block a frame; the getters are safe to call every frame.
+// account without seeing its tokens. Requests are made one job at a time and
+// never block a frame; the getters are safe to call every frame.
+//
+// A job is a coroutine. With a blocking transport it runs on a worker
+// thread. In a browser, which has neither, it runs on the main thread a
+// piece at a time, going on in sync() when a response has come.
 //
 // Signed out, it makes no requests at all (ON1). Loading a saved
 // credential makes none either: "signed in" means a credential is saved,
@@ -57,8 +65,11 @@ public:
 
     // `transport` may be null in builds that cannot reach the service yet
     // (the handheld); a saved credential still counts as signed in.
-    OnlineAccount(HttpTransport* transport, std::string credential_path,
+    OnlineAccount(HttpTransport* transport, std::unique_ptr<CredentialStore> store,
                   const RecordingSlot* recording = nullptr);
+    OnlineAccount(HttpTransport* transport, std::string credential_path,
+                  const RecordingSlot* recording = nullptr)
+        : OnlineAccount(transport, std::make_unique<FileCredentialStore>(std::move(credential_path)), recording) {}
     ~OnlineAccount();
     OnlineAccount(const OnlineAccount&) = delete;
     OnlineAccount& operator=(const OnlineAccount&) = delete;
@@ -103,9 +114,9 @@ public:
     bool start_server_delete(const OnlineIdentity& owner, const std::string& server_id);
     std::optional<ServerOpReply> take_server_op_reply();
 
-    // Takes up what the worker has finished. Call once a frame.
+    // Takes up what the job in progress has finished. Call once a frame.
     void sync();
-    // Waits for any request in progress, then syncs.
+    // Waits for any request in progress, then syncs. In a browser, only syncs.
     void wait();
     // Cancels and waits for any request in progress and drops replies no one
     // has taken, for when the game's online nodes are about to go away.
@@ -133,24 +144,39 @@ private:
         int wan_port = 0;
     };
 
-    void start(void (OnlineAccount::*job)(std::string), std::string arg);
+    struct Done {};
+    using Job = Task<Done>;
+    // Awaited by a job on the main thread to go on in the next sync().
+    struct NextSync {
+        OnlineAccount& account;
+        bool await_ready() const { return false; }
+        void await_suspend(std::coroutine_handle<> job) { account.resume_in_sync_ = job; }
+        void await_resume() const {}
+    };
+
+    void start(Job job);
+    void stop();
+    bool is_threaded() const { return !transport_ || transport_->is_blocking(); }
     bool start_server_op(const OnlineIdentity& owner, PendingServerOp op);
-    void run_sign_in(std::string service_url);
-    void run_check(std::string unused);
-    void run_result_post(Credential credential, std::string access_token, RankedRun run);
-    void run_server_op(Credential credential, std::string access_token, PendingServerOp op);
+    Job run_sign_in(std::string service_url);
+    Job run_check(Credential credential);
+    Job run_result_post(Credential credential, std::string access_token, RankedRun run);
+    Job run_server_op(Credential credential, std::string access_token, PendingServerOp op);
+    Task<ServiceResult> run_server_request(GameServicesClient& client, std::string access_token,
+                                           const PendingServerOp& op, ServerOpReply& reply);
+    Task<bool> solve(Challenge challenge, uint64_t* nonce);
     void finish(State state, const std::string& message);
     bool replaying() const;
     Recording* recording() const;
     static bool record_view(Recording& recording, View& view);
 
     HttpTransport* transport_;
-    std::string credential_path_;
+    std::unique_ptr<CredentialStore> store_;
     const RecordingSlot* slot_;
     uint32_t recorded_generation_ = 0;
     View view_;  // the main thread's view
 
-    // Shared with the worker.
+    // Shared with the job.
     mutable std::mutex mutex_;
     State state_ = State::SignedOut;
     Credential credential_;
@@ -162,6 +188,8 @@ private:
     std::optional<ServerOpReply> server_op_reply_;
 
     std::thread worker_;
+    std::optional<Job> job_;  // on the main thread
+    std::coroutine_handle<> resume_in_sync_;
     std::atomic<bool> cancel_{false};
 };
 

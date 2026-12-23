@@ -57,14 +57,17 @@ bool read_credential(const std::string& path, Credential* out) {
         if (text.size() > 4096) break;
     }
     std::fclose(file);
-    if (text.size() > 4096) return false;
+    return decode_credential(text, out);
+}
 
+bool decode_credential(std::string_view text, Credential* out) {
+    if (text.size() > 4096) return false;
     Credential c;
     bool header = false;
     size_t start = 0;
     while (start < text.size()) {
         size_t end = text.find('\n', start);
-        if (end == std::string::npos) end = text.size();
+        if (end == std::string_view::npos) end = text.size();
         std::string_view line(text.data() + start, end - start);
         start = end + 1;
         if (!line.empty() && line.back() == '\r') line.remove_suffix(1);
@@ -89,8 +92,20 @@ bool read_credential(const std::string& path, Credential* out) {
     return true;
 }
 
+std::string encode_credential(const Credential& credential) {
+    if (!is_valid(credential)) return {};
+    return std::string(kHeader) +
+           "\n; Pocket Lab guest sign-in. Anyone holding this file can play as this "
+           "player: keep it private.\n"
+           "service = " + credential.service_url + "\n"
+           "player_id = " + credential.player_id + "\n"
+           "display_name = " + credential.display_name + "\n"
+           "refresh_token = " + credential.refresh_token + "\n";
+}
+
 bool write_credential(const std::string& path, const Credential& credential) {
-    if (!is_valid(credential)) return false;
+    const std::string text = encode_credential(credential);
+    if (text.empty()) return false;
     namespace fs = std::filesystem;
     std::error_code ec;
     const fs::path target(path);
@@ -99,13 +114,6 @@ bool write_credential(const std::string& path, const Credential& credential) {
     const std::string temp = path + ".tmp";
     std::FILE* file = std::fopen(temp.c_str(), "wb");
     if (!file) return false;
-    const std::string text = std::string(kHeader) +
-                             "\n; Pocket Lab guest sign-in. Anyone holding this file can play as this "
-                             "player: keep it private.\n"
-                             "service = " + credential.service_url + "\n"
-                             "player_id = " + credential.player_id + "\n"
-                             "display_name = " + credential.display_name + "\n"
-                             "refresh_token = " + credential.refresh_token + "\n";
     const bool written = std::fwrite(text.data(), 1, text.size(), file) == text.size();
     const bool flushed = std::fflush(file) == 0;
     const bool closed = std::fclose(file) == 0;

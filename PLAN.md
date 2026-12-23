@@ -29,8 +29,8 @@ Link to that plan from other areas. Each README describes what works today.
 - [Handheld verification](src/engine/PLAN.md#platform-work) remains open.
 - The [web build](src/engine/PLAN.md#web-build) is playable on
   [GitHub Pages](https://bzdrone.github.io/pocket-lab/), and a browser can
-  join a room on the same network. Next is sign-in, then saves and control
-  checks.
+  join a room on the same network. Guest sign-in works on a local page. Next
+  are the online page itself, the server list, then saves and control checks.
 
 ## Product line direction
 

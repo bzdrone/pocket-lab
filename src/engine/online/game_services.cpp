@@ -32,13 +32,18 @@ bool has_enough_work(std::string_view challenge, uint64_t nonce, int difficulty)
 
 bool solve_challenge(std::string_view challenge, int difficulty, uint64_t* nonce,
                      const std::atomic<bool>* cancel) {
-    for (uint64_t candidate = 0;; ++candidate) {
-        if ((candidate & 0xFFF) == 0 && cancel && cancel->load()) return false;
-        if (has_enough_work(challenge, candidate, difficulty)) {
-            *nonce = candidate;
-            return true;
-        }
+    *nonce = 0;
+    do {
+        if (cancel && cancel->load()) return false;
+    } while (!search_nonce(challenge, difficulty, nonce, 4096));
+    return true;
+}
+
+bool search_nonce(std::string_view challenge, int difficulty, uint64_t* nonce, uint64_t tries) {
+    for (; tries > 0; --tries, ++*nonce) {
+        if (has_enough_work(challenge, *nonce, difficulty)) return true;
     }
+    return false;
 }
 
 bool is_local_service_url(std::string_view url) {
@@ -54,13 +59,12 @@ bool is_allowed_service_url(std::string_view url) {
 GameServicesClient::GameServicesClient(HttpTransport& transport, std::string base_url)
     : transport_(transport), base_url_(std::move(base_url)) {}
 
-ServiceResult GameServicesClient::call(const char* method, const std::string& path,
-                                       const std::string& body, const std::string& access_token,
-                                       int expected_status, JsonValue* reply) {
+Task<ServiceResult> GameServicesClient::call(const char* method, std::string path, std::string body,
+                                             std::string access_token, int expected_status, JsonValue* reply) {
     ServiceResult result;
     if (!is_allowed_service_url(base_url_)) {
         result.message = "the service address is not HTTPS";
-        return result;
+        co_return result;
     }
     HttpRequest request;
     request.method = method;
@@ -70,16 +74,17 @@ ServiceResult GameServicesClient::call(const char* method, const std::string& pa
     if (!access_token.empty()) request.headers.push_back("Authorization: Bearer " + access_token);
     request.body = body;
 
-    const HttpResponse response = transport_.send(request);
+    HttpCall sent(transport_, std::move(request));
+    const HttpResponse response = co_await sent;
     result.status = response.status;
     if (response.status == 0) {
         result.message = response.error.empty() ? "no response" : response.error;
-        return result;
+        co_return result;
     }
 
     if (response.status == expected_status && (expected_status == 204 || reply == nullptr)) {
         result.ok = true;
-        return result;
+        co_return result;
     }
 
     JsonValue json;
@@ -95,40 +100,39 @@ ServiceResult GameServicesClient::call(const char* method, const std::string& pa
             result.message = response.status == 429 ? "the service is busy or paused"
                                                     : "unexpected reply " + std::to_string(response.status);
         }
-        return result;
+        co_return result;
     }
     if (!parsed) {
         result.message = "the reply was not understood";
-        return result;
+        co_return result;
     }
     *reply = std::move(json);
     result.ok = true;
-    return result;
+    co_return result;
 }
 
-ServiceResult GameServicesClient::get_challenge(Challenge* out) {
+Task<ServiceResult> GameServicesClient::get_challenge(Challenge* out) {
     JsonValue reply;
-    ServiceResult result = call("GET", "/v1/challenges", "", "", 200, &reply);
-    if (!result.ok) return result;
+    ServiceResult result = co_await call("GET", "/v1/challenges", "", "", 200, &reply);
+    if (!result.ok) co_return result;
     out->value = reply.get_string("challenge");
     const double difficulty = reply.get_number("difficulty", -1);
     if (out->value.empty() || out->value.size() > 512 || difficulty < 0 || difficulty > 32 ||
         std::floor(difficulty) != difficulty) {
         result.ok = false;
         result.message = "the challenge was not understood";
-        return result;
+        co_return result;
     }
     out->difficulty = static_cast<int>(difficulty);
-    return result;
+    co_return result;
 }
 
-ServiceResult GameServicesClient::create_player(const std::string& challenge, uint64_t nonce,
-                                                NewPlayer* out) {
+Task<ServiceResult> GameServicesClient::create_player(std::string challenge, uint64_t nonce, NewPlayer* out) {
     const std::string body =
         "{\"challenge\":" + quote_json(challenge) + ",\"nonce\":" + std::to_string(nonce) + "}";
     JsonValue reply;
-    ServiceResult result = call("POST", "/v1/players", body, "", 201, &reply);
-    if (!result.ok) return result;
+    ServiceResult result = co_await call("POST", "/v1/players", body, "", 201, &reply);
+    if (!result.ok) co_return result;
     out->player_id = reply.get_string("player_id");
     out->display_name = reply.get_string("display_name");
     out->refresh_token = reply.get_string("refresh_token");
@@ -137,34 +141,33 @@ ServiceResult GameServicesClient::create_player(const std::string& challenge, ui
         result.ok = false;
         result.message = "the new player was not understood";
     }
-    return result;
+    co_return result;
 }
 
-ServiceResult GameServicesClient::create_session(const std::string& refresh_token,
-                                                 std::string* access_token) {
+Task<ServiceResult> GameServicesClient::create_session(std::string refresh_token, std::string* access_token) {
     const std::string body = "{\"refresh_token\":" + quote_json(refresh_token) + "}";
     JsonValue reply;
-    ServiceResult result = call("POST", "/v1/sessions", body, "", 200, &reply);
-    if (!result.ok) return result;
+    ServiceResult result = co_await call("POST", "/v1/sessions", body, "", 200, &reply);
+    if (!result.ok) co_return result;
     *access_token = reply.get_string("access_token");
     if (access_token->empty()) {
         result.ok = false;
         result.message = "the session was not understood";
     }
-    return result;
+    co_return result;
 }
 
-ServiceResult GameServicesClient::get_me(const std::string& access_token, Profile* out) {
+Task<ServiceResult> GameServicesClient::get_me(std::string access_token, Profile* out) {
     JsonValue reply;
-    ServiceResult result = call("GET", "/v1/me", "", access_token, 200, &reply);
-    if (!result.ok) return result;
+    ServiceResult result = co_await call("GET", "/v1/me", "", access_token, 200, &reply);
+    if (!result.ok) co_return result;
     out->player_id = reply.get_string("player_id");
     out->display_name = reply.get_string("display_name");
     if (out->player_id.empty()) {
         result.ok = false;
         result.message = "the profile was not understood";
     }
-    return result;
+    co_return result;
 }
 
 namespace {
@@ -197,11 +200,10 @@ bool decode_ranked_run(const JsonValue& value, RankedRun& run) {
            read_score(value.get("score"), run.score);
 }
 
-ServiceResult GameServicesClient::post_result(const std::string& access_token, const RankedRun& run,
-                                              OnlineBest* out) {
+Task<ServiceResult> GameServicesClient::post_result(std::string access_token, RankedRun run, OnlineBest* out) {
     JsonValue reply;
-    ServiceResult result = call("POST", "/v1/results", encode_ranked_run(run), access_token, 200, &reply);
-    if (!result.ok) return result;
+    ServiceResult result = co_await call("POST", "/v1/results", encode_ranked_run(run), access_token, 200, &reply);
+    if (!result.ok) co_return result;
     const JsonValue* improved = reply.get("improved");
     const JsonValue* rank = reply.get("rank");
     int64_t position = 0;
@@ -212,10 +214,10 @@ ServiceResult GameServicesClient::post_result(const std::string& access_token, c
         !read_score(reply.get("best_score"), best_score)) {
         result.ok = false;
         result.message = "the posted result was not understood";
-        return result;
+        co_return result;
     }
     *out = {improved->boolean, best_score, static_cast<int>(position)};
-    return result;
+    co_return result;
 }
 
 std::string url_encode(std::string_view text) {
@@ -268,9 +270,8 @@ bool parse_registration(const JsonValue& reply, ServerRegistration* out) {
 
 }  // namespace
 
-ServiceResult GameServicesClient::register_server(const std::string& access_token,
-                                                  const ServerRegistrationRequest& req,
-                                                  ServerRegistration* out) {
+Task<ServiceResult> GameServicesClient::register_server(std::string access_token, ServerRegistrationRequest req,
+                                                        ServerRegistration* out) {
     std::string body = "{\"service\":" + quote_json(req.service) + ",\"address\":" +
                        quote_json(req.address) + ",\"port\":" + std::to_string(req.port);
     if (req.wan_port > 0) body += ",\"wan_port\":" + std::to_string(req.wan_port);
@@ -281,67 +282,63 @@ ServiceResult GameServicesClient::register_server(const std::string& access_toke
     body += "}";
 
     JsonValue reply;
-    ServiceResult result = call("POST", "/v1/servers", body, access_token, 200, &reply);
-    if (!result.ok) return result;
+    ServiceResult result = co_await call("POST", "/v1/servers", body, access_token, 200, &reply);
+    if (!result.ok) co_return result;
     if (!parse_registration(reply, out)) {
         result.ok = false;
         result.message = "the server registration was not understood";
     }
-    return result;
+    co_return result;
 }
 
-ServiceResult GameServicesClient::set_server_wan_port(const std::string& access_token,
-                                                      const std::string& server_id, int port,
-                                                      ServerRegistration* out) {
+Task<ServiceResult> GameServicesClient::set_server_wan_port(std::string access_token, std::string server_id, int port,
+                                                            ServerRegistration* out) {
     const std::string path = "/v1/servers/" + url_encode(server_id) + "/wan-port";
     const std::string body = "{\"port\":" + std::to_string(port) + "}";
     JsonValue reply;
-    ServiceResult result = call("PUT", path, body, access_token, 200, &reply);
-    if (!result.ok) return result;
+    ServiceResult result = co_await call("PUT", path, body, access_token, 200, &reply);
+    if (!result.ok) co_return result;
     if (!parse_registration(reply, out)) {
         result.ok = false;
         result.message = "the server registration was not understood";
     }
-    return result;
+    co_return result;
 }
 
-ServiceResult GameServicesClient::clear_server_wan_port(const std::string& access_token,
-                                                        const std::string& server_id,
-                                                        ServerRegistration* out) {
+Task<ServiceResult> GameServicesClient::clear_server_wan_port(std::string access_token, std::string server_id,
+                                                              ServerRegistration* out) {
     const std::string path = "/v1/servers/" + url_encode(server_id) + "/wan-port";
     JsonValue reply;
-    ServiceResult result = call("DELETE", path, "", access_token, 200, &reply);
-    if (!result.ok) return result;
+    ServiceResult result = co_await call("DELETE", path, "", access_token, 200, &reply);
+    if (!result.ok) co_return result;
     if (!parse_registration(reply, out)) {
         result.ok = false;
         result.message = "the server registration was not understood";
     }
-    return result;
+    co_return result;
 }
 
-ServiceResult GameServicesClient::delete_server(const std::string& access_token,
-                                                const std::string& server_id) {
+Task<ServiceResult> GameServicesClient::delete_server(std::string access_token, std::string server_id) {
     const std::string path = "/v1/servers/" + url_encode(server_id);
-    return call("DELETE", path, "", access_token, 204, nullptr);
+    co_return co_await call("DELETE", path, "", access_token, 204, nullptr);
 }
 
-ServiceResult GameServicesClient::search_servers(const std::string& access_token,
-                                                 const ServerSearchQuery& query,
-                                                 std::vector<ServerListing>* out) {
+Task<ServiceResult> GameServicesClient::search_servers(std::string access_token, ServerSearchQuery query,
+                                                       std::vector<ServerListing>* out) {
     std::string path = "/v1/servers?service=" + url_encode(query.service);
     if (!query.region.empty()) path += "&region=" + url_encode(query.region);
     if (query.has_space) path += "&has_space=true";
     if (!query.query.empty()) path += "&q=" + url_encode(query.query);
 
     JsonValue reply;
-    ServiceResult result = call("GET", path, "", access_token, 200, &reply);
-    if (!result.ok) return result;
+    ServiceResult result = co_await call("GET", path, "", access_token, 200, &reply);
+    if (!result.ok) co_return result;
 
     const JsonValue* arr = reply.get("servers");
     if (!arr || arr->kind != JsonValue::Kind::Array) {
         result.ok = false;
         result.message = "the server list was not understood";
-        return result;
+        co_return result;
     }
 
     std::vector<ServerListing> parsed;
@@ -350,7 +347,7 @@ ServiceResult GameServicesClient::search_servers(const std::string& access_token
         if (!item.is_object()) {
             result.ok = false;
             result.message = "a server entry was not understood";
-            return result;
+            co_return result;
         }
         ServerListing s;
         s.server_id = item.get_string("server_id");
@@ -364,12 +361,12 @@ ServiceResult GameServicesClient::search_servers(const std::string& access_token
             !read_optional_int(item, "max_players", 0, 10000, &s.max_players)) {
             result.ok = false;
             result.message = "a server entry was not understood";
-            return result;
+            co_return result;
         }
         parsed.push_back(std::move(s));
     }
     *out = std::move(parsed);
-    return result;
+    co_return result;
 }
 
 }  // namespace pocket

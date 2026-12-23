@@ -1,5 +1,6 @@
 #include "engine/online/online_account.h"
 
+#include <chrono>
 #include <utility>
 
 #include "engine/online/game_services.h"
@@ -20,15 +21,14 @@ std::string describe_failure(const ServiceResult& result) {
 
 }  // namespace
 
-OnlineAccount::OnlineAccount(HttpTransport* transport, std::string credential_path,
+OnlineAccount::OnlineAccount(HttpTransport* transport, std::unique_ptr<CredentialStore> store,
                              const RecordingSlot* recording)
-    : transport_(transport), credential_path_(std::move(credential_path)), slot_(recording) {
+    : transport_(transport), store_(std::move(store)), slot_(recording) {
     view_.has_transport = transport_ != nullptr;
 }
 
 OnlineAccount::~OnlineAccount() {
-    cancel_ = true;
-    if (worker_.joinable()) worker_.join();
+    stop();
 }
 
 bool OnlineAccount::replaying() const { return slot_ && slot_->is_replaying(); }
@@ -39,7 +39,7 @@ void OnlineAccount::load() {
     if (view_.state == State::Working || view_.posting_result || view_.server_op_in_flight) return;
     Credential saved;
     uint8_t found = 0;
-    if (!replaying()) found = read_credential(credential_path_, &saved);
+    if (!replaying()) found = store_->read(&saved);
     if (Recording* r = recording()) {
         // The saved sign-in without its refresh token, which only the worker uses.
         const bool ok = record_value(*r, found) && record_string(*r, saved.service_url, 4096) &&
@@ -77,10 +77,32 @@ std::string OnlineAccount::get_service_url() const { return view_.service_url; }
 
 std::string OnlineAccount::get_status_message() const { return view_.status; }
 
-void OnlineAccount::start(void (OnlineAccount::*job)(std::string), std::string arg) {
-    if (replaying()) return;
+void OnlineAccount::start(Job job) {
+    if (is_threaded()) {
+        if (worker_.joinable()) worker_.join();
+        worker_ = std::thread([job = std::move(job)]() mutable { job.start(); });
+    } else {
+        job_ = std::move(job);
+        job_->start();
+    }
+}
+
+void OnlineAccount::stop() {
+    cancel_ = true;
     if (worker_.joinable()) worker_.join();
-    worker_ = std::thread(job, this, std::move(arg));
+    cancel_ = false;
+    if (!job_) return;
+    resume_in_sync_ = nullptr;
+    const bool dropped = !job_->is_done();
+    job_.reset();
+    if (!dropped) return;
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (state_ == State::Working) {
+        state_ = credential_.player_id.empty() ? State::SignedOut : State::SignedIn;
+        status_ = "cancelled";
+    }
+    posting_result_ = false;
+    server_op_in_flight_ = false;
 }
 
 void OnlineAccount::sign_in_as_guest(const std::string& service_url) {
@@ -93,7 +115,7 @@ void OnlineAccount::sign_in_as_guest(const std::string& service_url) {
         status_ = view_.status;
         state_ = view_.state;
     }
-    if (allowed) start(&OnlineAccount::run_sign_in, service_url);
+    if (allowed && !replaying()) start(run_sign_in(service_url));
 }
 
 void OnlineAccount::check_sign_in() {
@@ -103,17 +125,20 @@ void OnlineAccount::check_sign_in() {
     }
     view_.state = State::Working;
     view_.status = "checking sign-in";
-    if (!replaying()) {
+    if (replaying()) return;
+    Credential credential;
+    {
         std::lock_guard<std::mutex> lock(mutex_);
         state_ = view_.state;
         status_ = view_.status;
+        credential = credential_;
     }
-    start(&OnlineAccount::run_check, std::string());
+    start(run_check(std::move(credential)));
 }
 
 void OnlineAccount::sign_out() {
     if (view_.state != State::SignedIn || view_.posting_result || view_.server_op_in_flight) return;
-    uint8_t deleted = !replaying() && delete_credential(credential_path_);
+    uint8_t deleted = !replaying() && store_->erase();
     if (Recording* r = recording()) {
         if (!record_value(*r, deleted) && r->is_replaying()) deleted = 0;
     }
@@ -149,9 +174,7 @@ bool OnlineAccount::start_result_post(const OnlineIdentity& owner, const RankedR
         access_token = access_token_;
         posting_result_ = true;
     }
-    if (worker_.joinable()) worker_.join();
-    worker_ = std::thread(&OnlineAccount::run_result_post, this, std::move(credential),
-                          std::move(access_token), run);
+    start(run_result_post(std::move(credential), std::move(access_token), run));
     return true;
 }
 
@@ -177,9 +200,7 @@ bool OnlineAccount::start_server_op(const OnlineIdentity& owner, PendingServerOp
         access_token = access_token_;
         server_op_in_flight_ = true;
     }
-    if (worker_.joinable()) worker_.join();
-    worker_ = std::thread(&OnlineAccount::run_server_op, this, std::move(credential),
-                          std::move(access_token), std::move(op));
+    start(run_server_op(std::move(credential), std::move(access_token), std::move(op)));
     return true;
 }
 
@@ -234,6 +255,11 @@ void OnlineAccount::sync() {
         uint8_t changed = 0;
         if (record_value(*r, changed) && changed) record_view(*r, view_);
         return;
+    }
+    if (job_) {
+        transport_->poll();
+        if (resume_in_sync_) std::exchange(resume_in_sync_, nullptr).resume();
+        if (job_->is_done()) job_.reset();
     }
     View next;
     bool took = false;
@@ -358,9 +384,7 @@ void OnlineAccount::wait() {
 }
 
 void OnlineAccount::settle() {
-    cancel_ = true;
-    if (worker_.joinable()) worker_.join();
-    cancel_ = false;
+    stop();
     {
         std::lock_guard<std::mutex> lock(mutex_);
         result_post_reply_.reset();
@@ -377,143 +401,160 @@ void OnlineAccount::finish(State state, const std::string& message) {
     status_ = message;
 }
 
-void OnlineAccount::run_sign_in(std::string service_url) {
+// The sign-up puzzle. On the main thread, it takes a few milliseconds of
+// each frame until it is solved.
+Task<bool> OnlineAccount::solve(Challenge challenge, uint64_t* nonce) {
+    if (is_threaded()) co_return solve_challenge(challenge.value, challenge.difficulty, nonce, &cancel_);
+    using Clock = std::chrono::steady_clock;
+    constexpr auto kPerFrame = std::chrono::milliseconds(6);
+    *nonce = 0;
+    auto frame_end = Clock::now() + kPerFrame;
+    while (!search_nonce(challenge.value, challenge.difficulty, nonce, 256)) {
+        if (Clock::now() < frame_end) continue;
+        co_await NextSync{*this};
+        frame_end = Clock::now() + kPerFrame;
+    }
+    co_return true;
+}
+
+OnlineAccount::Job OnlineAccount::run_sign_in(std::string service_url) {
     GameServicesClient client(*transport_, service_url);
+    const auto fail = [this](const std::string& message) {
+        finish(State::SignedOut, message);
+        return Done{};
+    };
+    // Another window or browser tab may have signed in since this one looked.
+    // A second guest would replace that one, and lose it for good.
+    if (Credential saved; store_->read(&saved)) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        credential_ = std::move(saved);
+        access_token_.clear();
+        state_ = State::SignedIn;
+        status_ = "already signed in on this device";
+        co_return Done{};
+    }
     // The service may raise the difficulty between the challenge and the
     // answer; one retry with a fresh challenge covers that.
     for (int attempt = 0; attempt < 2; ++attempt) {
         Challenge challenge;
-        ServiceResult result = client.get_challenge(&challenge);
-        if (!result.ok) return finish(State::SignedOut, describe_failure(result));
+        ServiceResult result = co_await client.get_challenge(&challenge);
+        if (!result.ok) co_return fail(describe_failure(result));
         {
             std::lock_guard<std::mutex> lock(mutex_);
             status_ = "solving the sign-up puzzle";
         }
         uint64_t nonce = 0;
-        if (!solve_challenge(challenge.value, challenge.difficulty, &nonce, &cancel_)) {
-            return finish(State::SignedOut, "cancelled");
-        }
+        const bool solved = co_await solve(challenge, &nonce);
+        if (!solved) co_return fail("cancelled");
         NewPlayer player;
-        result = client.create_player(challenge.value, nonce, &player);
+        result = co_await client.create_player(challenge.value, nonce, &player);
         if (!result.ok && result.code == "difficulty_raised" && attempt == 0) continue;
-        if (!result.ok) return finish(State::SignedOut, describe_failure(result));
+        if (!result.ok) co_return fail(describe_failure(result));
 
         Credential credential{service_url, player.player_id, player.display_name, player.refresh_token};
-        if (!write_credential(credential_path_, credential)) {
+        if (!store_->write(credential)) {
             // The guest exists on the service but this device could not
             // keep it; it is lost, so say so rather than pretend.
-            return finish(State::SignedOut, "could not save the sign-in on this device");
+            co_return fail("could not save the sign-in on this device");
         }
         std::lock_guard<std::mutex> lock(mutex_);
         credential_ = credential;
         access_token_ = std::move(player.access_token);
         state_ = State::SignedIn;
         status_ = "signed in";
-        return;
+        co_return Done{};
     }
-    finish(State::SignedOut, "the service kept raising the difficulty; try later");
+    co_return fail("the service kept raising the difficulty; try later");
 }
 
-void OnlineAccount::run_check(std::string /*unused*/) {
-    Credential credential;
-    {
-        std::lock_guard<std::mutex> lock(mutex_);
-        credential = credential_;
-    }
+OnlineAccount::Job OnlineAccount::run_check(Credential credential) {
     GameServicesClient client(*transport_, credential.service_url);
+    // Even a rejected token stays saved: signing out is the player's
+    // choice, and a paused or unreachable service is not a rejection.
+    const auto fail = [this](const ServiceResult& result) {
+        finish(State::SignedIn, describe_failure(result));
+        return Done{};
+    };
     std::string access_token;
-    ServiceResult result = client.create_session(credential.refresh_token, &access_token);
-    if (!result.ok) {
-        // Even a rejected token stays saved: signing out is the player's
-        // choice, and a paused or unreachable service is not a rejection.
-        return finish(State::SignedIn, describe_failure(result));
-    }
+    ServiceResult result = co_await client.create_session(credential.refresh_token, &access_token);
+    if (!result.ok) co_return fail(result);
     Profile profile;
-    result = client.get_me(access_token, &profile);
-    if (!result.ok) return finish(State::SignedIn, describe_failure(result));
+    result = co_await client.get_me(access_token, &profile);
+    if (!result.ok) co_return fail(result);
 
     if (profile.display_name != credential.display_name && !profile.display_name.empty()) {
         credential.display_name = profile.display_name;
-        write_credential(credential_path_, credential);
+        store_->write(credential);
     }
     std::lock_guard<std::mutex> lock(mutex_);
     credential_ = credential;
     access_token_ = std::move(access_token);
     state_ = State::SignedIn;
     status_ = "signed in and checked";
+    co_return Done{};
 }
 
-void OnlineAccount::run_result_post(Credential credential, std::string access_token, RankedRun run) {
+OnlineAccount::Job OnlineAccount::run_result_post(Credential credential, std::string access_token, RankedRun run) {
     GameServicesClient client(*transport_, credential.service_url);
     ResultPostReply reply;
-    auto post = [&]() {
+    // The second time is with a fresh access token, if the first had expired.
+    for (int attempt = 0; attempt < 2; ++attempt) {
         if (access_token.empty() && !cancel_.load()) {
-            reply.result = client.create_session(credential.refresh_token, &access_token);
-            if (!reply.result.ok) return;
+            reply.result = co_await client.create_session(credential.refresh_token, &access_token);
+            if (!reply.result.ok) break;
         }
-        if (!cancel_.load()) {
-            reply.result = client.post_result(access_token, run, &reply.best);
-        } else {
-            reply.result = {};
-        }
-    };
-    post();
-    if (reply.result.status == 401 && !access_token.empty()) {
+        reply.result = {};
+        if (!cancel_.load()) reply.result = co_await client.post_result(access_token, run, &reply.best);
+        if (reply.result.status != 401) break;
         access_token.clear();
-        post();  // refresh and retry once on an expired bearer token
-        if (reply.result.status == 401) access_token.clear();
     }
 
     std::lock_guard<std::mutex> lock(mutex_);
     access_token_ = std::move(access_token);
     result_post_reply_ = std::move(reply);
     posting_result_ = false;
+    co_return Done{};
 }
 
-void OnlineAccount::run_server_op(Credential credential, std::string access_token, PendingServerOp op) {
+Task<ServiceResult> OnlineAccount::run_server_request(GameServicesClient& client, std::string access_token,
+                                                      const PendingServerOp& op, ServerOpReply& reply) {
+    switch (op.kind) {
+        case ServerOpReply::Kind::Search:
+            co_return co_await client.search_servers(access_token, op.search, &reply.listings);
+        case ServerOpReply::Kind::Register:
+            co_return co_await client.register_server(access_token, op.reg, &reply.registration);
+        case ServerOpReply::Kind::SetWanPort:
+            co_return co_await client.set_server_wan_port(access_token, op.server_id, op.wan_port,
+                                                          &reply.registration);
+        case ServerOpReply::Kind::ClearWanPort:
+            co_return co_await client.clear_server_wan_port(access_token, op.server_id, &reply.registration);
+        case ServerOpReply::Kind::Delete:
+            co_return co_await client.delete_server(access_token, op.server_id);
+    }
+    co_return ServiceResult{};
+}
+
+OnlineAccount::Job OnlineAccount::run_server_op(Credential credential, std::string access_token,
+                                                PendingServerOp op) {
     GameServicesClient client(*transport_, credential.service_url);
     ServerOpReply reply;
     reply.kind = op.kind;
-    auto run_once = [&]() {
+    for (int attempt = 0; attempt < 2; ++attempt) {
         if (access_token.empty() && !cancel_.load()) {
-            reply.result = client.create_session(credential.refresh_token, &access_token);
-            if (!reply.result.ok) return;
+            reply.result = co_await client.create_session(credential.refresh_token, &access_token);
+            if (!reply.result.ok) break;
         }
-        if (cancel_.load()) {
-            reply.result = {};
-            return;
-        }
-        switch (op.kind) {
-            case ServerOpReply::Kind::Search:
-                reply.result = client.search_servers(access_token, op.search, &reply.listings);
-                break;
-            case ServerOpReply::Kind::Register:
-                reply.result = client.register_server(access_token, op.reg, &reply.registration);
-                break;
-            case ServerOpReply::Kind::SetWanPort:
-                reply.result =
-                    client.set_server_wan_port(access_token, op.server_id, op.wan_port, &reply.registration);
-                break;
-            case ServerOpReply::Kind::ClearWanPort:
-                reply.result =
-                    client.clear_server_wan_port(access_token, op.server_id, &reply.registration);
-                break;
-            case ServerOpReply::Kind::Delete:
-                reply.result = client.delete_server(access_token, op.server_id);
-                break;
-        }
-    };
-    run_once();
-    if (reply.result.status == 401 && !access_token.empty()) {
+        reply.result = {};
+        if (!cancel_.load()) reply.result = co_await run_server_request(client, access_token, op, reply);
+        if (reply.result.status != 401) break;
         access_token.clear();
-        run_once();
-        if (reply.result.status == 401) access_token.clear();
     }
 
     std::lock_guard<std::mutex> lock(mutex_);
     access_token_ = std::move(access_token);
     server_op_reply_ = std::move(reply);
     server_op_in_flight_ = false;
+    co_return Done{};
 }
 
 }  // namespace pocket

@@ -9,11 +9,12 @@
 
 #include "engine/online/http.h"
 #include "engine/online/json.h"
+#include "engine/task.h"
 
 namespace pocket {
 
-// Client for the game services backend's login and result APIs. Each call is one blocking request, made
-// through the transport; call them off the game thread.
+// Client for the game services backend's login and result APIs. Each call is one request, awaited: with
+// a blocking transport it runs to its end where it is started, so start it off the game thread.
 
 // Why a call failed, in a form the Online screen can show.
 struct ServiceResult {
@@ -112,6 +113,9 @@ bool has_enough_work(std::string_view challenge, uint64_t nonce, int difficulty)
 // own solver finds. Returns false if `cancel` was set first.
 bool solve_challenge(std::string_view challenge, int difficulty, uint64_t* nonce,
                      const std::atomic<bool>* cancel);
+// Looks at `tries` nonces from *nonce on. True if *nonce now solves the
+// challenge; otherwise it is the next one to try.
+bool search_nonce(std::string_view challenge, int difficulty, uint64_t* nonce, uint64_t tries);
 
 // True for http:// on this machine (the service's local test server).
 bool is_local_service_url(std::string_view url);
@@ -125,24 +129,24 @@ public:
     // `base_url` has no trailing slash, for example "https://api.example".
     GameServicesClient(HttpTransport& transport, std::string base_url);
 
-    ServiceResult get_challenge(Challenge* out);
-    ServiceResult create_player(const std::string& challenge, uint64_t nonce, NewPlayer* out);
-    ServiceResult create_session(const std::string& refresh_token, std::string* access_token);
-    ServiceResult get_me(const std::string& access_token, Profile* out);
-    ServiceResult post_result(const std::string& access_token, const RankedRun& run, OnlineBest* out);
-    ServiceResult register_server(const std::string& access_token, const ServerRegistrationRequest& req,
-                                  ServerRegistration* out);
-    ServiceResult set_server_wan_port(const std::string& access_token, const std::string& server_id,
-                                      int port, ServerRegistration* out);
-    ServiceResult clear_server_wan_port(const std::string& access_token, const std::string& server_id,
+    Task<ServiceResult> get_challenge(Challenge* out);
+    Task<ServiceResult> create_player(std::string challenge, uint64_t nonce, NewPlayer* out);
+    Task<ServiceResult> create_session(std::string refresh_token, std::string* access_token);
+    Task<ServiceResult> get_me(std::string access_token, Profile* out);
+    Task<ServiceResult> post_result(std::string access_token, RankedRun run, OnlineBest* out);
+    Task<ServiceResult> register_server(std::string access_token, ServerRegistrationRequest req,
                                         ServerRegistration* out);
-    ServiceResult delete_server(const std::string& access_token, const std::string& server_id);
-    ServiceResult search_servers(const std::string& access_token, const ServerSearchQuery& query,
-                                 std::vector<ServerListing>* out);
+    Task<ServiceResult> set_server_wan_port(std::string access_token, std::string server_id, int port,
+                                            ServerRegistration* out);
+    Task<ServiceResult> clear_server_wan_port(std::string access_token, std::string server_id,
+                                              ServerRegistration* out);
+    Task<ServiceResult> delete_server(std::string access_token, std::string server_id);
+    Task<ServiceResult> search_servers(std::string access_token, ServerSearchQuery query,
+                                       std::vector<ServerListing>* out);
 
 private:
-    ServiceResult call(const char* method, const std::string& path, const std::string& body,
-                       const std::string& access_token, int expected_status, JsonValue* reply);
+    Task<ServiceResult> call(const char* method, std::string path, std::string body, std::string access_token,
+                             int expected_status, JsonValue* reply);
 
     HttpTransport& transport_;
     std::string base_url_;

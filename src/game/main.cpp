@@ -71,6 +71,8 @@
 #include <random>
 
 #include "engine/online/server_session.h"
+#include "platform/web/browser_credential_store.h"
+#include "platform/web/http_fetch.h"
 #include "platform/web/web_loop.h"
 #endif
 #if POCKET_WITH_SDL3
@@ -227,6 +229,7 @@ int main(int argc, char** argv) {
     std::vector<std::string> web_origins;
     [[maybe_unused]] std::string join_address;  // web only
     [[maybe_unused]] std::string guest_name = "Guest";
+    [[maybe_unused]] bool page_is_online = false;  // web only
     WindowTile window_tile;
 #if defined(NDEBUG) || defined(__EMSCRIPTEN__)
     double watchdog_seconds = 0;
@@ -382,6 +385,8 @@ int main(int argc, char** argv) {
             join_address = argv[++i];
         } else if (std::strcmp(argv[i], "--guest-name") == 0 && i + 1 < argc) {
             guest_name = argv[++i];
+        } else if (std::strcmp(argv[i], "--online") == 0) {
+            page_is_online = true;
 #endif
         } else if (std::strcmp(argv[i], "--autoplay") == 0) {
             autoplay = true;
@@ -529,7 +534,9 @@ int main(int argc, char** argv) {
         (scene_name.size() >= 11 &&
          scene_name.compare(scene_name.size() - 11, 11, "\\menu.scene") == 0);
 #ifdef __EMSCRIPTEN__
-    tree.has_online = false;
+    // The page says whether players can sign in at its address.
+    tree.has_online = page_is_online;
+    tree.has_servers = false;
     tree.can_quit = false;
 #endif
     add_back_navigator(tree.get_root(), launched_from_menu || !tree.can_quit);
@@ -570,7 +577,8 @@ int main(int argc, char** argv) {
 
     // The installation's online account. Signed out, it sends nothing; a
     // build without a transport still reads a sign-in copied to it.
-    if (!town_experiment && tree.has_online) {
+#ifndef __EMSCRIPTEN__
+    if (!town_experiment) {
 #if POCKET_WITH_CURL
         auto curl = std::make_unique<CurlTransport>();
         if (curl->is_ready()) transport = std::move(curl);
@@ -579,20 +587,26 @@ int main(int argc, char** argv) {
         if (!local_ip_override.empty()) local_ip = std::make_unique<FixedLocalIpProvider>(local_ip_override);
         else local_ip = std::make_unique<SystemLocalIpProvider>();
         online = std::make_unique<OnlineStack>(recording_slot, transport.get(), std::move(local_ip),
-                                               save_dir + "/online-credential",
+                                               std::make_unique<FileCredentialStore>(save_dir + "/online-credential"),
                                                OnlineStack::Settings{server_port, wan_port, service_url_override, room_plan, autoplay,
                                                                       std::move(web_origins)});
         online->account().load();
         online->add_nodes(tree, recorded_saves, screenshot.empty());
     }
-#ifdef __EMSCRIPTEN__
-    // A link to a room brings in the room and match nodes, but no account:
-    // the menus still offer nothing online.
-    if (!join_address.empty()) {
+#else
+    // An online page has an account. A link to a room needs none: elsewhere
+    // it brings in only the room and match nodes.
+    if (page_is_online || !join_address.empty()) {
         OnlineStack::Settings settings;
         settings.autoplay = autoplay;
-        online = std::make_unique<OnlineStack>(recording_slot, nullptr, nullptr, std::string(), std::move(settings));
+        settings.service_url_override = service_url_override;
+        if (page_is_online) transport = std::make_unique<FetchTransport>();
+        online = std::make_unique<OnlineStack>(recording_slot, transport.get(), nullptr,
+                                               std::make_unique<BrowserCredentialStore>(), std::move(settings));
+        if (page_is_online) online->account().load();
         online->add_nodes(tree, recorded_saves);
+    }
+    if (!join_address.empty()) {
         join_room_by_link(tree, join_address, static_cast<uint16_t>(server_port), guest_name);
     }
 #endif

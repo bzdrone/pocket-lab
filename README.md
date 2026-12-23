@@ -111,7 +111,8 @@ scripts/pl run side --frames 60 --headless
 **Play it at <https://bzdrone.github.io/pocket-lab/>.** The game also runs in
 a browser, compiled with Emscripten. It plays every
 game offline, and can [join a room](#joining-a-room-from-a-browser) on the
-same network; sign-in is [planned](src/engine/PLAN.md#web-build).
+same network. [Guest sign-in](#signing-in-from-a-browser) is built, but the
+published page doesn't offer it.
 Records last until the page closes, since saves aren't kept yet.
 
 Install the [Emscripten SDK](https://emscripten.org/docs/getting_started/downloads.html),
@@ -130,6 +131,24 @@ server: a browser won't load the game from a file.
 [scripts/check_web.mjs](scripts/check_web.mjs) plays keys in headless Chrome,
 saves a screenshot and fails if the page reported an error. The unit tests
 run in the native builds.
+
+#### Signing in from a browser
+
+A page offers sign-in only if its `<html>` tag has `data-online`. The sign-in
+is kept in the browser's storage, which every page at the same address can
+read, so add it only where the game has the address to itself. The
+development service accepts only listed addresses; for testing, one is
+`http://localhost:8081` (not `127.0.0.1`):
+
+```sh
+scripts/pl run web --online --port 8081
+node scripts/check_web.mjs --online --port 8081 --scene online --keys 800,Enter,6000 --delete-guest
+```
+
+The second command signs in as a new guest in headless Chrome and then
+deletes that guest from the service. To use a service on your own computer
+that accepts the page's address, add `--service http://localhost:8080` to it,
+or `&service=http://localhost:8080` to the page's link.
 
 #### Joining a room from a browser
 

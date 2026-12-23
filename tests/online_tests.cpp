@@ -10,7 +10,9 @@
 #include <filesystem>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
+#include <utility>
 #include <thread>
 #include <vector>
 
@@ -54,6 +56,12 @@ std::string hex(const Sha256::Digest& digest) {
     return out;
 }
 
+// The result of a call made with a blocking transport.
+ServiceResult run(Task<ServiceResult> call) {
+    call.start();
+    return call.take_result();
+}
+
 // Replies in order; records every request.
 class FakeTransport : public HttpTransport {
 public:
@@ -66,6 +74,30 @@ public:
         HttpResponse reply = replies.front();
         replies.pop_front();
         return reply;
+    }
+};
+
+// Like a browser: a request waits until the test answers it, and nothing blocks.
+class WaitingTransport : public HttpTransport {
+public:
+    std::vector<HttpRequest> requests;
+    std::optional<HttpResponse> answer;
+    HttpCall* waiting = nullptr;
+    int cancelled = 0;
+
+    bool is_blocking() const override { return false; }
+    void start(HttpCall& call) override {
+        CHECK(!waiting);
+        requests.push_back(call.get_request());
+        waiting = &call;
+    }
+    void cancel(HttpCall& call) override {
+        CHECK(waiting == &call);
+        waiting = nullptr;
+        ++cancelled;
+    }
+    void poll() override {
+        if (waiting && answer) std::exchange(waiting, nullptr)->finish(*std::exchange(answer, std::nullopt));
     }
 };
 
@@ -231,6 +263,79 @@ void test_sign_in_round_trip() {
     restarted.sign_out();
     CHECK(!restarted.is_signed_in());
     CHECK(!std::filesystem::exists(path));
+}
+
+const char* kNewPlayer = R"({"player_id":"p_abc","display_name":"Pilot 4821",)"
+                         R"("refresh_token":"p_abc.r_def.c2VjcmV0.dGFn","access_token":"eyJ.a.b","expires_in":900})";
+
+void test_jobs_on_the_main_thread() {
+    const std::string path = temp_dir("main_thread") + "/online-credential";
+    WaitingTransport net;
+    OnlineAccount account(&net, path);
+    account.load();
+    const auto answer = [&](int status, const char* body) {
+        net.answer = reply(status, body);
+        account.sync();
+    };
+
+    // Each step waits for its response, across any number of frames.
+    account.sign_in_as_guest(kService);
+    for (int i = 0; i < 3; ++i) account.sync();
+    account.wait();  // must not hang
+    CHECK(account.get_state() == OnlineAccount::State::Working && net.requests.size() == 1);
+    // 16 bits is 23,297 tries, which a frame's share of time may not cover.
+    answer(200, R"({"challenge":"1797000120.16.q3abc.Zktag","difficulty":16,"expires_at":"t"})");
+    for (int i = 0; i < 100000 && net.requests.size() == 1; ++i) account.sync();
+    CHECK(net.requests.size() == 2 && net.requests.back().body.find("\"nonce\":23296") != std::string::npos);
+    CHECK(account.get_state() == OnlineAccount::State::Working);
+    answer(201, kNewPlayer);
+    CHECK(account.is_signed_in() && account.get_display_name() == "Pilot 4821");
+    Credential saved;
+    CHECK(read_credential(path, &saved) && saved.refresh_token == kRefresh);
+
+    // An expired access token is replaced once, and the score posted again.
+    const RankedRun result{"board", "1", 5, ""};
+    CHECK(account.start_result_post({kService, "p_abc"}, result));
+    CHECK(!account.start_result_post({kService, "p_abc"}, result));  // one job at a time
+    answer(401, "");
+    CHECK(net.requests.back().url == std::string(kService) + "/v1/sessions");
+    answer(200, R"({"access_token":"eyJ.c.d","expires_in":900})");
+    CHECK(net.requests.back().url == std::string(kService) + "/v1/results");
+    answer(200, R"({"improved":true,"best_score":5,"rank":1})");
+    const auto posted = account.take_result_post_reply();
+    CHECK(posted && posted->result.ok && posted->best.rank == 1 && !account.is_posting_result());
+
+    // Leaving drops the request in progress; the account still works.
+    account.check_sign_in();
+    account.settle();
+    CHECK(net.cancelled == 1 && account.is_signed_in());
+    CHECK(account.start_result_post({kService, "p_abc"}, result));
+    account.settle();
+    CHECK(net.cancelled == 2 && !account.is_posting_result());
+    account.sign_out();
+    account.sign_in_as_guest(kService);
+    account.settle();
+    CHECK(net.cancelled == 3 && account.get_state() == OnlineAccount::State::SignedOut);
+    CHECK(!read_credential(path, &saved));
+
+    // So does the end of the account.
+    {
+        OnlineAccount brief(&net, path);
+        brief.load();
+        brief.sign_in_as_guest(kService);
+    }
+    CHECK(net.cancelled == 4 && !net.waiting);
+}
+
+void test_sign_in_keeps_another_windows_guest() {
+    const std::string path = temp_dir("two_windows") + "/online-credential";
+    FakeTransport net;
+    OnlineAccount account(&net, path);
+    account.load();
+    CHECK(write_credential(path, Credential{kService, "p_abc", "Pilot 4821", kRefresh}));
+    account.sign_in_as_guest(kService);
+    account.wait();
+    CHECK(account.is_signed_in() && account.get_display_name() == "Pilot 4821" && net.requests.empty());
 }
 
 void test_failures_are_messages() {
@@ -495,7 +600,7 @@ void test_local_ip_target_and_server_client() {
     req.players = 1;
     req.max_players = 4;
     req.region = "na-west";
-    ServiceResult res = client.register_server("tok1", req, &reg);
+    ServiceResult res = run(client.register_server("tok1", req, &reg));
     CHECK(res.ok && reg.server_id == "s_1" && reg.reach == "lan" && reg.port == 6869 && reg.refresh_after == 30);
     CHECK(net.requests.back().method == "POST" && net.requests.back().url == "https://service.test/v1/servers");
 
@@ -503,14 +608,14 @@ void test_local_ip_target_and_server_client() {
     net.replies.push_back(HttpResponse{200,
         R"({"server_id":"s_1","service":"pocketlab.1","reach":"lan+wan","lan_address":"192.168.1.10","port":6869,"wan_address":"203.0.113.5","wan_port":7000,"expires_at":"2026-12-15T17:01:30Z","refresh_after":30})",
         ""});
-    res = client.set_server_wan_port("tok1", "s_1", 7000, &reg);
+    res = run(client.set_server_wan_port("tok1", "s_1", 7000, &reg));
     CHECK(res.ok && reg.reach == "lan+wan" && reg.wan_port == 7000);
     CHECK(net.requests.back().method == "PUT" && net.requests.back().url == "https://service.test/v1/servers/s_1/wan-port");
 
     net.replies.push_back(HttpResponse{200,
         R"({"server_id":"s_1","service":"pocketlab.1","reach":"lan","lan_address":"192.168.1.10","port":6869,"expires_at":"2026-12-15T17:01:30Z","refresh_after":30})",
         ""});
-    res = client.clear_server_wan_port("tok1", "s_1", &reg);
+    res = run(client.clear_server_wan_port("tok1", "s_1", &reg));
     CHECK(res.ok && reg.reach == "lan" && reg.wan_port == 0);
     CHECK(net.requests.back().method == "DELETE" && net.requests.back().url == "https://service.test/v1/servers/s_1/wan-port");
 
@@ -519,14 +624,14 @@ void test_local_ip_target_and_server_client() {
         R"({"service":"pocketlab.1","servers":[{"server_id":"s_1","display_name":"Alice Room","address":"192.168.1.10","port":6869,"reach":"lan","players":1,"max_players":4,"region":"na-west"}]})",
         ""});
     std::vector<ServerListing> listings;
-    res = client.search_servers("tok1", ServerSearchQuery{"pocketlab.1", "na-west", true, "alice room"}, &listings);
+    res = run(client.search_servers("tok1", ServerSearchQuery{"pocketlab.1", "na-west", true, "alice room"}, &listings));
     CHECK(res.ok && listings.size() == 1 && listings[0].server_id == "s_1" && listings[0].reach == "lan");
     CHECK(net.requests.back().url ==
           "https://service.test/v1/servers?service=pocketlab.1&region=na-west&has_space=true&q=alice%20room");
 
     // 4. Delete server (204 No Content with empty body).
     net.replies.push_back(HttpResponse{204, "", ""});
-    res = client.delete_server("tok1", "s_1");
+    res = run(client.delete_server("tok1", "s_1"));
     CHECK(res.ok && res.status == 204);
     CHECK(net.requests.back().method == "DELETE" && net.requests.back().url == "https://service.test/v1/servers/s_1");
 }
@@ -1391,6 +1496,8 @@ int main(int argc, char** argv) {
     test_credential_file();
     test_signed_out_is_silent();
     test_sign_in_round_trip();
+    test_jobs_on_the_main_thread();
+    test_sign_in_keeps_another_windows_guest();
     test_failures_are_messages();
     test_handheld_reads_copied_credential();
     test_report_and_refresh();

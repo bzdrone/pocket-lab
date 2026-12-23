@@ -328,7 +328,8 @@ if(EMSCRIPTEN)
     if(EMSCRIPTEN_VERSION VERSION_LESS 7.0.5)
         message(FATAL_ERROR "The web build needs Emscripten 7.0.5 or newer, not ${EMSCRIPTEN_VERSION}")
     endif()
-    target_sources(pocket_lab PRIVATE src/platform/web/web_loop.cpp src/platform/web/websocket_connection.cpp)
+    target_sources(pocket_lab PRIVATE src/platform/web/web_loop.cpp src/platform/web/websocket_connection.cpp
+        src/platform/web/http_fetch.cpp src/platform/web/browser_credential_store.cpp)
     set_target_properties(pocket_lab PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/site)
     # Scenes and assets load as one file, before the game starts.
     target_link_options(pocket_lab PRIVATE

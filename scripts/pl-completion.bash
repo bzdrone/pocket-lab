@@ -204,7 +204,7 @@ _pl_complete() {
         if (( COMP_CWORD == 3 )) && [[ "$cur" != -* ]]; then
           COMPREPLY=( $(compgen -W "$(_pl_scenes)" -- "$cur") )
         else
-          COMPREPLY=( $(compgen -W "--port --lan --no-open" -- "$cur") )
+          COMPREPLY=( $(compgen -W "--port --lan --online --no-open" -- "$cur") )
         fi
         return
       fi

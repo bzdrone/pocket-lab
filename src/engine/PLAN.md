@@ -132,9 +132,11 @@ The game compiled with Emscripten, played in a browser without an install.
    downloads about 18 MB, against Pages' soft limit of 100 GB a month.
 3. **Rooms on the same network** (built 2026-12-23).
    [Joining over WebSockets](#joining-rooms-from-a-browser) from a link.
-4. **Sign-in.** The online page on the author's site: guest sign-in, the
-   server list and score posting, then Google.
-5. **Saves and controls.** Keep records between visits, and check sound,
+4. **Guest sign-in** (built 2026-12-23). [Sign-in](#sign-in), tested from a
+   local page against the development service.
+5. **The online page** on the author's site, then the server list, room
+   links, score posting checks and Google sign-in.
+6. **Saves and controls.** Keep records between visits, and check sound,
    touch, pen and a gamepad.
 
 ### What the game needs
@@ -143,13 +145,13 @@ The game compiled with Emscripten, played in a browser without an install.
   `run_frame()`. Session recording is left out; its loop blocks.
 - **No threads:** browser threads need extra response headers from the
   page's host, which GitHub Pages can't set and the author's site could.
-  Offline play doesn't need them: it starts no online worker, and the
-  frame watchdog stays off.
+  The game doesn't need them: online requests run on the main thread, a
+  piece at a time, and the frame watchdog stays off.
 - **Saves:** load them from browser storage before the game starts, and
   write them back after each save.
-- **Quit, sign-in and rooms:** `SceneTree::can_quit` and `has_online` are
-  off, so the menus hide them. Later the page will set `has_online`. A room
-  link adds the room and match nodes, without an account.
+- **Quit, sign-in and rooms:** `SceneTree::can_quit` and `has_servers` are
+  off, so the menus hide them. `has_online` is on only if the page says so.
+  A room link adds the room and match nodes, without needing an account.
 - **Download size:** the program compresses to about 0.7 MB, and scenes and
   assets to about 18 MB, mostly WAV music. Compressing the music needs a decoder, so it is a later step.
 
@@ -162,9 +164,9 @@ One build, played from two pages:
 | Offline | GitHub Pages | Every game, single player. No sign-in or rooms |
 | Online | A dedicated subdomain of the author's site | The same games, with sign-in, score posting and joining rooms |
 
-- **Choosing the features:** the page tells the game at start whether online
-  features are available. Without them, the game hides `ONLINE` and
-  `SERVERS`. It is not a separate build.
+- **Choosing the features:** the online page's `<html>` tag has `data-online`,
+  and the page then starts the game with `--online`. Without it, the game
+  hides `ONLINE` and makes no requests. It is not a separate build.
 - **Game files** (`.wasm`, `.js` and assets) are on GitHub Pages for both
   pages. Pages lets other sites load them. Release downloads don't, so a
   page can't use them directly.
@@ -184,15 +186,34 @@ One build, played from two pages:
 
 ### Sign-in
 
-The online page signs in and holds the credential. The game learns only whether a
-player is signed in and their display name, as [ON2](../../docs/ONLINE.md#required-behaviour)
-asks. This needs:
+The `ONLINE` screen and `OnlineAccount` are the same as in the native game.
+Games learn only whether a player is signed in and their display name, as
+[ON2](../../docs/ONLINE.md#required-behaviour) asks.
 
-- the game services backend to accept requests from the page's address; it
-  accepts none from web pages today;
-- a web version of the online requests, which now block a worker thread;
-- a browser flow for Google. The Windows one returns to a local address,
-  which a page can't receive. Not yet researched.
+- **Requests:** each account job is a coroutine (`Task`, `src/engine/task.h`)
+  that awaits its requests. With a blocking transport it runs on a worker
+  thread. In a browser, `FetchTransport` starts a `fetch()` and the job goes
+  on in `sync()` once the response is in.
+- **Sign-up puzzle:** solved for about 6 ms of each frame, so the screen
+  keeps drawing.
+- **Credential:** kept in the browser's local storage, in the same text form
+  as the native file. Any page at the same address can read it, so the
+  online page has its address to itself. Good enough for test players only:
+  before real players, the backend plans either tokens replaced on each use
+  or a cookie the page's script can't read.
+- **Two tabs** share one sign-in. Signing in takes up a guest that another
+  tab has made, since a second one would replace it. Signing out in one tab
+  isn't noticed by another until it is reloaded.
+- **Service:** it accepts only listed page addresses. Today that includes
+  `http://localhost:8081` for testing; the online page's has to be added.
+- **Score posting** uses the same code and is covered by a unit test, but
+  hasn't been tried in a browser. The outbox isn't kept after the page
+  closes until saves are.
+- **Google sign-in** needs Google's own button on the page, and is not built.
+
+Checked 2026-12-23 in desktop Chrome: sign in, reload, check and delete
+against the development service, and an unreachable or refusing service.
+Other browsers are not tested.
 
 ### Joining rooms from a browser
 

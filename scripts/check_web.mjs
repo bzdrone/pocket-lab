@@ -4,13 +4,18 @@
 //
 //   node scripts/check_web.mjs [--dir DIR | --url URL] [--scene NAME] [--keys STEPS]
 //                              [--query TEXT] [--shot FILE] [--profile DIR] [--software]
+//                              [--online] [--port N] [--service URL] [--delete-guest]
 //
 // --url checks a page that is already served, such as the published one.
 // --query adds page options, such as "join=127.0.0.1:6869&name=Ann".
 // --software draws without a GPU, as a CI runner must.
+// --online lets the player sign in. The development service accepts only
+// http://localhost:8081, so add --port 8081, or give a --service of your own.
+// The sign-in at the end is printed without its token, and --delete-guest then
+// deletes that player from its service and this browser.
 // STEPS are separated by commas: a key name (KeyD, Enter, ArrowDown) taps
 // it, KEY:MS holds it, a number waits that many milliseconds, and Stall:MS
-// freezes the page, as a browser does to a hidden tab.
+// freezes the page, as a browser does to a hidden tab. Reload loads it again.
 
 import { spawn } from 'node:child_process';
 import { createReadStream, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -27,6 +32,10 @@ const { values: opt } = parseArgs({ options: {
   query: { type: 'string', default: '' },
   keys: { type: 'string', default: '1000' },
   shot: { type: 'string', default: '' },
+  online: { type: 'boolean', default: false },
+  port: { type: 'string', default: '0' },
+  service: { type: 'string', default: '' },
+  'delete-guest': { type: 'boolean', default: false },
   software: { type: 'boolean', default: false },
   profile: { type: 'string', default: join(root, 'build/web/check-profile') },
 } });
@@ -47,10 +56,15 @@ const server = createServer((request, response) => {
     return;
   }
   response.writeHead(200, { 'content-type': types[extname(file)] ?? 'application/octet-stream' });
+  if (opt.online && file === join(site, 'index.html')) {
+    response.end(readFileSync(file, 'utf8').replace('<html ', '<html data-online '));
+    return;
+  }
   createReadStream(file).pipe(response);
 });
-await new Promise((done) => server.listen(0, '127.0.0.1', done));
-const url = new URL(opt.url || `http://127.0.0.1:${server.address().port}/`);
+await new Promise((done) => server.listen(Number(opt.port), '127.0.0.1', done));
+const url = new URL(opt.url || `http://${opt.online ? 'localhost' : '127.0.0.1'}:${server.address().port}/`);
+if (opt.service) url.searchParams.set('service', opt.service);
 for (const [name, value] of new URLSearchParams(opt.query)) url.searchParams.set(name, value);
 if (opt.scene) url.searchParams.set('scene', opt.scene);
 
@@ -111,7 +125,9 @@ try {
   await send('Page.enable');
   const started = Date.now();
   await send('Page.navigate', { url: url.href });
-  await until('the game to start', 30, () => problems.length > 0 || evaluate("document.body?.dataset.state === 'running'"));
+  const running = () => until('the game to start', 30,
+    () => problems.length > 0 || evaluate("document.body?.dataset.state === 'running'"));
+  await running();
   console.log(`started after ${Date.now() - started} ms`);
 
   const key = (type, code) => {
@@ -127,6 +143,12 @@ try {
     const [code, ms] = step.split(':');
     if (code === 'Stall') {
       await evaluate(`{ const end = performance.now() + ${Number(ms)}; while (performance.now() < end); }`);
+      continue;
+    }
+    if (code === 'Reload') {
+      await evaluate("delete document.body.dataset.state");
+      await send('Page.reload');
+      await running();
       continue;
     }
     await key('keyDown', code);
@@ -146,6 +168,24 @@ try {
     mkdirSync(dirname(resolve(opt.shot)), { recursive: true });
     writeFileSync(opt.shot, Buffer.from(data, 'base64'));
     console.log(`saved ${opt.shot}`);
+  }
+  if (opt.online) {
+    // The token stays in the page.
+    console.log((await send('Runtime.evaluate', { awaitPromise: true, returnByValue: true, expression: `(async () => {
+      const text = localStorage.getItem('pocket-lab-credential');
+      if (!text) return 'signed out';
+      const saved = Object.fromEntries(text.split('\\n').map((line) => line.split(' = ')));
+      const player = saved.display_name + ' (' + saved.player_id + ')';
+      if (!${opt['delete-guest']}) return 'signed in as ' + player;
+      const session = await fetch(saved.service + '/v1/sessions', { method: 'POST',
+        headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ refresh_token: saved.refresh_token }) });
+      if (!session.ok) return 'NOT deleted: ' + player + ', session ' + session.status;
+      const { access_token } = await session.json();
+      const deleted = await fetch(saved.service + '/v1/me', { method: 'DELETE', headers: { Authorization: 'Bearer ' + access_token } });
+      if (!deleted.ok) return 'NOT deleted: ' + player + ', ' + deleted.status;
+      localStorage.removeItem('pocket-lab-credential');
+      return 'deleted ' + player;
+    })()` })).result.value);
   }
   await send('Browser.close').catch(() => {});
 } catch (error) {

@@ -238,7 +238,7 @@ protected:
         }
 
         const bool active_room = in_active_room(tree);
-        const bool show_servers = (tree->has_online && !servers_scene_.empty()) || active_room;
+        const bool show_servers = (tree->has_online && tree->has_servers && !servers_scene_.empty()) || active_room;
         if (active_room) {
             const ServerSession* room = tree->server_session;
             const auto& members = room->get_members();
@@ -347,7 +347,7 @@ private:
     bool online_available(const SceneTree* tree) const { return tree->has_online && !online_scene_.empty(); }
 
     bool servers_available(const SceneTree* tree) const {
-        if (!tree || !tree->has_online || servers_scene_.empty()) return false;
+        if (!tree || !tree->has_online || !tree->has_servers || servers_scene_.empty()) return false;
         if (tree->online) return tree->online->is_signed_in();
         if (const auto* session = session_state(const_cast<SceneTree*>(tree))) {
             return session->playback && (session->online & SessionState::SignedIn) != 0;

@@ -1,4 +1,7 @@
 <!DOCTYPE html>
+<!-- Add data-online to the next tag to let players sign in. The sign-in is kept
+     in browser storage, which every page at the same address can read, so only
+     do that where this page has the address to itself. -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -39,6 +42,11 @@
     if (room[2]) args.push('--server-port', room[2]);
   }
   if (options.get('autoplay') === '1') args.push('--autoplay');
+  if ('online' in document.documentElement.dataset) {
+    args.push('--online');
+    // For testing with a service on this computer: &service=http://localhost:8080
+    if (location.hostname === 'localhost' && options.get('service')) args.push('--service-url', options.get('service'));
+  }
   var Module = {
     canvas,
     arguments: args,

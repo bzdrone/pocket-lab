@@ -27,8 +27,8 @@ concerns, each changing for different reasons:
 1. **Account state.** One account per installation, shared by every game:
    signed out, or signed in as a player with a display name. Games read it;
    only the Online screen changes it.
-2. **Transport.** HTTPS requests behind the platform boundary. Windows uses
-   static libcurl with Schannel; the handheld build (and opt-in Linux builds)
+2. **Transport.** HTTPS requests behind the platform boundary. A web page
+   uses the browser's `fetch()`. Windows uses static libcurl with Schannel; the handheld build (and opt-in Linux builds)
    use static libcurl with static mbedTLS 3.6.8 (LTS) and the system CA bundle.
    Being offline is normal, not an error.
 3. **Credentials.** A long-lived refresh token is the whole guest identity.
@@ -63,7 +63,7 @@ concerns, each changing for different reasons:
   display name. Only the Online screen signs in or out. A game never
   creates an account as a side effect.
 - **ON3 — Never block a frame.** Requests and the sign-up proof of work run
-  off the game thread. The screen shows progress ("SIGNING IN…") and the
+  off the game thread, or in a browser, a few milliseconds of each frame. The screen shows progress ("SIGNING IN…") and the
   result. Failures (no network, service paused, rejected) become short
   messages; none of them crash the game or lose local data.
 - **ON4 — Credentials are stored apart, and only the refresh token lasts.**
@@ -71,7 +71,8 @@ concerns, each changing for different reasons:
   ID, the display name and the refresh token. It lives in the save
   directory, separate from leaderboard files, and is written atomically.
   Access tokens stay in memory. Tokens are never drawn on screen or
-  written to logs. Signing out deletes the file. Deleting the player on the
+  written to logs. Signing out deletes the file. A web page keeps the same text in the
+  browser's local storage instead, at an address no other page shares. Deleting the player on the
   service is a separate, explicit action.
 - **ON5 — Records are local first.** Every eligible run is recorded locally,
   whatever the account state. When signed in, the run is also put in an
@@ -200,8 +201,8 @@ file proves too awkward.
 ## Platform boundary (engine, kit, game)
 
 - **Engine:**
-  - an `HttpTransport` interface: one blocking request and its response,
-    called off the game thread;
+  - an `HttpTransport` interface: one request and its response, either
+    blocking off the game thread or awaited on it (browsers);
   - the game services client: challenge, proof of work, create player,
     refresh, read profile, and post results;
   - the `OnlineAccount`, held by the scene tree beside the registry, so

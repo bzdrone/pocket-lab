@@ -38,7 +38,7 @@ public:
 
     // Live. `transport` may be null; `system_ip` asks the device.
     OnlineStack(const RecordingSlot& slot, HttpTransport* transport, std::unique_ptr<LocalIpProvider> system_ip,
-                std::string credential_path, Settings settings);
+                std::unique_ptr<CredentialStore> store, Settings settings);
     // Playback of the recording in `slot`.
     explicit OnlineStack(const RecordingSlot& slot);
     ~OnlineStack();

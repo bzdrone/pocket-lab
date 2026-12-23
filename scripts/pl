@@ -64,9 +64,10 @@ Verbs:
                          host) and point --service-url at PL_LOCAL_URL.
                          Non-host profiles pick a distinct default
                          --server-port (e.g. client -> 6870) unless set.
-  run     web [scene] [--port N] [--lan] [--no-open]
+  run     web [scene] [--port N] [--lan] [--online] [--no-open]
                          Build the web version, serve it on this computer only
-                         and open it in the browser.
+                         and open it in the browser. --online --port 8081
+                         lets players sign in to the development service.
   afterparty [args...]   Shortcut for `pl run afterparty` (offline 3v3 foam tag).
                          For jet practice use `pl run wheels_up_flight`.
   party   [N] [--preset P] [--room-scene NAME] [--service-url URL] [args...]

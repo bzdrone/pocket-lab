@@ -168,6 +168,7 @@ public:
     // What the place the game runs offers. Menus hide the rest: a web page
     // can't quit, and may have no sign-in or rooms.
     bool has_online = true;
+    bool has_servers = true;  // hosting and browsing rooms; needs has_online
     bool can_quit = true;
     // Optional --service-url CLI override for testing against a local backend.
     std::string service_url_override;

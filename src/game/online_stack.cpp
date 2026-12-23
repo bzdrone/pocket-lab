@@ -61,10 +61,11 @@ bool OnlineStack::Settings::record(Recording& recording) {
 }
 
 OnlineStack::OnlineStack(const RecordingSlot& slot, HttpTransport* transport,
-                         std::unique_ptr<LocalIpProvider> system_ip, std::string credential_path, Settings settings)
+                         std::unique_ptr<LocalIpProvider> system_ip, std::unique_ptr<CredentialStore> store,
+                         Settings settings)
     : playback_(false), system_ip_(std::move(system_ip)), local_ip_(system_ip_.get(), &slot),
       connections_(create_connections(slot, settings.web_origins)),
-      account_(std::make_unique<OnlineAccount>(transport, std::move(credential_path), &slot)),
+      account_(std::make_unique<OnlineAccount>(transport, std::move(store), &slot)),
       settings_(std::move(settings)) {}
 
 OnlineStack::OnlineStack(const RecordingSlot& slot)
