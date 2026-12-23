@@ -96,13 +96,14 @@ builds it statically for the optional online sign-in; see
 for a Windows build with no network code.
 
 Replace `windows-native` with `windows-debug` for a debug build. The
-root `Makefile` also wraps these presets for MSYS2:
+[workflow helper](#workflow-helper) wraps these presets for MSYS2 and
+Git Bash:
 
 ```sh
-make win-build                               # configure (if needed) and build
-make win-test                                # build and run the CTest suite
-make win-run                                 # build and launch townsweep
-make win-run SCENE=side RUN_ARGS="--frames 60 --headless"
+scripts/pl build                             # configure (if needed) and build
+scripts/pl test                              # build and run the CTest suite
+scripts/pl run townsweep                     # build and launch townsweep
+scripts/pl run side --frames 60 --headless
 ```
 
 ### Windows releases
@@ -127,7 +128,14 @@ Pocket Lab is public, so a tagged release is public too. Pushing only the
 
 ### Workflow helper
 
-`scripts/pl` works in MSYS2 and Git Bash. It finds UCRT64 under
+`scripts/pl` works in MSYS2, Git Bash and Linux (including WSL). To call
+it as `pl` from any directory, add a function to `~/.bashrc`:
+
+```sh
+pl() { "/path/to/pocket-lab/scripts/pl" "$@"; }
+```
+
+On Windows it finds UCRT64 under
 `/ucrt64/bin` in MSYS2 or in the default MSYS2 installation from Git Bash.
 For a custom installation in Git Bash, add its `ucrt64/bin` directory
 to `PATH`.
@@ -182,22 +190,22 @@ the binary loads the firmware's `libSDL2-2.0.so.0`, and the port does
 not bundle SDL. SDL3 stays the platform for desktop and tablet, for its
 pen and touch support.
 
-The root `Makefile` wraps the handheld CMake preset:
+The [workflow helper](#workflow-helper) wraps the handheld CMake preset:
 
 ```sh
-make                 # from MSYS2: delegate to WSL and build
-make retro-wsl       # from WSL: configure and build directly
-make retro-copy      # from MSYS2: package the existing build and copy it to the handheld
+scripts/pl build retro       # configure and build
+scripts/pl package retro     # package the existing build into build/port/
+scripts/pl copy              # package the existing build and copy it to the handheld
 ```
 
-Both build targets use the default WSL distribution's ARM64 cross-compiler
-and write to `build/handheld-arm64/`. `make` must be installed in both
-MSYS2 and WSL. `retro-copy` recreates `build/port/` and copies it to the
-handheld's Samba Ports directory, overwriting matching files. It assumes
-the Windows path `//RG_HOST/share/roms/ports`, where `RG_HOST` is the
-handheld's network name from `PL_RG_HOST` in `local/pl.env`; override the
-host or directory with `make retro-copy RG_HOST=...` or
-`make retro-copy RG_PORTS=...`.
+From MSYS2 or Git Bash, `build retro` and `package retro` run in the
+default WSL distribution, which needs the cross-compiler below; from WSL
+or Linux they run directly. The build goes to `build/handheld-arm64/`.
+`copy` recreates `build/port/` and copies it to the handheld's Samba Ports
+directory, overwriting matching files. The destination is
+`//PL_RG_HOST/share/roms/ports`, with the handheld's network name from
+`PL_RG_HOST` in `local/pl.env`; to use another, set `PL_RG_HOST` or
+`PL_RG_PORTS`, or pass the directory: `scripts/pl copy DIR`.
 It does not rebuild first. No SSH is needed.
 
 The handheld workflow cross-compiles to ARM64 Linux from WSL (Ubuntu) or
