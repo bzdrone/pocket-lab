@@ -66,6 +66,17 @@
         "SDL_KMSDRM": "OFF",
         "SDL_VULKAN": "OFF"
       }
+    },
+    {
+      "name": "web",
+      "displayName": "Web page (Emscripten; needs EMSDK), release",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/${presetName}",
+      "toolchainFile": "$env{EMSDK}/upstream/emscripten/cmake/Modules/Platform/Emscripten.cmake",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "POCKET_WITH_CURL": "OFF"
+      }
     }
   ],
   "buildPresets": [
@@ -73,7 +84,8 @@
     { "name": "native-release", "configurePreset": "native-release" },
     { "name": "windows-native", "configurePreset": "windows-native" },
     { "name": "windows-debug", "configurePreset": "windows-debug" },
-    { "name": "handheld-arm64", "configurePreset": "handheld-arm64" }
+    { "name": "handheld-arm64", "configurePreset": "handheld-arm64" },
+    { "name": "web", "configurePreset": "web" }
   ],
   "testPresets": [
     {

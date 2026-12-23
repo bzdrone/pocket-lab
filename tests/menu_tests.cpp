@@ -261,6 +261,41 @@ void test_library() {
     CHECK(tree.is_quitting());
 }
 
+// A web page can't quit and may have no sign-in: the menus offer neither.
+void test_menu_without_online_or_quit() {
+    const NodeRegistry reg = make_registry();
+    SceneTree tree;
+    tree.registry = &reg;
+    tree.res_root = ".";
+    tree.has_online = false;
+    tree.can_quit = false;
+    add_back_navigator(tree.get_root(), true);
+    SceneError err;
+    CHECK(tree.change_scene_now("res://scenes/menu.scene", &err));
+    RecordingCanvas menu;
+    tree.draw(menu);
+    CHECK(menu.has_substring("POCKET LAB"));
+    CHECK(!menu.has_substring("QUIT") && !menu.has_substring("ONLINE") && !menu.has_substring("SERVERS"));
+
+    // The hidden buttons and their shortcuts do nothing.
+    for (const char* action : {"back", "interact", "servers"}) tap(tree, action);
+    for (const Vec2 button : {Vec2{590, 40}, Vec2{448, 40}, Vec2{360, 374}}) click_at(tree, button);
+    CHECK(!tree.is_quitting());
+    CHECK(tree.get_current_scene()->get_name() == "Menu");
+
+    // Pausing a game offers the menu, with no QUIT row after it.
+    CHECK(tree.change_scene_now("res://scenes/side.scene", &err));
+    tree.advance(tree.get_physics_delta());
+    tap(tree, "pause");
+    CHECK(tree.paused);
+    RecordingCanvas pause;
+    tree.draw(pause);
+    CHECK(pause.has_substring("MAIN MENU") && !pause.has_substring("QUIT"));
+    tap(tree, "move_up");  // wraps to the last row
+    tap(tree, "ui_accept");
+    CHECK(!tree.is_quitting() && !tree.get_nodes_in_group("lab_menu").empty());
+}
+
 void test_input_scene_exit() {
     const NodeRegistry reg = make_registry();
 
@@ -1028,6 +1063,7 @@ int main() {
     test_replay_library();
     test_library();
     test_menu_launch_and_back_navigation();
+    test_menu_without_online_or_quit();
     test_input_scene_exit();
     test_side_yard_win_condition();
     test_side_yard_pause_menu();

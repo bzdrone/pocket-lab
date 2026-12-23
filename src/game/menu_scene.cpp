@@ -150,12 +150,12 @@ protected:
 
         // BackNavigator handles the back shortcut. Neither action takes list focus.
         if (input.is_action_just_pressed("back")) return;
-        if (tapped && kQuit.contains(pointer.position)) {
+        if (tree->can_quit && tapped && kQuit.contains(pointer.position)) {
             tree->quit();
             return;
         }
-        if (!online_scene_.empty() && (input.is_action_just_pressed("interact") ||
-                                      (tapped && kOnline.contains(pointer.position)))) {
+        if (online_available(tree) && (input.is_action_just_pressed("interact") ||
+                                       (tapped && kOnline.contains(pointer.position)))) {
             tree->change_scene_to_file(online_scene_);
             return;
         }
@@ -219,8 +219,8 @@ protected:
             return;
         }
         if (session) draw_button(canvas, device, kReplays, "switch_tyres", " REPLAYS", kAccent);
-        if (!online_scene_.empty()) draw_button(canvas, device, kOnline, "interact", " ONLINE", kAccent);
-        draw_button(canvas, device, kQuit, "back", " QUIT", kQuitAccent);
+        if (online_available(tree)) draw_button(canvas, device, kOnline, "interact", " ONLINE", kAccent);
+        if (tree->can_quit) draw_button(canvas, device, kQuit, "back", " QUIT", kQuitAccent);
         canvas.draw_text({kCardX, 76}, "LIBRARY", kMuted, 1);
 
         for (int row = 0; row < kGames.rows; ++row) {
@@ -238,13 +238,13 @@ protected:
         }
 
         const bool active_room = in_active_room(tree);
-        const bool show_servers = !servers_scene_.empty() || active_room;
+        const bool show_servers = (tree->has_online && !servers_scene_.empty()) || active_room;
         if (active_room) {
-            const ServerSession* session = tree->server_session;
-            const auto& members = session->get_members();
-            const int max_p = session->get_room_max_players();
+            const ServerSession* room = tree->server_session;
+            const auto& members = room->get_members();
+            const int max_p = room->get_room_max_players();
             std::string label = " ROOM ";
-            if (session->get_mode() == ServerSession::Mode::Hosting || !members.empty()) {
+            if (room->get_mode() == ServerSession::Mode::Hosting || !members.empty()) {
                 label += std::to_string(members.size());
             } else {
                 label += "...";
@@ -344,8 +344,10 @@ private:
         return tree && tree->server_session && tree->server_session->is_in_room() && !room_scene_.empty();
     }
 
+    bool online_available(const SceneTree* tree) const { return tree->has_online && !online_scene_.empty(); }
+
     bool servers_available(const SceneTree* tree) const {
-        if (!tree || servers_scene_.empty()) return false;
+        if (!tree || !tree->has_online || servers_scene_.empty()) return false;
         if (tree->online) return tree->online->is_signed_in();
         if (const auto* session = session_state(const_cast<SceneTree*>(tree))) {
             return session->playback && (session->online & SessionState::SignedIn) != 0;
@@ -523,7 +525,7 @@ private:
         if (back_returns_to_menu(tree)) {
             items.push_back({Action::MainMenu, "MAIN MENU", false});
         }
-        items.push_back({Action::Quit, "QUIT", true});
+        if (tree->can_quit) items.push_back({Action::Quit, "QUIT", true});
         return items;
     }
 
@@ -653,7 +655,7 @@ void trigger_back(SceneTree* tree) {
     if (back_returns_to_menu(tree)) {
         tree->debug_collisions = false;
         tree->change_scene_to_file("res://scenes/menu.scene");
-    } else {
+    } else if (tree->can_quit) {
         tree->quit();
     }
 }

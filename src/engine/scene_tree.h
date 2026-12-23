@@ -165,6 +165,10 @@ public:
     ScoreReporter* score_reports = nullptr;
     // Server browser and hosting session, when online services are enabled.
     ServerSession* server_session = nullptr;
+    // What the place the game runs offers. Menus hide the rest: a web page
+    // can't quit, and may have no sign-in or rooms.
+    bool has_online = true;
+    bool can_quit = true;
     // Optional --service-url CLI override for testing against a local backend.
     std::string service_url_override;
     // Unattended play (--autoplay): games that support it play the local

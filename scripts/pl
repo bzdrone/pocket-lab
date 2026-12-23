@@ -53,7 +53,7 @@ usage() {
 Usage: pl <verb> [args...]
 
 Verbs:
-  build   [windows | debug | retro | PRESET]
+  build   [windows | debug | retro | web | PRESET]
                          Configure (if needed) and build (default: PL_PRESET)
   test    [windows | debug | PRESET]
                          Build and run CTest (default: PL_PRESET)
@@ -64,6 +64,9 @@ Verbs:
                          host) and point --service-url at PL_LOCAL_URL.
                          Non-host profiles pick a distinct default
                          --server-port (e.g. client -> 6870) unless set.
+  run     web [scene] [--port N] [--no-open]
+                         Build the web version, serve it on this computer only
+                         and open it in the browser.
   afterparty [args...]   Shortcut for `pl run afterparty` (offline 3v3 foam tag).
                          For jet practice use `pl run wheels_up_flight`.
   party   [N] [--preset P] [--room-scene NAME] [--service-url URL] [args...]
@@ -106,6 +109,7 @@ Optional local/pl.env variables:
   PL_LOCAL_URL Default --service-url for `pl run ... local-gs` (default: http://127.0.0.1:8080)
   PL_RG_HOST   Handheld Samba host used if PL_RG_PORTS is unset
   PL_RG_PORTS  Destination ports directory (e.g. //host/share/roms/ports)
+  EMSDK        Emscripten SDK folder for the web build (default: ~/emsdk)
   PL_SAVE_DIR  This computer's save directory (default: %APPDATA%\PocketLab
                on Windows, ~/.local/share/PocketLab elsewhere), as --save-dir
 EOF
@@ -156,17 +160,45 @@ cmd_build_retro() {
   fi
 }
 
-cmd_build() {
-  if [ "${1-}" = "retro" ]; then
-    cmd_build_retro
-    return
+# The web build uses the Emscripten SDK in EMSDK, whether or not its
+# emsdk_env script has been run.
+cmd_build_web() {
+  export EMSDK="${EMSDK:-$HOME/emsdk}"
+  if [ ! -d "$EMSDK/upstream/emscripten" ]; then
+    echo "pl build web: no Emscripten SDK in $EMSDK; install one or set EMSDK" >&2
+    return 1
   fi
+  if [ "$is_msys" -eq 1 ]; then EMSDK="$(cygpath -m "$EMSDK")"; fi
+  cmd_build_preset web --target pocket_lab
+}
+
+cmd_run_web() {
+  local args=()
+  if [ $# -gt 0 ] && [[ "$1" != -* ]]; then
+    args=(--scene "$1")
+    shift
+  fi
+  cmd_build_web
+  local py
+  py="$(find_python)"
+  "$py" "$(win_path "$ROOT/scripts/serve_web.py")" ${args[@]+"${args[@]}"} "$@"
+}
+
+cmd_build() {
+  case "${1-}" in
+    retro) cmd_build_retro; return ;;
+    web)   cmd_build_web; return ;;
+  esac
   cmd_build_preset "$(resolve_preset "${1:-$PL_PRESET}")"
 }
 
 cmd_test() {
   local preset
   preset="$(resolve_preset "${1:-$PL_PRESET}")"
+  if [ "$preset" = "web" ]; then
+    echo "pl test: the tests run in the native builds, not the web build" >&2
+    return 2
+  fi
   cmd_build_preset "$preset"
   (cd "$ROOT" && ctest --preset "$preset")
 }
@@ -194,6 +226,11 @@ local_profile_port() {
 }
 
 cmd_run() {
+  if [ "${1-}" = "web" ]; then
+    shift
+    cmd_run_web "$@"
+    return
+  fi
   local scene="$PL_SCENE"
   local local_gs=0
   local profile="host"

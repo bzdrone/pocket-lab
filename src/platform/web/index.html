@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pocket Lab</title>
+<style>
+  html, body { height: 100%; margin: 0; background: #12171f; color: #f1ecdf; font: 16px/1.5 system-ui, sans-serif; }
+  body { display: grid; place-items: center; }
+  /* The game screen is 720x480; keep its shape at any window size. */
+  #canvas { display: block; width: min(100vw, 150vh); height: min(100vh, 66.6667vw); outline: none; touch-action: none; }
+  #status { position: fixed; inset: auto 0 1rem; text-align: center; }
+</style>
+</head>
+<body>
+<canvas id="canvas" tabindex="0"></canvas>
+<p id="status" role="status">Loading…</p>
+<script>
+  const status = document.getElementById('status');
+  const canvas = document.getElementById('canvas');
+  // ?scene=townsweep opens a game directly.
+  const scene = new URLSearchParams(location.search).get('scene');
+  var Module = {
+    canvas,
+    arguments: scene && /^\w+$/.test(scene) ? ['--scene', scene] : [],
+    setStatus(text) { if (text) status.textContent = text; },
+    // Called by the game once its first frame is drawn.
+    onGameStarted() {
+      status.textContent = '';
+      document.body.dataset.state = 'running';
+      canvas.focus();
+    },
+    onAbort() { status.textContent = 'The game stopped. Reload the page to start again.'; },
+  };
+</script>
+<script async src="pocket_lab.js"></script>
+</body>
+</html>

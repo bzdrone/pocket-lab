@@ -67,6 +67,9 @@
 #if POCKET_WITH_CURL
 #include "platform/curl/http_curl.h"
 #endif
+#ifdef __EMSCRIPTEN__
+#include "platform/web/web_loop.h"
+#endif
 #if POCKET_WITH_SDL3
 #include "platform/sdl3/platform_sdl3.h"
 namespace pocket {
@@ -208,7 +211,7 @@ int main(int argc, char** argv) {
     RoomAutopilot::Plan room_plan;
     bool autoplay = false;
     WindowTile window_tile;
-#ifdef NDEBUG
+#if defined(NDEBUG) || defined(__EMSCRIPTEN__)
     double watchdog_seconds = 0;
 #else
     double watchdog_seconds = 2;  // debug builds stop in a frame this slow
@@ -493,7 +496,11 @@ int main(int argc, char** argv) {
          scene_name.compare(scene_name.size() - 11, 11, "/menu.scene") == 0) ||
         (scene_name.size() >= 11 &&
          scene_name.compare(scene_name.size() - 11, 11, "\\menu.scene") == 0);
-    add_back_navigator(tree.get_root(), launched_from_menu);
+#ifdef __EMSCRIPTEN__
+    tree.has_online = false;
+    tree.can_quit = false;
+#endif
+    add_back_navigator(tree.get_root(), launched_from_menu || !tree.can_quit);
     SceneError error;
     // The replay fixture stays on the original arena as the playable game grows.
     const std::string path = replay_experiment && !session_replay && scene_name == "townsweep" ? "res://scenes/towns/old_town.scene"
@@ -531,7 +538,7 @@ int main(int argc, char** argv) {
 
     // The installation's online account. Signed out, it sends nothing; a
     // build without a transport still reads a sign-in copied to it.
-    if (!town_experiment) {
+    if (!town_experiment && tree.has_online) {
 #if POCKET_WITH_CURL
         auto curl = std::make_unique<CurlTransport>();
         if (curl->is_ready()) transport = std::move(curl);
@@ -557,7 +564,9 @@ int main(int argc, char** argv) {
     if (!screenshot.empty()) platform.request_screenshot(screenshot, frames_given ? frames : 60);
     // Held from the start; real key events can still change it.
     if (fire) tree.input().press("fire");
-#if POCKET_WITH_SDL3
+#ifdef __EMSCRIPTEN__
+    run_in_browser(platform, tree);
+#elif POCKET_WITH_SDL3
     if (!fire && !town_experiment) {
         run_with_history(platform, tree, save_dir, launched_from_menu ? "menu" : scene_name,
                          auto_record && screenshot.empty() && !frames_given, recording_slot, online.get(),

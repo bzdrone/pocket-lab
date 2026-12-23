@@ -321,6 +321,28 @@ else()
     target_compile_definitions(pocket_lab PRIVATE POCKET_WITH_CURL=0)
 endif()
 
+if(EMSCRIPTEN)
+    # The game in a web page: build/web/site holds everything a host serves.
+    # The SDK is not downloaded here, so check it is the pinned release or newer.
+    if(EMSCRIPTEN_VERSION VERSION_LESS 7.0.5)
+        message(FATAL_ERROR "The web build needs Emscripten 7.0.5 or newer, not ${EMSCRIPTEN_VERSION}")
+    endif()
+    target_sources(pocket_lab PRIVATE src/platform/web/web_loop.cpp)
+    set_target_properties(pocket_lab PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/site)
+    # Scenes and assets load as one file, before the game starts.
+    target_link_options(pocket_lab PRIVATE
+        -sENVIRONMENT=web -sALLOW_MEMORY_GROWTH=1 -sSTACK_SIZE=1MB
+        "SHELL:--preload-file ${CMAKE_BINARY_DIR}/scenes@/scenes"
+        "SHELL:--preload-file ${CMAKE_BINARY_DIR}/assets@/assets"
+        "SHELL:--exclude-file *.md")
+    file(GLOB_RECURSE POCKET_WEB_DATA CONFIGURE_DEPENDS
+        scenes/*.scene games/*.scene assets/*.png assets/*.wav)
+    set_property(TARGET pocket_lab APPEND PROPERTY LINK_DEPENDS ${POCKET_WEB_DATA})
+    configure_file(src/platform/web/index.html site/index.html COPYONLY)
+    # The tests run in the native builds.
+    return()
+endif()
+
 enable_testing()
 if(POCKET_WITH_SDL3)
     add_executable(sdl3_replay_tests tests/sdl3_replay_tests.cpp)

@@ -285,7 +285,9 @@ private:
                 }
             }
             char date[32] = "SESSION";
-            const auto time = std::chrono::system_clock::to_time_t(fs::file_time_type::clock::to_sys(stamp));
+            const auto time = std::chrono::system_clock::to_time_t(
+                std::chrono::time_point_cast<std::chrono::system_clock::duration>(
+                    fs::file_time_type::clock::to_sys(stamp)));
             if (auto* local = std::localtime(&time)) std::strftime(date, sizeof date, "%Y-%m-%d  %H:%M:%S", local);
             char label[80];
             std::snprintf(label, sizeof label, "%s    %02u:%02u", date, info.seconds / 60, info.seconds % 60);

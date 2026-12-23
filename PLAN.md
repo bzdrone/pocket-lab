@@ -27,8 +27,8 @@ Link to that plan from other areas. Each README describes what works today.
 - Use the [replay backlog](src/engine/PLAN.md#replay-feature-backlog) for
   the proposed [Wheels Up playtest workflow](games/wheels_up/PLAN.md#assets-and-verification).
 - [Handheld verification](src/engine/PLAN.md#platform-work) remains open.
-- The [web build](src/engine/PLAN.md#web-build) is planned: offline play
-  in the browser first, then sign-in, then joining rooms.
+- The [web build](src/engine/PLAN.md#web-build) runs locally. Next are
+  saves and touch checks, then releases, sign-in and joining rooms.
 
 ## Product line direction
 
@@ -91,8 +91,8 @@ configuration, validation and the steps for sharing features.
 - **Plain C++.** One modern standard (C++20), simple classes and virtual
   functions, no heavy templates or reflection, no exceptions or RTTI.
 - **Build system: CMake with Ninja and presets** (decided 2026-11-30).
-  Native presets and the handheld preset (`handheld-arm64`, ARM64
-  cross-compile) exist; a web (Emscripten) preset comes later. Debug
+  Native presets, the handheld preset (`handheld-arm64`, ARM64
+  cross-compile) and the web preset (`web`, Emscripten) exist. Debug
   builds use AddressSanitizer and UBSan.
   Use one shared `pocket_lab` build per platform and configuration for
   everyday play, screenshots and headless runs. Select games by scene,

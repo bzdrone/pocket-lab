@@ -64,7 +64,7 @@ The engine supplies game-independent services. Device access stays behind
 
 - **SDL3 source per target:** Emscripten's port for the web and SDL3 built
   from source for native, or one pinned source everywhere. The
-  [web build](#web-build) will try the pinned source first.
+  [web build](#web-build) uses the pinned source, and it works so far.
 - **Floating-point results across devices** (deferred with the
   deterministic simulation): x86, ARM and WebAssembly can produce
   slightly different results. Prediction tolerates this (the server's
@@ -80,7 +80,11 @@ The engine supplies game-independent services. Device access stays behind
   C++20 coroutine and `co_await` to suspend and resume later. Event
   dispatch starts the handlers and gameplay continues while any handler
   is suspended. Prototype resuming handlers on scene ticks and cancelling
-  outstanding handlers when the scene exits.
+  outstanding handlers when the scene exits. C++20 coroutines ran without
+  exceptions or RTTI with GCC 16.2 (Windows), GCC 13.3 (Linux) and
+  Emscripten 7.0.5; the handheld's compiler builds them, not yet run there
+  (2026-12-23). They could also carry the web build's online requests,
+  which can't block a thread.
 - **Networking transport:** browsers have no raw TCP or UDP. WebSockets
   beside the TCP connection are the proposed way for browsers to
   [join rooms](#joining-rooms-from-a-browser).
@@ -104,7 +108,7 @@ for how they combine this with rollback without touching `StateBuffer` or
    `pocket_lab.log` (SDL version, Mali video driver, accelerated
    renderer), the glibc version (the build needs 2.38), the 720×480
    screen, and the gamepad mapping.
-2. [Web build](#web-build): planned, not started.
+2. [Web build](#web-build): runs locally.
 
 ### To check (from memory, not yet verified)
 
@@ -120,8 +124,9 @@ The game compiled with Emscripten, played in a browser without an install.
 
 ### Steps
 
-1. **Local build, one game.** A `web` preset with a pinned emsdk, and
-   `pl build web` and `pl run web`. Offline, with `SERVERS` hidden.
+1. **Local build** (built 2026-12-23). The `web` preset, `pl build web` and
+   `pl run web`, with Emscripten 7.0.5. Every game starts and draws 60
+   frames a second in desktop Chrome. Sound hasn't been checked by ear.
 2. **Playable page.** Saves, the page around the game, and checks with
    touch, pen and a gamepad.
 3. **Releases.** A tag builds and tests the web version, attaches it to the
@@ -132,18 +137,18 @@ The game compiled with Emscripten, played in a browser without an install.
 
 ### What the game needs
 
-- **Main loop:** the browser calls the game once per frame, so `run()`
-  needs a single-frame step. Leave out session recording at first; its
-  loop blocks too.
+- **Main loop:** the browser calls the game once per frame, through
+  `run_frame()`. Session recording is left out; its loop blocks.
 - **No threads:** browser threads need extra response headers from the
   page's host, which GitHub Pages can't set and the author's site could.
   Offline play doesn't need them: it starts no online worker, and the
   frame watchdog stays off.
 - **Saves:** load them from browser storage before the game starts, and
   write them back after each save.
-- **Quit** has no meaning in a page, so the menu hides it.
-- **Download size:** scenes and assets compress to about 18 MB, mostly WAV
-  music. Compressing the music needs a decoder, so it is a later step.
+- **Quit, sign-in and rooms:** `SceneTree::can_quit` and `has_online` are
+  off, so the menus hide them. Later the page will set `has_online`.
+- **Download size:** the program compresses to about 0.7 MB, and scenes and
+  assets to about 18 MB, mostly WAV music. Compressing the music needs a decoder, so it is a later step.
 
 ### Hosting (proposed)
 

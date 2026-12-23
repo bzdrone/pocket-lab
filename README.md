@@ -106,6 +106,29 @@ scripts/pl run townsweep                     # build and launch townsweep
 scripts/pl run side --frames 60 --headless
 ```
 
+### Web build
+
+The game also runs in a browser, compiled with Emscripten. It plays every
+game offline; sign-in and rooms are [planned](src/engine/PLAN.md#web-build).
+Records last until the page closes, since saves aren't kept yet.
+
+Install the [Emscripten SDK](https://emscripten.org/docs/getting_started/downloads.html),
+7.0.5 or later, in `~/emsdk` or set `EMSDK` to its folder. It doesn't need
+to be on `PATH`. On Windows the build runs natively, without WSL.
+
+```sh
+scripts/pl build web                         # writes build/web/site/
+scripts/pl run web                           # build, serve on this computer only and open it
+scripts/pl run web townsweep                 # open one game directly
+node scripts/check_web.mjs --scene townsweep --keys 1000,KeyD:900 --shot build/web/check.png
+```
+
+`build/web/site/` holds all a web host needs. The page must come from a
+server: a browser won't load the game from a file.
+[scripts/check_web.mjs](scripts/check_web.mjs) plays keys in headless Chrome,
+saves a screenshot and fails if the page reported an error. The unit tests
+run in the native builds.
+
 ### Windows releases
 
 `scripts/pl package windows` builds `windows-native` and writes
@@ -156,6 +179,8 @@ scripts/pl run menu local-gs
 scripts/pl party 4
 scripts/pl party 4 --autoplay
 scripts/pl party replay 2 --gdb
+scripts/pl build web
+scripts/pl run web
 scripts/pl build retro
 scripts/pl package retro
 scripts/pl package windows
@@ -254,6 +279,7 @@ a BMP.
 | stb_image (handheld) | [nothings/stb, `stb_image.h` v2.34](https://github.com/nothings/stb/blob/6b5799bae8a1fe3792691ef4b72ae26434c3e799/stb_image.h) (no releases) | `6b5799bae8a1fe3792691ef4b72ae26434c3e799` | [Upstream advisories](https://github.com/nothings/stb/security/advisories), [GHSL-2023 reports](https://github.com/nothings/stb/issues?q=GHSL) |
 | curl (Windows, handheld / Linux) | [curl/curl, `curl-8_24_0`](https://github.com/curl/curl/releases/tag/curl-8_24_0) | `e84766b621302deca6061aa5687a24e73bfaabbe` | [curl security advisories](https://curl.se/docs/security.html) |
 | mbedTLS (handheld / Linux) | [Mbed-TLS/mbedtls, `mbedtls-3.6.8`](https://github.com/Mbed-TLS/mbedtls/releases/tag/mbedtls-3.6.8) | `82e69999f91126589a28b70dd75b69fbcabe2711` | [Mbed TLS security advisories](https://mbed-tls.readthedocs.io/en/latest/security-advisories/) |
+| Emscripten SDK (web) | [emscripten-core/emsdk, `7.0.5`](https://github.com/emscripten-core/emsdk/releases/tag/7.0.5) | emsdk `5ae2b4675db7bf3f066f9b2c74f6e45837e2c0dd`, emscripten `8a4769663e53a3b44b1da03809cb079b45e032a4` | [Upstream advisories](https://github.com/emscripten-core/emscripten/security/advisories) |
 | actions/checkout (CI) | [actions/checkout, `v7.0.1`](https://github.com/actions/checkout/releases/tag/v7.0.1) | `3d3c42e5aac5ba805825da76410c181273ba90b1` | [Upstream advisories](https://github.com/actions/checkout/security/advisories) |
 | msys2/setup-msys2 (CI) | [msys2/setup-msys2, `v2.34.0`](https://github.com/msys2/setup-msys2/releases/tag/v2.34.0) | `3c51bf698df1e37b2261f53cb67797b97761185c` | [Upstream advisories](https://github.com/msys2/setup-msys2/security/advisories) |
 | actions/upload-artifact (CI) | [actions/upload-artifact, `v7.0.2`](https://github.com/actions/upload-artifact/releases/tag/v7.0.2) | `cf430e030ddbb5b0abf93d22962f4752f3646cd9` | [Upstream advisories](https://github.com/actions/upload-artifact/security/advisories) |
@@ -280,6 +306,11 @@ and the digest GitHub publishes for the release. OSV returned no matches for
 the tag's commit, and GitHub lists no published advisories for it (2026-12-19).
 **License:** dual-licensed under Apache-2.0 or GPL-2.0-or-later; Pocket Lab
 uses it under Apache-2.0.
+
+The Emscripten SDK is installed separately, not downloaded by CMake, which
+refuses releases older than 7.0.5. OSV returned no matches for the
+emscripten commit, and GitHub lists no published advisories for it
+(2026-12-23).
 
 The SDL3 and SDL2 archives, stb_image and their SHA-256 pins are in
 [CMakeLists.txt](CMakeLists.txt). The SDL2 archive's release signature
@@ -620,6 +651,7 @@ SDL chooses X11 on the Chromebook by default. To try Wayland:
 | `src/engine/physics/` | Collision shapes, static and character bodies, areas, the physics space |
 | `src/platform/sdl3/` | The SDL3 platform: window, input, drawing |
 | `src/platform/sdl2/` | The SDL2 platform for the Knulli handheld: window, keys and gamepad, drawing |
+| `src/platform/web/` | The web page and the browser's frame loop |
 | `src/engine/online/` | The online account, the game services client, the credential file, JSON and SHA-256 |
 | `src/platform/debug/` | The frame watchdog that stops a debug build in a slow frame |
 | `src/platform/curl/` | HTTPS through static libcurl (Schannel on Windows, mbedTLS on handheld/Linux) |

@@ -63,7 +63,7 @@ _pl_complete() {
   case "$subcmd" in
     build)
       if (( COMP_CWORD == 2 )); then
-        COMPREPLY=( $(compgen -W "windows debug retro" -- "$cur") )
+        COMPREPLY=( $(compgen -W "windows debug retro web" -- "$cur") )
       fi
       ;;
     test)
@@ -200,10 +200,18 @@ _pl_complete() {
           ;;
       esac
 
+      if [[ "$subcmd" == run && "${COMP_WORDS[2]-}" == web && $COMP_CWORD -gt 2 ]]; then
+        if (( COMP_CWORD == 3 )) && [[ "$cur" != -* ]]; then
+          COMPREPLY=( $(compgen -W "$(_pl_scenes)" -- "$cur") )
+        else
+          COMPREPLY=( $(compgen -W "--port --no-open" -- "$cur") )
+        fi
+        return
+      fi
       if [[ "$subcmd" == afterparty && $COMP_CWORD == 2 && "$cur" != -* ]]; then
         COMPREPLY=( $(compgen -W "local-gs" -- "$cur") )
       elif (( COMP_CWORD == 2 )) && [[ "$cur" != -* ]]; then
-        COMPREPLY=( $(compgen -W "$(_pl_scenes) local-gs" -- "$cur") )
+        COMPREPLY=( $(compgen -W "$(_pl_scenes) local-gs web" -- "$cur") )
       elif (( COMP_CWORD == 3 )) && [[ "${COMP_WORDS[2]-}" != "local-gs" ]] && [[ "${COMP_WORDS[2]-}" != -* ]] && [[ "$cur" != -* ]]; then
         COMPREPLY=( $(compgen -W "local-gs" -- "$cur") )
       else
