@@ -63,7 +63,8 @@ The engine supplies game-independent services. Device access stays behind
 ## Open
 
 - **SDL3 source per target:** Emscripten's port for the web and SDL3 built
-  from source for native, or one pinned source everywhere.
+  from source for native, or one pinned source everywhere. The
+  [web build](#web-build) will try the pinned source first.
 - **Floating-point results across devices** (deferred with the
   deterministic simulation): x86, ARM and WebAssembly can produce
   slightly different results. Prediction tolerates this (the server's
@@ -80,9 +81,9 @@ The engine supplies game-independent services. Device access stays behind
   dispatch starts the handlers and gameplay continues while any handler
   is suspended. Prototype resuming handlers on scene ticks and cancelling
   outstanding handlers when the scene exits.
-- **Networking transport:** browsers have no raw UDP, so real play
-  between devices needs WebSockets or WebRTC; a simulated in-process link
-  needs neither.
+- **Networking transport:** browsers have no raw TCP or UDP. WebSockets
+  beside the TCP connection are the proposed way for browsers to
+  [join rooms](#joining-rooms-from-a-browser).
 
 ### Render interpolation
 
@@ -103,9 +104,7 @@ for how they combine this with rollback without touching `StateBuffer` or
    `pocket_lab.log` (SDL version, Mali video driver, accelerated
    renderer), the glibc version (the build needs 2.38), the 720×480
    screen, and the gamepad mapping.
-2. Web build (deferred: the native build already gets the pen): install
-   Emscripten (emsdk), add a `web` preset using Emscripten's SDL3 port,
-   and adapt the main loop for the browser.
+2. [Web build](#web-build): planned, not started.
 
 ### To check (from memory, not yet verified)
 
@@ -114,6 +113,104 @@ for how they combine this with rollback without touching `StateBuffer` or
 - On the device: that Knulli's SDL2 picks its Mali video driver and an
   accelerated renderer for our binary, and that the built-in controls
   have a gamepad mapping (Knulli patches SDL2's mapping code).
+
+## Web build
+
+The game compiled with Emscripten, played in a browser without an install.
+
+### Steps
+
+1. **Local build, one game.** A `web` preset with a pinned emsdk, and
+   `pl build web` and `pl run web`. Offline, with `SERVERS` hidden.
+2. **Playable page.** Saves, the page around the game, and checks with
+   touch, pen and a gamepad.
+3. **Releases.** A tag builds and tests the web version, attaches it to the
+   GitHub release and publishes the offline page on GitHub Pages.
+4. **Sign-in.** The online page on the author's site: guest sign-in and
+   score posting, then Google.
+5. **Rooms.** [Joining over WebSockets](#joining-rooms-from-a-browser).
+
+### What the game needs
+
+- **Main loop:** the browser calls the game once per frame, so `run()`
+  needs a single-frame step. Leave out session recording at first; its
+  loop blocks too.
+- **No threads:** browser threads need extra response headers from the
+  page's host, which GitHub Pages can't set and the author's site could.
+  Offline play doesn't need them: it starts no online worker, and the
+  frame watchdog stays off.
+- **Saves:** load them from browser storage before the game starts, and
+  write them back after each save.
+- **Quit** has no meaning in a page, so the menu hides it.
+- **Download size:** scenes and assets compress to about 18 MB, mostly WAV
+  music. Compressing the music needs a decoder, so it is a later step.
+
+### Hosting (proposed)
+
+One build, played from two pages:
+
+| Page | Where | What it offers |
+|---|---|---|
+| Offline | GitHub Pages | Every game, single player. No sign-in or rooms |
+| Online | A dedicated subdomain of the author's site | The same games, with sign-in, score posting and joining rooms |
+
+- **Choosing the features:** the page tells the game at start whether online
+  features are available. Without them, the game hides `ONLINE` and
+  `SERVERS`. It is not a separate build.
+- **Game files** (`.wasm`, `.js` and assets) are on GitHub Pages for both
+  pages. Pages lets other sites load them. Release downloads don't, so a
+  page can't use them directly.
+- **Saves and sign-in belong to a page's address.** The two pages have
+  separate local records. Every project under one `github.io` name shares
+  an address, so the offline page keeps only local records. Choose the
+  online page's address before publishing it: moving later loses players'
+  saves.
+- **Versions:** each Pages deployment replaces the whole site. The workflow
+  fills a folder per version from the GitHub releases. The offline page
+  plays the latest; the online page names the version it loads. Keep at
+  least the previous version, for pages already open or cached.
+- **Integrity:** the game's script runs with access to the online page's
+  saved sign-in. That page lists the hash of each file it loads, and the
+  browser refuses one that doesn't match.
+
+### Sign-in
+
+The online page signs in and holds the credential. The game learns only whether a
+player is signed in and their display name, as [ON2](../../docs/ONLINE.md#required-behaviour)
+asks. This needs:
+
+- the game services backend to accept requests from the page's address; it
+  accepts none from web pages today;
+- a web version of the online requests, which now block a worker thread;
+- a browser flow for Google. The Windows one returns to a local address,
+  which a page can't receive. Not yet researched.
+
+### Joining rooms from a browser
+
+A native host accepts browser and native players in the same room and on
+the same port:
+
+- **Telling them apart:** a native message starts with a four-byte length
+  of at most 64 KB. A WebSocket connection starts with `GET `, which is far
+  too large as a length. The host sends nothing until it knows which it has.
+- **Where it goes:** the handshake and framing belong in `src/platform/net/`,
+  below `Connection`, so rooms and games shouldn't change. The browser gets
+  its own `Connection`.
+- **Origin check:** the host accepts only the online page's address.
+  Otherwise any page a player visits could try to join the room.
+- **Joining only:** a browser can't listen for connections, so it can't host.
+
+The online page is served over HTTPS, which limits the hosts it can reach:
+
+| Host | Expected |
+|---|---|
+| Same computer | Works, perhaps after a permission prompt |
+| Same home network | Chrome may allow it after a prompt; other browsers may not |
+| A player's computer over the internet | Blocked: needs `wss://` and a certificate |
+| Dedicated server or relay with a certificate | Works |
+
+Test these with a small page before building the transport. Internet play
+from a browser waits for [dedicated servers](../../docs/SERVER-BROWSER.md).
 
 ## Engine skeleton (in place)
 

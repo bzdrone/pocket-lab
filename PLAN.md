@@ -27,7 +27,8 @@ Link to that plan from other areas. Each README describes what works today.
 - Use the [replay backlog](src/engine/PLAN.md#replay-feature-backlog) for
   the proposed [Wheels Up playtest workflow](games/wheels_up/PLAN.md#assets-and-verification).
 - [Handheld verification](src/engine/PLAN.md#platform-work) remains open.
-  The web build is deferred.
+- The [web build](src/engine/PLAN.md#web-build) is planned: offline play
+  in the browser first, then sign-in, then joining rooms.
 
 ## Product line direction
 
@@ -84,7 +85,7 @@ configuration, validation and the steps for sharing features.
   | Build | Runs where | For |
   |---|---|---|
   | Native Linux | Chromebook Linux VM | Developing and debugging |
-  | Web (Emscripten) | ChromeOS Chrome | Pen and touch play |
+  | Web (Emscripten) | Browsers, including ChromeOS Chrome | Playing without an install; pen and touch play |
   | ARM Linux (PortMaster) | RG34XXSP | Handheld play, real LAN tests |
 
 - **Plain C++.** One modern standard (C++20), simple classes and virtual

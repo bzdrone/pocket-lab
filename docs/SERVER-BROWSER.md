@@ -156,4 +156,4 @@ Following `ONLINE.md` ON9 (tests never touch the network or real save directory)
 
 - How will hosts/admins set `wan-port` in practice: an in-game host UI control, a dedicated server CLI/flag, or both?
 - Should Pocket Lab also support offline LAN UDP broadcast discovery as a complement when the game services backend is unreachable or the host is signed out?
-- Should games move from TCP to another transport (raw UDP for native desktop/handheld, or WebSockets/WebRTC if web builds participate)?
+- Should native games move from TCP to raw UDP? Browsers would join over [WebSockets](../src/engine/PLAN.md#joining-rooms-from-a-browser) beside either one.
