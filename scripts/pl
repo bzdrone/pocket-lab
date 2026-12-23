@@ -84,9 +84,10 @@ Verbs:
   party   replay K [FILE] [--gdb] [--preset P] [args...]
                          Play back window K's newest session recording (or FILE)
                          alone, under GDB with --gdb.
-  package [retro | windows]
+  package [retro | windows | web]
                          Package a build (default: retro; windows zips
-                         windows-native with license notices into build/package/)
+                         windows-native with license notices into build/package/;
+                         web writes the online page to build/package/web-online)
   copy    [game | login [handheld | pc]] [args...]
                          `game` (default): copy the packaged handheld port to
                          PL_RG_PORTS (`pl copy [ports_dir]`).
@@ -416,6 +417,13 @@ cmd_package_windows() {
   "$py" "$ROOT/scripts/package_windows.py" "$@"
 }
 
+cmd_package_web() {
+  cmd_build_web
+  local py
+  py="$(find_python)"
+  "$py" "$(win_path "$ROOT/scripts/package_web.py")" "$@"
+}
+
 cmd_package_retro() {
   if [ "$is_msys" -eq 1 ]; then
     local win_root
@@ -432,8 +440,9 @@ cmd_package() {
   case "$target" in
     retro)   cmd_package_retro "$@" ;;
     windows) cmd_package_windows "$@" ;;
+    web)     cmd_package_web "$@" ;;
     *)
-      echo "pl package: unknown target '$target' (expected retro or windows)" >&2
+      echo "pl package: unknown target '$target' (expected retro, windows or web)" >&2
       exit 2
       ;;
   esac

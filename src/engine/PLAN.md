@@ -161,28 +161,30 @@ One build, played from two pages:
 
 | Page | Where | What it offers |
 |---|---|---|
-| Offline | GitHub Pages | Every game, single player. No sign-in or rooms |
-| Online | A dedicated subdomain of the author's site | The same games, with sign-in, score posting and joining rooms |
+| Offline | GitHub Pages | Every game, single player. No sign-in |
+| Online | A dedicated subdomain of the author's site | The same games, with sign-in and score posting. Rooms later |
 
 - **Choosing the features:** the online page's `<html>` tag has `data-online`,
   and the page then starts the game with `--online`. Without it, the game
   hides `ONLINE` and makes no requests. It is not a separate build.
-- **Game files** (`.wasm`, `.js` and assets) are on GitHub Pages for both
-  pages. Pages lets other sites load them. Release downloads don't, so a
-  page can't use them directly.
+- **Game files:** each page serves its own copy. Loading them from GitHub
+  Pages would cost the author's site less, but it would have to allow scripts
+  from there, and an update to Pages could break the online page.
 - **Saves and sign-in belong to a page's address.** The two pages have
   separate local records. Every project under one `github.io` name shares
   an address, so the offline page keeps only local records. Choose the
   online page's address before publishing it: moving later loses players'
   saves.
-- **Versions:** each Pages deployment replaces the whole site, and the
-  offline page plays the latest. Once there is an online page, tagged
-  releases also hold the web build, and the workflow fills a folder per
-  version from them. The online page names the version it loads. Keep at
-  least the previous version, for pages already open or cached.
-- **Integrity:** the game's script runs with access to the online page's
-  saved sign-in. That page lists the hash of each file it loads, and the
-  browser refuses one that doesn't match.
+- **Versions:** `pl package web` puts a hash of each file's contents in its
+  name, all but `index.html`. A returning player never mixes two versions
+  and downloads only what changed.
+- **What the page may load:** the online page's host sends the policy in
+  `src/platform/web/content-security-policy.json`, so a script that got into
+  the page couldn't send a sign-in elsewhere. It blocks scripts written into
+  the page, which is why `page.js` is separate, and connections to rooms,
+  which would need any address allowed.
+- **Cost:** a first visit downloads about 22 MB. The site needs a spending
+  cutoff before it opens.
 
 ### Sign-in
 

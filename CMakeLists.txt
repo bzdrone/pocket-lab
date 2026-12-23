@@ -341,6 +341,7 @@ if(EMSCRIPTEN)
         scenes/*.scene games/*.scene assets/*.png assets/*.wav)
     set_property(TARGET pocket_lab APPEND PROPERTY LINK_DEPENDS ${POCKET_WEB_DATA})
     configure_file(src/platform/web/index.html site/index.html COPYONLY)
+    configure_file(src/platform/web/page.js site/page.js COPYONLY)
     # Publishing the page gives these to others, which their licenses allow
     # with their notices.
     configure_file(src/platform/web/NOTICES.txt site/NOTICES.txt COPYONLY)

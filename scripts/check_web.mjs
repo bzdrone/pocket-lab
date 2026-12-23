@@ -5,6 +5,7 @@
 //   node scripts/check_web.mjs [--dir DIR | --url URL] [--scene NAME] [--keys STEPS]
 //                              [--query TEXT] [--shot FILE] [--profile DIR] [--software]
 //                              [--online] [--port N] [--service URL] [--delete-guest]
+//                              [--policy FILE]
 //
 // --url checks a page that is already served, such as the published one.
 // --query adds page options, such as "join=127.0.0.1:6869&name=Ann".
@@ -13,6 +14,9 @@
 // http://localhost:8081, so add --port 8081, or give a --service of your own.
 // The sign-in at the end is printed without its token, and --delete-guest then
 // deletes that player from its service and this browser.
+// --policy sends a content security policy with the page, as the online page's
+// host does; anything it blocks is an error. The file maps each directive to
+// its sources, as src/platform/web/content-security-policy.json does.
 // STEPS are separated by commas: a key name (KeyD, Enter, ArrowDown) taps
 // it, KEY:MS holds it, a number waits that many milliseconds, and Stall:MS
 // freezes the page, as a browser does to a hidden tab. Reload loads it again.
@@ -35,6 +39,7 @@ const { values: opt } = parseArgs({ options: {
   online: { type: 'boolean', default: false },
   port: { type: 'string', default: '0' },
   service: { type: 'string', default: '' },
+  policy: { type: 'string', default: '' },
   'delete-guest': { type: 'boolean', default: false },
   software: { type: 'boolean', default: false },
   profile: { type: 'string', default: join(root, 'build/web/check-profile') },
@@ -48,6 +53,13 @@ if (!chrome) throw new Error('no Chrome found; set CHROME');
 
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.wasm': 'application/wasm' };
 const site = resolve(opt.dir);
+const headers = {};
+if (opt.policy) {
+  const policy = JSON.parse(readFileSync(opt.policy, 'utf8'));
+  if (opt.service) policy['connect-src'].push(opt.service);
+  headers['content-security-policy'] = Object.entries(policy).map(([name, sources]) => `${name} ${sources.join(' ')}`).join('; ');
+  headers['x-content-type-options'] = 'nosniff';
+}
 const server = createServer((request, response) => {
   const name = normalize(decodeURIComponent(new URL(request.url, 'http://x').pathname));
   const file = join(site, /[\\/]$/.test(name) ? 'index.html' : name);
@@ -55,7 +67,7 @@ const server = createServer((request, response) => {
     response.writeHead(404).end();
     return;
   }
-  response.writeHead(200, { 'content-type': types[extname(file)] ?? 'application/octet-stream' });
+  response.writeHead(200, { ...headers, 'content-type': types[extname(file)] ?? 'application/octet-stream' });
   if (opt.online && file === join(site, 'index.html')) {
     response.end(readFileSync(file, 'utf8').replace('<html ', '<html data-online '));
     return;

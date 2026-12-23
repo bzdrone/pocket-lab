@@ -73,7 +73,7 @@ _pl_complete() {
       ;;
     package)
       if (( COMP_CWORD == 2 )); then
-        COMPREPLY=( $(compgen -W "retro windows" -- "$cur") )
+        COMPREPLY=( $(compgen -W "retro windows web" -- "$cur") )
       fi
       ;;
     copy)
