@@ -109,10 +109,10 @@ scripts/pl run side --frames 60 --headless
 ### Web build
 
 **Play it at <https://bzdrone.github.io/pocket-lab/>.** The game also runs in
-a browser, compiled with Emscripten. It plays every
-game offline, and can [join a room](#joining-a-room-from-a-browser) on the
-same network. [Guest sign-in](#signing-in-from-a-browser) is built, but the
-published page doesn't offer it.
+a browser, compiled with Emscripten. The published page plays every game
+offline. A page you build and serve yourself can also
+[join a room](#joining-a-room-from-a-browser) on the same network and offer
+[guest sign-in](#signing-in-from-a-browser).
 Records last until the page closes, since saves aren't kept yet.
 
 Install the [Emscripten SDK](https://emscripten.org/docs/getting_started/downloads.html),
@@ -136,7 +136,9 @@ run in the native builds.
 
 A page offers sign-in only if its `<html>` tag has `data-online`. The sign-in
 is kept in the browser's storage, which every page at the same address can
-read, so add it only where the game has the address to itself. The
+read, so add it only where the game has the address to itself. The service's
+[privacy policy](https://login.battlestuffsgv.net/privacy) says what it stores
+and who sees it. The
 development service accepts only listed addresses; for testing, one is
 `http://localhost:8081` (not `127.0.0.1`):
 
@@ -176,9 +178,9 @@ the server list, so they need the room's address:
 
 The host accepts browsers only from pages on the player's own computer and
 pages served from the host's own address. `--web-origin URL` on the native
-game lets in another page, and can be repeated. A page served over HTTPS,
-such as the published one, also needs the browser's permission to reach the
-local network, and can't reach a room over the internet.
+game lets in another page, and can be repeated. A page served over HTTPS
+also needs the browser's permission to reach the local network, and can't
+reach a room over the internet.
 
 [scripts/check_web_room.mjs](scripts/check_web_room.mjs) starts a native
 host, joins it from headless Chrome and has both play themselves:

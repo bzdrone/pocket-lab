@@ -183,8 +183,12 @@ One build, played from two pages:
   the page couldn't send a sign-in elsewhere. It blocks scripts written into
   the page, which is why `page.js` is separate, and connections to rooms,
   which would need any address allowed.
-- **Cost:** a first visit downloads about 22 MB. The site needs a spending
-  cutoff before it opens.
+- **Cost:** a first visit downloads about 22 MB, more than from Pages, if the
+  host doesn't compress the assets file. The site needs a spending cutoff
+  before it opens.
+- **Privacy:** the page must link to the service's
+  [privacy policy](https://login.battlestuffsgv.net/privacy) before it opens.
+  The native `ONLINE` screen doesn't show it yet either.
 
 ### Sign-in
 
