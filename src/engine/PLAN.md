@@ -134,8 +134,10 @@ The game compiled with Emscripten, played in a browser without an install.
    [Joining over WebSockets](#joining-rooms-from-a-browser) from a link.
 4. **Guest sign-in** (built 2026-12-23). [Sign-in](#sign-in), tested from a
    local page against the development service.
-5. **The online page** on the author's site, then the server list, room
-   links, score posting checks and Google sign-in.
+5. **The online page** on the author's site, first without sign-in. Sign-in
+   there is on hold, and so are the server list, room links, score posting
+   checks and Google sign-in. No published page offers sign-in: the Pages
+   workflow checks this, and `pl package web` needs `--online` to add it.
 6. **Saves and controls.** Keep records between visits, and check sound,
    touch, pen and a gamepad.
 
@@ -162,7 +164,7 @@ One build, played from two pages:
 | Page | Where | What it offers |
 |---|---|---|
 | Offline | GitHub Pages | Every game, single player. No sign-in |
-| Online | A dedicated subdomain of the author's site | The same games, with sign-in and score posting. Rooms later |
+| Online | A dedicated subdomain of the author's site | The same games. Sign-in, score posting and rooms later |
 
 - **Choosing the features:** the online page's `<html>` tag has `data-online`,
   and the page then starts the game with `--online`. Without it, the game

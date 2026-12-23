@@ -40,6 +40,10 @@ jobs:
       - name: Build
         run: scripts/pl build web
 
+      # The tag on its own, without data-online (see README, "Signing in from a browser").
+      - name: Check that the page doesn't offer sign-in
+        run: grep -qx '<html lang="en">' build/web/site/index.html
+
       - name: Play each game
         run: |
           for scene in menu townsweep time_to_spare wheels_up afterparty; do

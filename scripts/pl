@@ -84,10 +84,11 @@ Verbs:
   party   replay K [FILE] [--gdb] [--preset P] [args...]
                          Play back window K's newest session recording (or FILE)
                          alone, under GDB with --gdb.
-  package [retro | windows | web]
+  package [retro | windows | web [--online]]
                          Package a build (default: retro; windows zips
                          windows-native with license notices into build/package/;
-                         web writes the online page to build/package/web-online)
+                         web writes a page to host to build/package/web, with
+                         sign-in only if --online is given)
   copy    [game | login [handheld | pc]] [args...]
                          `game` (default): copy the packaged handheld port to
                          PL_RG_PORTS (`pl copy [ports_dir]`).

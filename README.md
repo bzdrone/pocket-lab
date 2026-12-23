@@ -153,15 +153,16 @@ deletes that guest from the service. To use a service on your own computer
 that accepts the page's address, add `--service http://localhost:8080` to it,
 or `&service=http://localhost:8080` to the page's link.
 
-`scripts/pl package web` writes the online page to
-`build/package/web-online/`: a flat `site/` folder to serve, and
+`scripts/pl package web` writes a page for a host of our own to
+`build/package/web/`, without sign-in unless `--online` is added. It holds a
+flat `site/` folder to serve, and
 `artifact.json`, which lists each file's size and SHA-256. It publishes
 nothing. The host must send the policy in
 [content-security-policy.json](src/platform/web/content-security-policy.json)
 with every file. To check a package under it, and test the scripts:
 
 ```sh
-node scripts/check_web.mjs --dir build/package/web-online/site --policy src/platform/web/content-security-policy.json
+node scripts/check_web.mjs --dir build/package/web/site --policy src/platform/web/content-security-policy.json
 python -m unittest tests/test_package_web.py tests/test_serve_web.py
 ```
 

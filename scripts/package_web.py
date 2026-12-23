@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
-"""Packages the web build as the online page, where players can sign in.
+"""Packages the web build for a host of our own.
 
-Usage: package_web.py [--site DIR] [--out DIR]
+Usage: package_web.py [--site DIR] [--out DIR] [--online]
 
 Writes OUT/site, a flat folder holding everything the host serves, and
 OUT/artifact.json, which lists each file's size and SHA-256. Publishes nothing.
+
+Players can't sign in on the page unless --online is given.
 
 Every file but index.html has a hash of its contents in its name. A browser
 can keep those for good, and a returning player never gets files from two
@@ -45,7 +47,7 @@ def merge_notices(site):
     return "\n\n".join(part.strip() for part in parts) + "\n"
 
 
-def build_files(site):
+def build_files(site, online=False):
     """Everything to serve, by name."""
     game = {name: (site / name).read_bytes() for name in ("pocket_lab.js", "pocket_lab.wasm", "pocket_lab.data")}
     names = {name: hashed_name(name, data) for name, data in game.items()}
@@ -60,7 +62,7 @@ def build_files(site):
     located = {name: new for name, new in names.items() if name != "pocket_lab.js"}
 
     page = (site / "index.html").read_text(encoding="utf-8")
-    page = replace_once(page, '<html lang="en">', '<html lang="en" data-online>')
+    page = replace_once(page, '<html lang="en">', '<html lang="en" data-online>' if online else '<html lang="en">')
     page = replace_once(page, 'src="page.js"', f'src="{page_js}" data-files="{html.escape(json.dumps(located))}"')
     page = replace_once(page, 'src="pocket_lab.js"', f'src="{names["pocket_lab.js"]}"')
     page = replace_once(page, 'href="NOTICES.txt"', f'href="{notices}"')
@@ -93,16 +95,18 @@ def write_package(files, out):
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--site", type=pathlib.Path, default=ROOT / "build" / "web" / "site")
-    parser.add_argument("--out", type=pathlib.Path, default=ROOT / "build" / "package" / "web-online")
+    parser.add_argument("--out", type=pathlib.Path, default=ROOT / "build" / "package" / "web")
+    parser.add_argument("--online", action="store_true", help="let players sign in")
     args = parser.parse_args()
     if not (args.site / "pocket_lab.wasm").is_file():
         parser.error(f"no web build in {args.site}; run `pl build web` first")
-    check_service(ONLINE_SCENE.read_text(encoding="utf-8"), json.loads(POLICY.read_text(encoding="utf-8")))
-    files = build_files(args.site)
+    if args.online:
+        check_service(ONLINE_SCENE.read_text(encoding="utf-8"), json.loads(POLICY.read_text(encoding="utf-8")))
+    files = build_files(args.site, args.online)
     write_package(files, args.out)
     for name in sorted(files):
         print(f"{len(files[name]):>10}  {name}")
-    print(f"wrote {args.out}")
+    print(f"wrote {args.out}, sign-in {'ON' if args.online else 'off'}")
 
 
 if __name__ == "__main__":

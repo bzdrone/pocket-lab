@@ -36,8 +36,12 @@ class PackageWebTest(unittest.TestCase):
         self.assertEqual(set(located), {"pocket_lab.wasm", "pocket_lab.data"})
         named = set(located.values()) | set(re.findall(r'(?:src|href)="([a-z][\w-]*\.\w+)"', page))
         self.assertEqual(named | {"index.html"}, set(files))
-        self.assertIn("<html lang=\"en\" data-online>", page)
         self.assertNotRegex(page, r"<script>|\son\w+=")  # the policy blocks scripts in the page
+
+    def test_sign_in_is_off_unless_asked_for(self):
+        self.assertIn('<html lang="en">', package_web.build_files(self.site)["index.html"].decode("utf-8"))
+        page = package_web.build_files(self.site, online=True)["index.html"].decode("utf-8")
+        self.assertIn('<html lang="en" data-online>', page)
 
     def test_only_changed_files_are_renamed(self):
         before = set(package_web.build_files(self.site))

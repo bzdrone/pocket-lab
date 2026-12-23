@@ -30,7 +30,8 @@ Link to that plan from other areas. Each README describes what works today.
 - The [web build](src/engine/PLAN.md#web-build) is playable on
   [GitHub Pages](https://bzdrone.github.io/pocket-lab/). On a page served
   locally, a browser can also join a room on the same network and sign in as
-  a guest. Next are the online page itself, the server list, then saves and control checks.
+  a guest. Next is a page on the author's site, without sign-in for now, then
+  saves and control checks.
 
 ## Product line direction
 
