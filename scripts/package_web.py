@@ -49,7 +49,9 @@ def merge_notices(site):
 
 def build_files(site, online=False):
     """Everything to serve, by name."""
-    game = {name: (site / name).read_bytes() for name in ("pocket_lab.js", "pocket_lab.wasm", "pocket_lab.data")}
+    banks = sorted(path.name for path in site.glob("bank-*.data"))
+    game = {name: (site / name).read_bytes()
+            for name in ("pocket_lab.js", "pocket_lab.wasm", "pocket_lab.data", *banks)}
     names = {name: hashed_name(name, data) for name, data in game.items()}
     files = {names[name]: data for name, data in game.items()}
 

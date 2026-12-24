@@ -21,7 +21,8 @@ public:
     virtual void end_frame(SceneTree& tree) = 0;
 };
 
-// Runs one frame. Returns false when the platform or the tree asks to stop.
+// Runs one frame, or nothing while the scene's files are still downloading.
+// Returns false when the platform or the tree asks to stop.
 bool run_frame(Platform& platform, SceneTree& tree);
 
 // Runs frames until the platform or the tree asks to stop. An optional

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -198,6 +199,14 @@ public:
     // Loads the current scene's file again, from the start.
     void reload_current_scene() { change_scene_to_file(current_scene_path_); }
     bool is_quitting() const { return quitting_; }
+
+    // For a build that downloads its files while it runs: whether a scene's
+    // files are here. While they aren't, change_scene_to_file() keeps the old
+    // scene and run_frame() runs nothing, so the new scene starts on the tick
+    // it would have started on without the wait. Unset, every scene is ready.
+    std::function<bool(std::string_view path)> is_scene_ready;
+    // Makes a scene change that was waiting. False while there is still a wait.
+    bool finish_scene_change();
 
     // Optional, non-owning traces. Simulation values and facts about the
     // local loop must not share a positional stream.

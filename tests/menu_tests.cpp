@@ -6,6 +6,7 @@
 #include <fstream>
 #include <map>
 #include <memory>
+#include <set>
 #include <string>
 
 #include "engine/canvas.h"
@@ -17,6 +18,7 @@
 #include "engine/online/online_account.h"
 #include "engine/online/server_session.h"
 #include "engine/physics/character_body_2d.h"
+#include "engine/platform.h"
 #include "engine/scene_file.h"
 #include "engine/scene_tree.h"
 #include "game/common.h"
@@ -1059,7 +1061,142 @@ void test_room_host_pulls_client_into_game() {
 
 }  // namespace
 
+// Keeps the bytes of everything drawn, to compare two runs exactly.
+struct ByteCanvas : Canvas {
+    StateBuffer drawn;
+    void backend_fill_rect(Vec2 position, Vec2 size, Color color) override { put('r', position, size, color); }
+    void backend_line(Vec2 from, Vec2 to, Color color) override { put('l', from, to, color); }
+    void backend_fill_convex(const Vec2* points, int count, Color color) override {
+        for (int i = 0; i < count; ++i) drawn.put(points[i]);
+        put('c', color);
+    }
+    void backend_text(Vec2 position, std::string_view text, Color color, int scale) override {
+        for (char c : text) drawn.put(c);
+        put('t', position, color, scale);
+    }
+    int backend_texture(std::string_view path, Vec2* size) override {
+        *size = {512, 512};
+        return static_cast<int>(path.size());
+    }
+    void backend_draw_texture(int texture, Vec2 source, Vec2 source_size, const Vec2 corners[4],
+                              Color modulate) override {
+        for (int i = 0; i < 4; ++i) drawn.put(corners[i]);
+        put('s', texture, source, source_size, modulate);
+    }
+    template <class... T>
+    void put(const T&... values) { (drawn.put(values), ...); }
+};
+
+// Plays recorded frames: how long each took and which actions were held.
+struct RecordedFrames : Platform {
+    struct Frame {
+        double elapsed;
+        std::vector<const char*> held;
+    };
+    std::vector<Frame> frames;
+    size_t next = 0;
+    std::vector<std::string> music;  // started, in order
+    std::vector<size_t> shown;       // what each frame drew, and its tick
+
+    bool begin_frame(Input& input, double& elapsed) override {
+        if (next == frames.size()) return false;
+        if (next > 0) for (const char* action : frames[next - 1].held) input.release(action);
+        for (const char* action : frames[next].held) input.press(action);
+        elapsed = frames[next++].elapsed;
+        return true;
+    }
+    void end_frame(SceneTree& tree) override {
+        for (const MusicCommand& cmd : tree.audio().take_pending_music())
+            if (cmd.kind == MusicCommand::Kind::Play) music.push_back(cmd.path);
+        tree.audio().take_pending();
+        ByteCanvas canvas;
+        tree.draw(canvas);
+        canvas.put(tree.get_physics_tick(), tree.get_physics_remainder());
+        shown.push_back(std::hash<std::string_view>{}(canvas.drawn.as_string_view()));
+    }
+};
+
+// A recording made while files were downloading must play back the same when
+// they are all there, and the other way round.
+void test_downloads_do_not_change_a_recording() {
+    const NodeRegistry reg = make_registry();
+    struct Run {
+        std::vector<size_t> shown;
+        std::vector<std::string> music;
+        int waits = 0;
+    };
+    enum class Music { Ready, Late, Failed };
+
+    for (const int entry : {2, 3}) {  // Wheels Up and Afterparty
+        const std::string game = entry == 2 ? "/wheels_up.scene" : "/afterparty.scene";
+        std::vector<RecordedFrames::Frame> frames(2, {1.0 / 60, {}});
+        for (int i = 0; i < entry; ++i) {
+            frames.push_back({1.0 / 60, {"move_down"}});
+            frames.push_back({1.0 / 60, {}});
+        }
+        frames.push_back({1.0 / 60, {"ui_accept"}});
+        frames.push_back({0.25, {}});  // how the platform reports the wait
+        for (int i = 0; i < 900; ++i) {
+            // Uneven frames, so some run no tick and some run two.
+            RecordedFrames::Frame frame{0.007 + 0.004 * (i % 6), {}};
+            if (i % 45 == 5) frame.held.push_back("ui_accept");
+            if (i % 60 == 20) frame.held.push_back("interact");
+            if (i % 200 > 60) frame.held.push_back("move_up");
+            if (i % 90 > 60) frame.held.push_back("move_left");
+            frames.push_back(frame);
+        }
+
+        const auto play = [&](int wait, Music music) {
+            Run run;
+            RecordedFrames platform;
+            platform.frames = frames;
+            SceneTree tree;
+            tree.registry = &reg;
+            tree.res_root = ".";
+            tree.is_scene_ready = [&](std::string_view path) {
+                if (!path.ends_with(game) || run.waits == wait) return true;
+                ++run.waits;
+                return false;
+            };
+            tree.audio().file_state = [&](std::string_view path) {
+                if (music == Music::Ready || path.find("/music/") == std::string_view::npos) return SoundFile::Ready;
+                if (music == Music::Failed) return SoundFile::Failed;
+                return platform.next < 400 ? SoundFile::Loading : SoundFile::Ready;
+            };
+            SceneError error;
+            CHECK(tree.change_scene_now("res://scenes/menu.scene", &error));
+            while (run_frame(platform, tree)) {}
+            CHECK(tree.get_current_scene_path().ends_with(game));
+            run.shown = platform.shown;
+            run.music = platform.music;
+            return run;
+        };
+
+        const Run all_there = play(0, Music::Ready);
+        const Run late = play(500, Music::Late);
+        const Run no_music = play(37, Music::Failed);
+        CHECK(all_there.waits == 0 && late.waits == 500 && no_music.waits == 37);
+        CHECK(all_there.shown.size() == frames.size());
+        CHECK(std::set(all_there.shown.begin(), all_there.shown.end()).size() > frames.size() / 2);  // it moves
+        // While it waits, the last frame shown is the menu's, not the game's.
+        const size_t picked = 2 * static_cast<size_t>(entry) + 2;
+        for (const Run* run : {&late, &no_music}) {
+            CHECK(run->shown.size() == frames.size());
+            for (size_t i = 0; i < run->shown.size(); ++i) {
+                if ((run->shown[i] == all_there.shown[i]) != (i != picked)) {
+                    std::printf("%s: frame %zu\n", game.c_str(), i);
+                    CHECK(false);
+                    break;
+                }
+            }
+        }
+        CHECK(!all_there.music.empty() && no_music.music.empty());
+        CHECK(entry == 2 || !late.music.empty());  // Wheels Up's first tune plays once, so it is skipped
+    }
+}
+
 int main() {
+    test_downloads_do_not_change_a_recording();
     test_replay_library();
     test_library();
     test_menu_launch_and_back_navigation();

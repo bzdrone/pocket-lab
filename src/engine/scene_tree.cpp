@@ -334,8 +334,16 @@ bool SceneTree::change_scene_now(std::string_view path, SceneError* error) {
 
 void SceneTree::change_scene_to_file(std::string_view path) { pending_scene_path_ = std::string(path); }
 
+bool SceneTree::finish_scene_change() {
+    if (!is_scene_ready) return true;
+    if (!is_scene_ready(pending_scene_path_.empty() ? current_scene_path_ : pending_scene_path_)) return false;
+    apply_pending_scene();
+    return true;
+}
+
 void SceneTree::apply_pending_scene() {
     if (pending_scene_path_.empty()) return;
+    if (is_scene_ready && !is_scene_ready(pending_scene_path_)) return;
     std::string path = std::move(pending_scene_path_);
     pending_scene_path_.clear();
     SceneError error;

@@ -331,15 +331,28 @@ if(EMSCRIPTEN)
     target_sources(pocket_lab PRIVATE src/platform/web/web_loop.cpp src/platform/web/websocket_connection.cpp
         src/platform/web/http_fetch.cpp src/platform/web/browser_credential_store.cpp)
     set_target_properties(pocket_lab PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/site)
-    # Scenes and assets load as one file, before the game starts.
+    # The scenes load with the program. Images and sounds are in banks, which
+    # change rarely and load when a game needs them (scripts/pack_banks.py).
+    find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    file(GLOB_RECURSE POCKET_WEB_SCENES CONFIGURE_DEPENDS scenes/*.scene games/*.scene)
+    file(GLOB_RECURSE POCKET_WEB_ASSETS CONFIGURE_DEPENDS assets/*.png assets/*.wav)
+    set(web_source ${CMAKE_SOURCE_DIR}/src/platform/web)
+    set(bank_index ${CMAKE_BINARY_DIR}/banks.json)
+    add_custom_command(OUTPUT ${CMAKE_BINARY_DIR}/banks.stamp BYPRODUCTS ${bank_index}
+        COMMAND Python3::Interpreter ${CMAKE_SOURCE_DIR}/scripts/pack_banks.py
+            --out ${CMAKE_BINARY_DIR}/site --index ${bank_index}
+        COMMAND ${CMAKE_COMMAND} -E touch ${CMAKE_BINARY_DIR}/banks.stamp
+        DEPENDS scripts/pack_banks.py ${web_source}/banks.json ${POCKET_WEB_ASSETS}
+        COMMENT "Packing images and sounds into banks" VERBATIM)
+    add_custom_target(pocket_banks DEPENDS ${CMAKE_BINARY_DIR}/banks.stamp)
+    add_dependencies(pocket_lab pocket_banks)
     target_link_options(pocket_lab PRIVATE
         -sENVIRONMENT=web -sALLOW_MEMORY_GROWTH=1 -sSTACK_SIZE=1MB
         "SHELL:--preload-file ${CMAKE_BINARY_DIR}/scenes@/scenes"
-        "SHELL:--preload-file ${CMAKE_BINARY_DIR}/assets@/assets"
-        "SHELL:--exclude-file *.md")
-    file(GLOB_RECURSE POCKET_WEB_DATA CONFIGURE_DEPENDS
-        scenes/*.scene games/*.scene assets/*.png assets/*.wav)
-    set_property(TARGET pocket_lab APPEND PROPERTY LINK_DEPENDS ${POCKET_WEB_DATA})
+        "SHELL:--preload-file ${bank_index}@/banks.json"
+        "SHELL:--pre-js ${web_source}/banks.js")
+    set_property(TARGET pocket_lab APPEND PROPERTY LINK_DEPENDS
+        ${POCKET_WEB_SCENES} ${bank_index} ${web_source}/banks.js)
     configure_file(src/platform/web/index.html site/index.html COPYONLY)
     configure_file(src/platform/web/page.js site/page.js COPYONLY)
     # Publishing the page gives these to others, which their licenses allow

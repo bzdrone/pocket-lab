@@ -32,12 +32,30 @@ void Audio::stop_track(int track, int fade_ms) {
 std::vector<SoundPlay> Audio::take_pending() {
     std::vector<SoundPlay> out;
     out.swap(pending_);
+    std::erase_if(out, [this](const SoundPlay& s) { return get_file_state(s.path) != SoundFile::Ready; });
     return out;
 }
 
 std::vector<MusicCommand> Audio::take_pending_music() {
     std::vector<MusicCommand> out;
     out.swap(pending_music_);
+    for (MusicCommand& cmd : out) {
+        auto& late = late_tracks_[cmd.track];
+        late.reset();
+        if (cmd.kind != MusicCommand::Kind::Play) continue;
+        const SoundFile state = get_file_state(cmd.path);
+        if (state == SoundFile::Ready) continue;
+        if (state == SoundFile::Loading && cmd.loop) late = cmd;
+        // What the track played before still ends here.
+        cmd.kind = MusicCommand::Kind::Stop;
+    }
+    for (auto& late : late_tracks_) {
+        if (!late) continue;
+        const SoundFile state = get_file_state(late->path);
+        if (state == SoundFile::Loading) continue;
+        if (state == SoundFile::Ready) out.push_back(*late);
+        late.reset();
+    }
     return out;
 }
 

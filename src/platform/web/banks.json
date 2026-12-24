@@ -1,0 +1,28 @@
+{
+  "wheels-up": {
+    "files": ["assets/sfx/wheels-up/*.wav", "assets/sprites/wheels-up-*.png", "assets/music/wheels-up/title.wav"],
+    "scenes": ["wheels_up", "wheels_up_flight"]
+  },
+  "wheels-up-music": {
+    "files": ["assets/music/wheels-up/*.wav"],
+    "scenes": ["wheels_up", "wheels_up_flight"],
+    "music": true
+  },
+  "afterparty": {
+    "files": ["assets/sfx/afterparty/*.wav", "assets/sprites/afterparty/*.png"],
+    "scenes": ["afterparty"]
+  },
+  "afterparty-music": {
+    "files": ["assets/music/afterparty/*.wav"],
+    "scenes": ["afterparty"],
+    "music": true
+  },
+  "town-sweep-music": {
+    "files": ["assets/music/town-sweep-*.wav"],
+    "scenes": ["townsweep"],
+    "music": true
+  },
+  "shared": {
+    "files": ["assets/sfx/*.wav", "assets/sprites/*.png"]
+  }
+}

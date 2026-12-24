@@ -129,8 +129,16 @@ node scripts/check_web.mjs --scene townsweep --keys 1000,KeyD:900 --shot build/w
 `build/web/site/` holds all a web host needs. The page must come from a
 server: a browser won't load the game from a file.
 [scripts/check_web.mjs](scripts/check_web.mjs) plays keys in headless Chrome,
-saves a screenshot and fails if the page reported an error. The unit tests
-run in the native builds.
+saves a screenshot and fails if the page reported an error. It can also slow
+the downloads or fail one, and measure the sound. The unit tests run in the
+native builds.
+
+The menu needs about 3 MB. Images and sounds are in banks, one file each, that
+download when a game first needs them:
+[banks.json](src/platform/web/banks.json) says which files and scenes belong
+to each, and [scripts/pack_banks.py](scripts/pack_banks.py) packs them. A
+game waits for its own bank, and starts without its music, which plays once
+it arrives. The build stops if a new image or sound belongs to no bank.
 
 #### Signing in from a browser
 
@@ -163,7 +171,7 @@ with every file. To check a package under it, and test the scripts:
 
 ```sh
 node scripts/check_web.mjs --dir build/package/web/site --policy src/platform/web/content-security-policy.json
-python -m unittest tests/test_package_web.py tests/test_serve_web.py
+python -m unittest tests/test_pack_banks.py tests/test_package_web.py tests/test_serve_web.py
 ```
 
 #### Joining a room from a browser

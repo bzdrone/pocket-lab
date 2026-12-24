@@ -25,7 +25,7 @@ class PackageWebTest(unittest.TestCase):
         (self.site / "licenses").mkdir(parents=True)
         for name in ("index.html", "page.js", "NOTICES.txt"):
             (self.site / name).write_bytes((ROOT / "src" / "platform" / "web" / name).read_bytes())
-        for name in ("pocket_lab.js", "pocket_lab.wasm", "pocket_lab.data"):
+        for name in ("pocket_lab.js", "pocket_lab.wasm", "pocket_lab.data", "bank-shared.data", "bank-a-game.data"):
             (self.site / name).write_bytes(name.encode())
         (self.site / "licenses" / "SDL3-LICENSE.txt").write_text("the SDL license", encoding="utf-8")
 
@@ -33,7 +33,7 @@ class PackageWebTest(unittest.TestCase):
         files = package_web.build_files(self.site)
         page = files["index.html"].decode("utf-8")
         located = json.loads(html.unescape(re.search(r'data-files="([^"]*)"', page).group(1)))
-        self.assertEqual(set(located), {"pocket_lab.wasm", "pocket_lab.data"})
+        self.assertEqual(set(located), {"pocket_lab.wasm", "pocket_lab.data", "bank-shared.data", "bank-a-game.data"})
         named = set(located.values()) | set(re.findall(r'(?:src|href)="([a-z][\w-]*\.\w+)"', page))
         self.assertEqual(named | {"index.html"}, set(files))
         self.assertNotRegex(page, r"<script>|\son\w+=")  # the policy blocks scripts in the page

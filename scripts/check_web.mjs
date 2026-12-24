@@ -5,7 +5,7 @@
 //   node scripts/check_web.mjs [--dir DIR | --url URL] [--scene NAME] [--keys STEPS]
 //                              [--query TEXT] [--shot FILE] [--profile DIR] [--software]
 //                              [--online] [--port N] [--service URL] [--delete-guest]
-//                              [--policy FILE]
+//                              [--policy FILE] [--slow MBPS] [--fail TEXT] [--listen]
 //
 // --url checks a page that is already served, such as the published one.
 // --query adds page options, such as "join=127.0.0.1:6869&name=Ann".
@@ -18,6 +18,9 @@
 // --policy sends a content security policy with the page, as the online page's
 // host does; anything it blocks is an error. The file maps each directive to
 // its sources, as src/platform/web/content-security-policy.json does.
+// --slow downloads at that many megabits a second. --fail refuses the first
+// request for each file with TEXT in its name. --listen prints how loud each
+// half second was, from 0 to 1.
 // STEPS are separated by commas: a key name (KeyD, Enter, ArrowDown) taps
 // it, KEY:MS holds it, a number waits that many milliseconds, and Stall:MS
 // freezes the page, as a browser does to a hidden tab. Reload loads it again.
@@ -42,6 +45,9 @@ const { values: opt } = parseArgs({ options: {
   port: { type: 'string', default: '' },
   service: { type: 'string', default: '' },
   policy: { type: 'string', default: '' },
+  slow: { type: 'string', default: '' },
+  fail: { type: 'string', default: '' },
+  listen: { type: 'boolean', default: false },
   'delete-guest': { type: 'boolean', default: false },
   software: { type: 'boolean', default: false },
   profile: { type: 'string', default: join(root, 'build/web/check-profile') },
@@ -62,11 +68,17 @@ if (opt.policy) {
   headers['content-security-policy'] = Object.entries(policy).map(([name, sources]) => `${name} ${sources.join(' ')}`).join('; ');
   headers['x-content-type-options'] = 'nosniff';
 }
+const refused = new Set();
 const server = createServer((request, response) => {
   const name = normalize(decodeURIComponent(new URL(request.url, 'http://x').pathname));
   const file = join(site, /[\\/]$/.test(name) ? 'index.html' : name);
   if (!file.startsWith(site) || !existsSync(file) || !statSync(file).isFile()) {
     response.writeHead(404).end();
+    return;
+  }
+  if (opt.fail && name.includes(opt.fail) && !refused.has(name)) {
+    refused.add(name);
+    response.writeHead(503).end();
     return;
   }
   response.writeHead(200, { ...headers, 'content-type': types[extname(file)] ?? 'application/octet-stream' });
@@ -141,7 +153,8 @@ try {
     } else if (message.method === 'Runtime.exceptionThrown') {
       const { exceptionDetails: details } = message.params;
       problems.push(details.exception?.description ?? details.exception?.value ?? details.text);
-    } else if (message.method === 'Log.entryAdded' && message.params.entry.level === 'error') {
+    } else if (message.method === 'Log.entryAdded' && message.params.entry.level === 'error'
+               && !(opt.fail && message.params.entry.url?.includes(opt.fail))) {
       problems.push(`${message.params.entry.text} ${message.params.entry.url ?? ''}`);
     }
   };
@@ -151,6 +164,29 @@ try {
   await send('Runtime.enable');
   await send('Log.enable');
   await send('Page.enable');
+  if (opt.slow) {
+    await send('Network.enable');
+    await send('Network.emulateNetworkConditions', { offline: false, latency: 20,
+      downloadThroughput: Number(opt.slow) * 125000, uploadThroughput: -1 });
+  }
+  if (opt.listen) {
+    await send('Page.addScriptToEvaluateOnNewDocument', { source: `{
+      const connect = AudioNode.prototype.connect;
+      window.loudness = [];
+      AudioNode.prototype.connect = function (to, ...rest) {
+        if (to instanceof AudioDestinationNode) {
+          const meter = new AnalyserNode(this.context, { fftSize: 32768 });
+          connect.call(this, meter);
+          const samples = new Float32Array(meter.fftSize);
+          setInterval(() => {
+            meter.getFloatTimeDomainData(samples);
+            window.loudness.push(Math.sqrt(samples.reduce((sum, v) => sum + v * v, 0) / samples.length).toFixed(3));
+          }, 500);
+        }
+        return connect.call(this, to, ...rest);
+      };
+    }` });
+  }
   const started = Date.now();
   await send('Page.navigate', { url: url.href });
   const running = () => until('the game to start', 30,
@@ -197,6 +233,7 @@ try {
     writeFileSync(opt.shot, Buffer.from(data, 'base64'));
     console.log(`saved ${opt.shot}`);
   }
+  if (opt.listen) console.log(`loudness: ${await evaluate("window.loudness.join(' ')")}`);
   if (opt.online) {
     // The token stays in the page.
     console.log((await send('Runtime.evaluate', { awaitPromise: true, returnByValue: true, expression: `(async () => {

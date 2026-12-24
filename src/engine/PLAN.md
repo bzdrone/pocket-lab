@@ -128,8 +128,8 @@ The game compiled with Emscripten, played in a browser without an install.
    `pl run web`, with Emscripten 7.0.5. Every game starts and draws 60
    frames a second in desktop Chrome. Sound hasn't been checked by ear.
 2. **Playable on GitHub Pages** (published 2026-12-23). A workflow run by
-   hand builds, checks and publishes the offline page. A first visit
-   downloads about 18 MB, against Pages' soft limit of 100 GB a month.
+   hand builds, checks and publishes the offline page. Pages has a soft
+   limit of 100 GB a month.
 3. **Rooms on the same network** (built 2026-12-23).
    [Joining over WebSockets](#joining-rooms-from-a-browser) from a link.
 4. **Guest sign-in** (built 2026-12-23). [Sign-in](#sign-in), tested from a
@@ -154,8 +154,24 @@ The game compiled with Emscripten, played in a browser without an install.
 - **Quit, sign-in and rooms:** `SceneTree::can_quit` and `has_servers` are
   off, so the menus hide them. `has_online` is on only if the page says so.
   A room link adds the room and match nodes, without needing an account.
-- **Download size:** the program compresses to about 0.7 MB, and scenes and
-  assets to about 18 MB, mostly WAV music. Compressing the music needs a decoder, so it is a later step.
+- **Download size:** the menu needs about 3 MB, uncompressed. Town Sweep then
+  downloads 2.7 MB, Afterparty 6.3 and Wheels Up 9.6, mostly WAV music.
+  Compressing the music needs a decoder, so it is a later step.
+- **Banks:** images and sounds are in files of their own, which change far
+  less often than the program and scenes. A game's effects and images are one
+  bank and its music another, so that it can start before the music is there.
+- **Downloads must not change a recording.** The browser version makes no
+  recordings yet, but the rules hold already:
+  - While a game's bank downloads, no frame runs: no tick, and no reading of
+    the clock or input. The scene then starts on the tick it would have
+    started on with every file there. A recording sees one long frame.
+  - Nothing tells the game whether a sound is there. A looping track starts
+    when its file arrives, and a sound that plays once is skipped.
+  - `menu_tests` plays the same frames with and without downloads and
+    compares everything drawn.
+  - A browser in a room can't stop like this, because the others would drop
+    it. A page opened by a room link downloads every game's bank first. Rooms
+    joined any other way will need the same.
 
 ### Hosting (proposed)
 
@@ -185,9 +201,9 @@ One build, played from two pages:
   the page couldn't send a sign-in elsewhere. It blocks scripts written into
   the page, which is why `page.js` is separate, and connections to rooms,
   which would need any address allowed.
-- **Cost:** a first visit downloads about 22 MB, more than from Pages, if the
-  host doesn't compress the assets file. The site needs a spending cutoff
-  before it opens.
+- **Cost:** someone who plays every game downloads about 22 MB, more than from
+  Pages if the host doesn't compress the banks. The site needs a spending
+  cutoff before it opens.
 - **Privacy:** the page links to the service's
   [privacy policy](https://login.battlestuffsgv.net/privacy) if it offers
   sign-in, and the `ONLINE` screen shows the address on every platform.

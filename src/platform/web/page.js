@@ -27,6 +27,9 @@ var Module = {
   // `pl package web` renames the game's files and lists the new names here.
   locateFile: (name, folder) => folder + (pageFiles[name] ?? name),
   setStatus(text) { if (text) status.textContent = text; },
+  needsEveryGame: room !== null,
+  // Called while a game's files download, with '' at the end.
+  onLoading(text) { if (status.textContent !== text) status.textContent = text; },
   // Called by the game once its first frame is drawn.
   onGameStarted() {
     status.textContent = '';

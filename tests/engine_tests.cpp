@@ -3,6 +3,8 @@
 
 #include <cmath>
 #include <cstdio>
+#include <functional>
+#include <map>
 #include <memory>
 #include <numbers>
 #include <string>
@@ -1004,6 +1006,51 @@ void test_audio_queue_and_mixer() {
     }
 }
 
+void test_late_music() {
+    std::map<std::string, SoundFile, std::less<>> files{{"loop", SoundFile::Loading}, {"other", SoundFile::Loading},
+                                                        {"win", SoundFile::Loading}, {"here", SoundFile::Ready}};
+    Audio q;
+    q.file_state = [&](std::string_view path) { return files.find(path)->second; };
+    const auto take = [&] {
+        std::string out;
+        for (const auto& cmd : q.take_pending_music())
+            out += cmd.kind == MusicCommand::Kind::Stop ? std::string("stop ") : cmd.path + " ";
+        return out;
+    };
+
+    // It ends the track before it, and starts once when its file arrives.
+    q.play_music("here");
+    CHECK(take() == "here ");
+    q.play_music("loop", 0.4f);
+    CHECK(take() == "stop ");
+    CHECK(take().empty());
+    files["loop"] = SoundFile::Ready;
+    q.play_track(1, "here", 1, true, 0);
+    CHECK(take() == "here loop ");
+    CHECK(take().empty());
+
+    // Nothing starts late once the game has moved on, or if it plays only once.
+    files["loop"] = SoundFile::Loading;
+    q.play_music("loop");
+    q.play_music("other");
+    q.play_track(1, "loop", 1, true, 0);
+    q.stop_track(1, 0);
+    q.play_track(2, "win", 1, false, 0);
+    CHECK(take() == "stop stop stop stop stop ");
+    files["loop"] = files["win"] = SoundFile::Ready;
+    CHECK(take().empty());
+    files["other"] = SoundFile::Failed;
+    CHECK(take().empty());
+    files["other"] = SoundFile::Ready;
+    CHECK(take().empty());
+
+    files["win"] = SoundFile::Loading;
+    q.play("win");
+    q.play("here");
+    const auto sounds = q.take_pending();
+    CHECK(sounds.size() == 1 && sounds[0].path == "here");
+}
+
 void test_music_channel() {
     Audio q;
     q.play_music("", 0.5f, true);
@@ -1205,6 +1252,7 @@ int main() {
     test_input_prompts();
     test_audio_queue_and_mixer();
     test_music_channel();
+    test_late_music();
     test_node2d_transforms();
     test_headless_run();
     test_shape_overlaps();

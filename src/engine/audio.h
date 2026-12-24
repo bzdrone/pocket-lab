@@ -3,7 +3,9 @@
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <functional>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -30,9 +32,14 @@ struct MusicCommand {
     int fade_ms = 0;
 };
 
+// Whether a sound file can be played yet. Only a build that downloads its files
+// while it runs has any that are Loading or Failed.
+enum class SoundFile { Ready, Loading, Failed };
+
 // Per-frame sound and music request queues on SceneTree. Game/kit code calls
 // play(), play_music(), and stop_music(); the platform backend drains them at
-// the end of each frame (HeadlessPlatform clears them silently).
+// the end of each frame (HeadlessPlatform clears them silently). Nothing tells
+// the game whether or when a sound plays, so sound can't change the simulation.
 class Audio {
 public:
     void play(std::string_view path, real_t gain = 1.0f);
@@ -47,14 +54,22 @@ public:
     const std::vector<MusicCommand>& pending_music() const { return pending_music_; }
     std::vector<MusicCommand> take_pending_music();
 
+    // Unset, every file is Ready. A looping track whose file is still Loading
+    // is silent and starts once the file is there, unless its track was stopped
+    // or given something else first. Other late sounds are skipped.
+    std::function<SoundFile(std::string_view path)> file_state;
+
     void clear_pending() {
         pending_.clear();
         pending_music_.clear();
     }
 
 private:
+    SoundFile get_file_state(std::string_view path) const { return file_state ? file_state(path) : SoundFile::Ready; }
+
     std::vector<SoundPlay> pending_;
     std::vector<MusicCommand> pending_music_;
+    std::optional<MusicCommand> late_tracks_[kAudioTracks];
 };
 
 // Thread-safe mono float mixer shared by the SDL2 and SDL3 platforms: up to
