@@ -77,7 +77,7 @@ drivers join as late arrivals instead of waiting in the room.
 `scripts/pl party` runs one host and up to three clients on one computer,
 each in its own window with its own save directory, guest and server
 port, on the development service (see the
-[README](../../README.md#several-windows)). `RoomAutopilot` in
+[playtesting guide](../../docs/PLAYTESTING.md#several-windows)). `RoomAutopilot` in
 `src/game/` meets the room without menus: the host names its room and
 opens the game once the room is full, and the others search for the room
 and join it. Its plan is part of each session recording, so every

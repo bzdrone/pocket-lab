@@ -6,7 +6,7 @@
 #   zip as a workflow artifact only.
 #
 # Actions are pinned by full commit SHA; their release tags are recorded in
-# the README's dependency inventory.
+# docs/DEPENDENCIES.md.
 name: Windows release
 
 on:

@@ -23,13 +23,13 @@ folder; if `local/AGENTS.md` exists, read it and follow it.
 - Work in the repository root with full paths.
 - Review system designs against [docs/DESIGN-PRINCIPLES.md](docs/DESIGN-PRINCIPLES.md).
 - Keep design decisions and open questions in PLAN.md, and durable
-  descriptions in README.md. Docs describe the project as it is; history
-  belongs in Git.
+  descriptions in README.md and its linked guides. Docs describe the
+  project as it is; history belongs in Git.
 - The engine is our own, in C++ and inspired by Godot (see PLAN.md). Keep
   the C++ plain: C++20, simple classes and virtual functions, no heavy
   templates or reflection, no exceptions or RTTI. Use Godot's names and
   structure where they fit; keep netcode in this project's own terms.
-- Build with the CMake presets (see README.md). Run
+- Build with the CMake presets (see [docs/BUILD.md](docs/BUILD.md)). Run
   `ctest --preset native-debug` after engine changes; debug builds use
   sanitizers, so treat their reports as failures.
 - When investigating a replay, start by running the debug build under
@@ -73,8 +73,8 @@ before investigating a bug or a slowdown.
   `URL_HASH SHA256=...` and Git checkouts with the full commit SHA. Record
   the release tag when available.
 - Record each direct dependency's upstream repository, release tag,
-  resolved commit and advisory page in the README. Keep build pins in
-  CMake or the relevant build tool's dependency file.
+  resolved commit and advisory page in the [inventory](docs/DEPENDENCIES.md).
+  Keep build pins in CMake or the relevant build tool's dependency file.
 - Before adding or updating a dependency, query [OSV](https://google.github.io/osv.dev/api/)
   by commit and review upstream advisories and release notes. Record any
   findings or unavailable checks in the change review. An empty OSV

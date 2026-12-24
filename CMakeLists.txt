@@ -205,7 +205,7 @@ if(POCKET_WITH_SDL2)
     set(SDL2_DISABLE_INSTALL ON)
     set(SDL2_DISABLE_UNINSTALL ON)
     # SDL 2.30.12, the version Knulli ships. Release signature checked
-    # (see README.md).
+    # (see docs/DEPENDENCIES.md).
     FetchContent_Declare(SDL2
         URL https://github.com/libsdl-org/SDL/releases/download/release-2.30.12/SDL2-2.30.12.tar.gz
         URL_HASH SHA256=ac356ea55e8b9dd0b2d1fa27da40ef7e238267ccf9324704850d5d47375b48ea

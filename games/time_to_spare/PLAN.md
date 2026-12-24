@@ -119,7 +119,7 @@ so far from the last snapshot, then return to the room on a key press.
 Each device records its rally like any other session. The recording
 holds what its sockets received, so a driver's playback runs from the
 host's snapshots and the host's from every driver's inputs (see
-[replays](../../README.md#local-replay-experiment-sdl3)).
+[replays](../../docs/PLAYTESTING.md#local-replay-experiment-sdl3)).
 
 ### Standings
 

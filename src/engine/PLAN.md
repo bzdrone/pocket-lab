@@ -242,7 +242,7 @@ Other browsers are not tested.
 ### Joining rooms from a browser
 
 A native host accepts browser and native players in the same room and on
-the same port. README has [how to use it](../../README.md#joining-a-room-from-a-browser).
+the same port. See [how to join](../../docs/WEB.md#joining-a-room-from-a-browser).
 
 - **Telling them apart:** a native message starts with a four-byte length
   of at most 64 KB. A WebSocket connection starts with `GET `, which is far
@@ -468,7 +468,7 @@ for the proposed Wheels Up playtest workflow.
      including empty polls. Replay substitutes those outcomes without
      calling the live sources, so input mapping and tick scheduling still
      run. The stream is ordered, with no per-call labels.
-   - [Run it on Town Sweep](../../README.md#local-replay-experiment-sdl3) with
+   - [Run it on Town Sweep](../../docs/PLAYTESTING.md#local-replay-experiment-sdl3) with
      `--record FILE` and `--replay FILE`. The first Windows run matched
      the reported gameplay probes in both passes. This is windowed,
      local and same-build; it does not prove a mid-run restore or
@@ -479,7 +479,7 @@ for the proposed Wheels Up playtest workflow.
      and bot RNG draws. `local_trace` samples elapsed time and step count.
      There is no required marker or type tag per sample; a marker can be
      added explicitly as a breadcrumb.
-   - [Trace comparison](../../README.md#trace-comparison) in same-schedule local
+   - [Trace comparison](../../docs/PLAYTESTING.md#trace-comparison) in same-schedule local
      replay checks both streams strictly. It reports the first differing
      sample with frame, tick, payload byte offset, and the differing bytes.
      The simulation still computes its values; only Slice 1 substitutes
@@ -536,7 +536,7 @@ Sessions record the answer of every outside source at the call that asked
 the clock; see `engine/recording.h`). Playback reads them back and never
 reaches the device, so an online session plays back as it ran. Opening
 Replays first leaves any room and settles requests. Old Town
-and Wheels Up also support explicit recordings. See the [replay instructions](../../README.md#local-replay-experiment-sdl3).
+and Wheels Up also support explicit recordings. See the [replay instructions](../../docs/PLAYTESTING.md#local-replay-experiment-sdl3).
 
 #### 1. Capture a run without preparation
 

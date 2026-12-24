@@ -8,9 +8,9 @@ away without an explanation often moves it somewhere else.
 
 1. **Get a recording.** Debug and test sessions record themselves, and
    `--replay` plays the same run again, tick for tick. See
-   [local replay](../README.md#local-replay-experiment-sdl3), and
-   [several windows](../README.md#several-windows) with `scripts/pl party replay K` for
-   networked games.
+   [local replay](PLAYTESTING.md#local-replay-experiment-sdl3), and
+   [several windows](PLAYTESTING.md#several-windows) with
+   `scripts/pl party replay K` for networked games.
 2. **Turn the symptom into a number.** "It jitters" becomes "how far did each
    car move this tick, against its speed?" Count it on every tick.
 3. **Find a control.** Look for a window, device or object without the

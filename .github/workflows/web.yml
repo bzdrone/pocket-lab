@@ -3,7 +3,7 @@
 # workflow): a push never changes the published page.
 #
 # Actions and the Emscripten SDK are pinned by full commit SHA; their release
-# tags are recorded in the README's dependency inventory.
+# tags are recorded in docs/DEPENDENCIES.md.
 name: Web page
 
 on:
