@@ -1206,7 +1206,7 @@ void RallyCar::sync_sprite() {
     sprite_->set_frame_coords(col, row);
 }
 
-RallyInput read_rally_input(const Input& input) {
+static RallyInput read_rally_input(const Input& input) {
     real_t steer = input.get_axis("move_left", "move_right");
     real_t throttle = std::max(input.get_action_strength("move_up"),
                                input.get_action_strength("accelerate"));
@@ -1241,10 +1241,6 @@ RallyInput read_rally_input(const Input& input) {
 void RallyCar::set_command(const RallyInput& command) {
     local_input_ = false;
     command_ = command;
-}
-
-void RallyCar::_physics_process(double delta) {
-    step(local_input_ ? read_rally_input(get_tree()->input()) : command_, delta);
 }
 
 void RallyCar::set_start(real_t distance, real_t lateral) {
@@ -1323,12 +1319,13 @@ bool RallyCar::read_state(StateBuffer& in) {
     return true;
 }
 
-void RallyCar::step(const RallyInput& command, double delta) {
+void RallyCar::_physics_process(double delta) {
     SceneTree* tree = get_tree();
+    RallyStage* stage = find_rally_stage(tree);
     // A networked car stays put until GO, and while it is off the course.
-    if (const RallyStage* stage = find_rally_stage(tree); stage && stage->is_held(tree->get_physics_tick(), slot_)) {
-        return;
-    }
+    if (stage && stage->is_held(tree->get_physics_tick(), slot_)) return;
+    const RallyInput command = !local_input_ ? command_ :
+        (stage ? stage->read_local_input() : read_rally_input(tree->input()));
     const real_t dt = static_cast<real_t>(delta);
     const RallyCourse* course = find_rally_course(tree);
     if (course) {
@@ -1642,6 +1639,45 @@ const RallyDriver* RallyStage::get_driver(int slot) const {
 }
 
 RallyCar* RallyStage::get_local_car() const { return find_rally_car(get_tree(), local_slot_); }
+
+RallyInput RallyStage::read_local_input() {
+    const SceneTree* tree = get_tree();
+    const Input& input = tree->input();
+    const PointerState& pointer = input.pointer();
+    const bool contact = pointer.down && !pointer.cancelled &&
+        (pointer.kind == PointerKind::Touch || (pointer.kind == PointerKind::Pen && !pointer.eraser));
+    if (!contact) {
+        swipe_ = Swipe::Idle;
+    } else if (tree->paused || phase_ != Phase::Racing) {
+        swipe_ = Swipe::WaitForLift;
+    } else if (swipe_ == Swipe::Idle) {
+        swipe_origin_ = pointer.position;
+        swipe_ = Swipe::Driving;
+    }
+
+    if (tree->paused) return {};
+    RallyInput command = read_rally_input(input);
+    if (swipe_ == Swipe::Driving) {
+        // Measure from the first contact, so vertical and horizontal swipes
+        // can be combined without separate steering and pedal controls.
+        constexpr real_t dead_zone = 8;
+        constexpr real_t full_travel = 56;
+        auto axis = [](real_t distance) {
+            const real_t strength = std::clamp((std::fabs(distance) - dead_zone) / (full_travel - dead_zone),
+                                               0.0f, 1.0f);
+            return std::copysign(strength, distance);
+        };
+        const Vec2 drag = pointer.position - swipe_origin_;
+        const real_t steer = axis(drag.x);
+        const real_t pedal = axis(-drag.y);
+        if (steer != 0 || pedal != 0) {
+            command.steer = steer;
+            command.throttle = std::max(0.0f, pedal);
+            command.brake = std::max(0.0f, -pedal);
+        }
+    }
+    return command;
+}
 
 void RallyStage::_ready() {
     size_drivers();
@@ -2042,6 +2078,8 @@ void RallyStage::reset_stage() {
     ended_time_ = 0;
     phase_ = Phase::Racing;
     SceneTree* tree = get_tree();
+    // A tap that starts or retries a stage belongs to the menu, not the car.
+    swipe_ = tree->input().pointer().down ? Swipe::WaitForLift : Swipe::Idle;
     if (Match* match = find_match(tree)) match->reset();
     if (RallyEffects* effects = find_rally_effects(tree)) effects->clear();
     for (Node* node : tree->get_nodes_in_group("rally_car")) static_cast<RallyCar*>(node)->reset_to_start();
@@ -2643,6 +2681,14 @@ void RallyHud::_draw(Canvas& canvas) {
             draw_prompt_line(canvas, {screen.x - 154.0f, screen.y - 36.0f}, "", hb_glyph,
                              " HANDBRAKE", 1, Color{150, 168, 188, 255}, kSand);
         }
+    }
+
+    if (stage && stage->get_phase() == RallyStage::Phase::Racing &&
+        (device == InputDevice::Touch || device == InputDevice::Pen)) {
+        const Vec2 pos{screen.x * 0.5f - 148.0f, screen.y - 132.0f};
+        draw_panel(pos, {296, 30});
+        canvas.draw_text(pos + Vec2{40, 5}, "SWIPE UP GAS  /  DOWN BRAKE", kSand, 1);
+        canvas.draw_text(pos + Vec2{12, 17}, "LEFT/RIGHT STEER  /  LIFT TO COAST", kHudMuted, 1);
     }
 
     // In-race toast below the countdown clock, or centred end-of-stage overlay.

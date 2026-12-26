@@ -109,8 +109,17 @@ ranking, and recovery from bad saves.
 | Move in Service Park | Up / Down | D-Pad Up / Down |
 | Select in Service Park | Space or Enter | South button (A) |
 
-You can also click or tap Service Park rows. For playtesting, copy the scene
-and set `practice = true` on its `RallyStage` node. Practice restores live
+**Touch or pen:** Start a swipe anywhere on the race view. Swipe up for
+throttle, down to brake (keep holding to reverse), and left or right to steer.
+Swipe diagonally to steer while accelerating or braking. The farther you move
+from where you touched, the stronger the input. Hold there to keep driving;
+lift to coast. There’s no touch handbrake yet. To try a local web build on a
+tablet, run `scripts/pl run web time_to_spare --lan --no-open` and open the
+printed **on this network** link on the tablet.
+
+Tap Service Park rows to select them, or tap the Time Up or results screen to
+retry or start a new run. For playtesting, copy the scene and set
+`practice = true` on its `RallyStage` node. Practice restores live
 `T` / L bumper tyre cycling and `N` / North button stage skipping; practice
 clears never bank time or submit records.
 

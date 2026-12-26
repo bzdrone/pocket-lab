@@ -10,6 +10,13 @@ three retries are fair after a poor tyre choice and whether checkpoint
 bonuses call for shorter pars. A signed-in finish has reached the
 development service. A DNF there remains untested.
 
+[One-finger swipes](README.md#controls) feed the same per-tick rally input
+as keyboard and gamepad. The native rally tests cover the dead zone,
+combined steering and pedal input, release, cancellation and ignoring a
+held menu tap. Simulated touch drove Stage 1 in Chrome and showed the
+in-race hint. Next, play on a physical tablet: check how far you need to
+swipe and whether you can recover from a skid without a touch handbrake.
+
 For [multiplayer](#multiplayer), the shared session is verified with
 Town Sweep, a stage holds [several cars](#several-cars-first) and
 a [networked rally](#a-networked-rally) runs eight stages with virtual

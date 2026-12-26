@@ -561,7 +561,7 @@ void RallyClient::advance_tick(SceneTree& client_tree) {
 
     racing_ = rally->get_phase() == RallyStage::Phase::Racing;
     StateBuffer input;
-    put_input(input, client_tree.paused ? RallyInput{} : read_rally_input(client_tree.input()));
+    put_input(input, rally->read_local_input());
     rollback_.advance(client_tree, input);
     rally->step_client(rollback_.get_estimated_server_tick(), get_present_tick(), client_tree.get_physics_delta());
     client_tree.finish_client_tick();

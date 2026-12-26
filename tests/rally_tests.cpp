@@ -685,9 +685,69 @@ void test_real_scene_headless() {
     CHECK(car->get_course_distance() > 290.0f);
 }
 
-// Autoplay drives the real scene through its input actions alone: every
-// stage inside the clock, a tyre bought for a surface it suits, then the
-// results.
+void test_swipe_driving() {
+    const NodeRegistry reg = make_registry();
+    SceneTree tree;
+    tree.registry = &reg;
+    tree.res_root = ".";
+    SceneError err;
+    CHECK(tree.change_scene_now("res://scenes/time_to_spare.scene", &err));
+    RallyStage* stage = find_rally_stage(&tree);
+    RallyCar* car = find_rally_car(&tree);
+    CHECK(stage && car);
+    if (!stage || !car) return;
+
+    PointerState& pointer = tree.input().pointer();
+    pointer.kind = PointerKind::Touch;
+    pointer.down = true;
+    pointer.position = {400, 320};
+    tree.advance(tree.get_physics_delta());  // establish the swipe origin
+    pointer.position = {404, 316};
+    RallyInput sample = stage->read_local_input();
+    CHECK(sample.steer == 0 && sample.throttle == 0 && sample.brake == 0);
+
+    const Vec2 start = car->position;
+    pointer.position = {400, 250};
+    for (int i = 0; i < 30; ++i) tree.advance(tree.get_physics_delta());
+    CHECK((car->position - start).length() > 5);
+    const real_t speed = car->get_speed();
+
+    pointer.position = {466, 286};
+    sample = stage->read_local_input();
+    CHECK(sample.steer == 1 && sample.throttle > 0 && sample.throttle < 1 && sample.brake == 0);
+    pointer.position = {332, 390};
+    sample = stage->read_local_input();
+    CHECK(sample.steer == -1 && sample.throttle == 0 && sample.brake == 1);
+    for (int i = 0; i < 4; ++i) tree.advance(tree.get_physics_delta());
+    CHECK(car->get_speed() < speed);
+
+    pointer.down = false;
+    sample = stage->read_local_input();
+    CHECK(sample.steer == 0 && sample.throttle == 0 && sample.brake == 0);
+    pointer.down = true;
+    pointer.position = {100, 210};
+    sample = stage->read_local_input();
+    CHECK(sample.steer == 0 && sample.throttle == 0 && sample.brake == 0);
+    pointer.position = {100, 140};
+    CHECK(stage->read_local_input().throttle == 1);
+    pointer.cancelled = true;
+    CHECK(stage->read_local_input().throttle == 0);
+
+    // A finger still down after selecting a stage or retry cannot drive it.
+    pointer.cancelled = false;
+    stage->reset_stage();
+    stage->read_local_input();
+    pointer.position = {100, 70};
+    CHECK(stage->read_local_input().throttle == 0);
+    pointer.down = false;
+    stage->read_local_input();
+    pointer.kind = PointerKind::Pen;
+    pointer.down = true;
+    stage->read_local_input();
+    pointer.position = {100, 140};
+    CHECK(stage->read_local_input().brake == 1);
+}
+
 // The sheet has a picture every 11.25 degrees; the car faces its exact
 // heading in between.
 void test_car_faces_exact_heading() {
@@ -719,6 +779,9 @@ void test_car_faces_exact_heading() {
     }
 }
 
+// Autoplay drives the real scene through its input actions alone: every
+// stage inside the clock, a tyre bought for a surface it suits, then the
+// results.
 void test_autoplay_rally() {
     const NodeRegistry reg = make_registry();
     SceneTree tree;
@@ -991,6 +1054,7 @@ int main(int argc, char** argv) {
     test_campaign(argv[1]);
     test_real_scene_headless();
     test_car_faces_exact_heading();
+    test_swipe_driving();
     test_autoplay_rally();
     test_engine_upgrade_acceleration();
     test_keyboard_and_trigger_throttle_parity();

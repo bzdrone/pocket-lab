@@ -24,6 +24,8 @@
 // STEPS are separated by commas: a key name (KeyD, Enter, ArrowDown) taps
 // it, KEY:MS holds it, a number waits that many milliseconds, and Stall:MS
 // freezes the page, as a browser does to a hidden tab. Reload loads it again.
+// TouchStart:X:Y and TouchMove:X:Y use 720x480 game-screen coordinates;
+// TouchEnd or TouchCancel ends the contact.
 
 import { spawn } from 'node:child_process';
 import { createReadStream, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -204,6 +206,21 @@ try {
   };
   for (const step of opt.keys.split(',').filter(Boolean)) {
     if (/^\d+$/.test(step)) { await wait(Number(step)); continue; }
+    const touch = /^(TouchStart|TouchMove):(\d+):(\d+)$/.exec(step);
+    if (touch) {
+      const { left, top, width, height } = await evaluate("document.querySelector('canvas').getBoundingClientRect().toJSON()");
+      const x = left + Number(touch[2]) * width / 720;
+      const y = top + Number(touch[3]) * height / 480;
+      const type = touch[1] === 'TouchStart' ? 'touchStart' : 'touchMove';
+      await send('Input.dispatchTouchEvent', { type, touchPoints: [{ x, y }] });
+      await wait(80);  // let at least one game tick sample the contact
+      continue;
+    }
+    if (step === 'TouchEnd' || step === 'TouchCancel') {
+      const type = step === 'TouchEnd' ? 'touchEnd' : 'touchCancel';
+      await send('Input.dispatchTouchEvent', { type, touchPoints: [] });
+      continue;
+    }
     const [code, ms] = step.split(':');
     if (code === 'Stall') {
       await evaluate(`{ const end = performance.now() + ${Number(ms)}; while (performance.now() < end); }`);

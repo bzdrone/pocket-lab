@@ -226,10 +226,6 @@ struct RallyInput {
     bool handbrake = false;
 };
 
-// Keyboard actions, with the left stick and triggers taking over when the
-// gamepad pushes further.
-RallyInput read_rally_input(const Input& input);
-
 // Top-down rally car with material- and tyre-dependent grip, drift, verge
 // drag and tyre tracks. Each car has a driver slot; the car reads the local
 // controls unless it is given commands. Joins groups "players" and
@@ -291,7 +287,6 @@ protected:
     bool _set(std::string_view key, const Value& value) override;
 
 private:
-    void step(const RallyInput& command, double delta);
     void sync_sprite();
 
     int slot_ = 0;
@@ -471,6 +466,8 @@ public:
     const RallyDriver* get_driver(int slot) const;
     const RallyDriver& local() const { return drivers_[static_cast<size_t>(local_slot_)]; }
     RallyCar* get_local_car() const;
+    // Sample once for the local driver, before predicting or sending a command.
+    RallyInput read_local_input();
 
     int64_t get_bank() const { return local().bank; }  // deciseconds
     // Service Park rows: the four tyres by TyreKind, the engine, then READY.
@@ -549,6 +546,9 @@ private:
     real_t checkpoint_bonus_ = 2.0f;
     double ended_time_ = 0;
     bool pointer_was_down_ = true;
+    enum class Swipe { Idle, Driving, WaitForLift };
+    Swipe swipe_ = Swipe::Idle;
+    Vec2 swipe_origin_{};
 };
 
 // Screen-space HUD for Time to Spare (placed under a CanvasLayer).
