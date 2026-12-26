@@ -7,15 +7,17 @@
 ## Build and serve locally
 
 Pocket Lab runs in a browser, compiled with Emscripten. The GitHub Pages
-build doesn’t require an account and runs in single-player mode. A page you
-build and serve yourself can also
-[join a room](#joining-a-room-from-a-browser) on the same network and offer
+build opens in solo mode and doesn’t offer account sign-in. Solo scores
+last until the page closes or reloads. GitHub
+[logs visitor IP addresses](https://docs.github.com/en/pages/getting-started-with-github-pages/about-github-pages#data-collection)
+for security. Use a locally served copy to
+[join a room](#joining-a-room-from-a-browser) on the same network or test
 [guest sign-in](#signing-in-from-a-browser).
-Records last until the page closes, since saves aren't kept yet.
 
-Install the [Emscripten SDK](https://emscripten.org/docs/getting_started/downloads.html),
-7.0.5 or later, in `~/emsdk` or set `EMSDK` to its folder. It doesn't need
-to be on `PATH`. On Windows the build runs natively, without WSL.
+Install Python 3 to pack the images and sounds, and the
+[Emscripten SDK](https://emscripten.org/docs/getting_started/downloads.html),
+7.0.5 or later, in `~/emsdk` or set `EMSDK` to its folder. The SDK doesn't
+need to be on `PATH`. On Windows the build runs natively, without WSL.
 
 ```sh
 scripts/pl build web                         # writes build/web/site/
@@ -81,8 +83,10 @@ the server list, so they need the room's address:
 1. On the hosting computer, run `scripts/pl run web --lan`. It prints a link
    such as `http://192.168.1.20:8090/?join=192.168.1.20&name=YOU`.
 2. Host a room in the native game: `SERVERS`, then `HOST ROOM`.
-3. Open the link on another device on the network, with your name in it. Add
-   `:PORT` to the `join` address if the room isn't on port 6869.
+3. Open the link on another device on the network, with a display name in it.
+   Add `:PORT` to the `join` address if the room isn't on port 6869. Room
+   links put the address and display name in the URL. Keep them on your
+   local network; don’t put a real name in the link.
 
 The host accepts browsers only from pages on the player's own computer and
 pages served from the host's own address. `--web-origin URL` on the native
